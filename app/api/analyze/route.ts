@@ -1,15 +1,21 @@
 import { z } from "zod";
+import { parseCustomKnowledgeCards } from "@/lib/knowledge-rag";
 import { analyzeInquiry, replyToneSchema } from "@/lib/llm";
 import { InquiryInputSchema } from "@/shared/schema";
 
-const requestSchema = z.object({ text: z.string().min(1).max(20_000), tone: replyToneSchema.optional() });
+const requestSchema = z.object({
+  text: z.string().min(1).max(20_000),
+  tone: replyToneSchema.optional(),
+  knowledge_cards: z.unknown().optional(),
+});
 
 export async function POST(request: Request) {
   const parsed = requestSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success || !parsed.data.text.trim()) {
     return Response.json({ error: "请检查询盘内容（不超过 20,000 字符）与回复语气。" }, { status: 400 });
   }
-  const { text, tone } = parsed.data;
+  const { text, tone, knowledge_cards } = parsed.data;
+  const customCards = parseCustomKnowledgeCards(knowledge_cards);
   const headerField = /^(?:From|Reply-To|Subject):[^\r\n]*\r?\n?/i;
   const headers: string[] = [];
   let body = text;
@@ -25,5 +31,5 @@ export async function POST(request: Request) {
     reply_to: header("reply-to"),
     subject: header("subject"),
   });
-  return Response.json(await analyzeInquiry(input, { request, tone }), { headers: { "Cache-Control": "no-store" } });
+  return Response.json(await analyzeInquiry(input, { request, tone, customCards }), { headers: { "Cache-Control": "no-store" } });
 }

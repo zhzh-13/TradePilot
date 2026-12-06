@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowRight, Copy, GripHorizontal, Send, X } from "lucide-react";
+import { ArrowRight, Copy, GripHorizontal, Minus, Send, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 import { Button } from "@/components/ui";
 import { getUserAiHeaders } from "@/lib/client-ai";
@@ -39,6 +39,7 @@ type Point = { x: number; y: number };
 const origin: Point = { x: 0, y: 0 };
 const positionKey = "tradepilot.docky.position";
 const greetingKey = "tradepilot.docky.greeted";
+const collapsedKey = "tradepilot.docky.collapsed";
 const mobileQuery = "(max-width: 640px)";
 
 export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
@@ -48,6 +49,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   const dock = useRef<HTMLElement>(null);
   const visual = useRef<HTMLDivElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
+  const expandButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const saved = useRef<Point>(origin);
   const position = useRef<Point>(origin);
@@ -57,6 +59,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   const pending = useRef<AbortController>(null);
   const tipIndex = useRef(0);
   const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const [mobile, setMobile] = useState<boolean | null>(null);
   const [paused, setPaused] = useState(true);
   const [mood, setMood] = useState<Mood>("wave");
@@ -94,9 +97,11 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
     try {
       const stored = JSON.parse(localStorage.getItem(positionKey) ?? "null");
       if (Number.isFinite(stored?.x) && Number.isFinite(stored?.y)) saved.current = stored;
+      const isCollapsed = localStorage.getItem(collapsedKey) === "1";
+      if (isCollapsed) setCollapsed(true);
       if (!sessionStorage.getItem(greetingKey)) {
         sessionStorage.setItem(greetingKey, "1");
-        if (!mobileMedia.matches) {
+        if (!isCollapsed && !mobileMedia.matches) {
           setBubble("嗨，我是 Docky。今天哪票需要搭把手？");
           setBounce((value) => value + 1);
         }
@@ -111,12 +116,17 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
       frame = requestAnimationFrame(() => {
         frame = 0;
         if (!visual.current || document.hidden || reduced.matches || drag.current) return;
-        const x = (2 * pointer.x / window.innerWidth - 1) * 18;
-        const y = (2 * pointer.y / window.innerHeight - 1) * 8;
+        const rect = visual.current.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const nx = Math.max(-1, Math.min(1, (pointer.x - cx) / Math.max(window.innerWidth * 0.45, 220)));
+        const ny = Math.max(-1, Math.min(1, (pointer.y - cy) / Math.max(window.innerHeight * 0.45, 220)));
+        const x = nx * 18;
+        const y = ny * 8;
         visual.current.style.setProperty("--look-x", x + "deg");
         visual.current.style.setProperty("--look-y", -y + "deg");
         if (dock.current?.dataset.open !== "true") {
-          visual.current.querySelector("model-viewer")?.setAttribute("camera-orbit", x + "deg " + (80 + y) + "deg auto");
+          visual.current.querySelector("model-viewer")?.setAttribute("camera-orbit", (-x).toFixed(2) + "deg " + (80 - y).toFixed(2) + "deg auto");
         }
       });
     }
@@ -136,6 +146,10 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
 
   useEffect(() => {
     if (!dock.current) return;
+    if (collapsed) {
+      dock.current.style.transform = "";
+      return;
+    }
     const fit = () => { if (!drag.current) place(saved.current); };
     const observer = new ResizeObserver(fit);
     observer.observe(dock.current);
@@ -145,7 +159,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
       observer.disconnect();
       window.removeEventListener("resize", fit);
     };
-  }, [route]);
+  }, [route, collapsed]);
 
   useEffect(() => {
     setTurns([]);
@@ -213,6 +227,20 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
     launcher.current?.focus();
   }
 
+  function collapse() {
+    setOpen(false);
+    setBubble("");
+    setCollapsed(true);
+    try { localStorage.setItem(collapsedKey, "1"); } catch {}
+    requestAnimationFrame(() => expandButton.current?.focus({ preventScroll: true }));
+  }
+
+  function expand() {
+    setCollapsed(false);
+    try { localStorage.removeItem(collapsedKey); } catch {}
+    requestAnimationFrame(() => launcher.current?.focus({ preventScroll: true }));
+  }
+
   function showTip() {
     setBubble(tips[tipIndex.current++ % tips.length]);
     setBounce((value) => value + 1);
@@ -268,6 +296,14 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   }
 
   if (!route) return null;
+  if (collapsed) {
+    return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" data-collapsed="true">
+      <button ref={expandButton} type="button" className={styles.pill} aria-label="展开 Docky 桌宠" onClick={expand}>
+        <Image src="/assets/mascot/docky-3d.png" alt="" width={24} height={24} unoptimized />
+        <span>Docky</span>
+      </button>
+    </aside>;
+  }
   const [scene, ...shortcuts] = scenes[route];
   const pose = busy ? "scan" : mood;
   const showModel = has3dModel && (mobile === false || open);
@@ -278,7 +314,10 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
     }}>
       <header className={styles.heading}>
         <div><h2>Docky</h2><span>{scene}</span></div>
-        <Button ref={closeButton} variant="ghost" size="sm" aria-label="关闭 Docky" onClick={close}><X size={18} /></Button>
+        <div className={styles.headingActions}>
+          <Button variant="ghost" size="sm" aria-label="收起 Docky 桌宠" title="收起桌宠" onClick={collapse}><Minus size={16} aria-hidden="true" /></Button>
+          <Button ref={closeButton} variant="ghost" size="sm" aria-label="关闭 Docky" title="关闭面板" onClick={close}><X size={18} aria-hidden="true" /></Button>
+        </div>
       </header>
       <div className={styles.shortcuts}>
         {shortcuts.map((text) => <Button key={text} variant="secondary" size="sm" disabled={busy} onClick={() => void ask(text)}>{text}</Button>)}
@@ -328,7 +367,12 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
           window.clearTimeout(clickTimer.current);
           if (!ignoreClick.current) showTip();
         }} />
-      <div className={styles.base} title="拖动 Docky" {...dragEvents}><GripHorizontal size={21} aria-hidden="true" /></div>
+      <div className={styles.controls}>
+        <div className={styles.base} title="拖动 Docky" {...dragEvents}><GripHorizontal size={18} aria-hidden="true" /></div>
+        <button type="button" className={styles.hide} aria-label="收起 Docky 桌宠" title="收起 Docky" onClick={collapse}>
+          <Minus size={14} aria-hidden="true" />
+        </button>
+      </div>
     </div>
   </aside>;
 }

@@ -33,12 +33,19 @@
 .dock[data-open="true"] .launcher[data-model="true"] .trigger { pointer-events: none; }
 .dock[data-open="true"] .motion model-viewer { pointer-events: auto; }
 
+.controls {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
 .base {
   display: grid;
   place-items: center;
-  width: 56px;
+  width: 48px;
   height: 20px;
-  margin: 0 auto;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
@@ -49,6 +56,38 @@
 }
 
 .base:active { cursor: grabbing; }
+
+.hide {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 20px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.hide:hover, .pill:hover { border-color: var(--accent); color: var(--navy); }
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 12px 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--navy);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px #0b294726;
+  cursor: pointer;
+  pointer-events: auto;
+}
 
 .bubble {
   position: absolute;
@@ -87,6 +126,7 @@
 .heading { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
 .heading h2 { color: var(--navy); font-size: 17px; }
 .heading span { color: var(--muted); font-size: 12px; }
+.headingActions { display: flex; align-items: center; gap: 2px; }
 .heading button { min-width: 36px; min-height: 36px; }
 .shortcuts { display: grid; gap: 6px; }
 .shortcuts button { justify-content: start; text-align: left; white-space: normal; }
@@ -129,7 +169,7 @@
   .trigger { border: 1px solid var(--line); touch-action: none; }
   .launcher[data-model="false"] .figure { background: var(--surface); border-radius: 50%; }
   .motion img { padding: 4px; }
-  .base { display: none; }
+  .controls { display: none; }
   .panel { width: min(324px, calc(100vw - 40px)); max-height: calc(100dvh - 110px); }
   .dock:has(.launcher[data-model="true"]) .panel { max-height: calc(100dvh - 170px); }
   .heading button, .shortcuts button, .phrase button { min-height: 44px; }

@@ -262,3 +262,36 @@ test("rejects a vision response that echoes the synthetic credential", async (t)
   assert.equal(file.status, "needs_manual_text");
   assert.ok(!JSON.stringify(file).includes(key));
 });
+
+test("uses separate BYOK vision endpoint and key while main text provider stays DeepSeek", async (t) => {
+  const sent: { url: string; key: string | null; model: string }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const payload = JSON.parse(String(init.body));
+    sent.push({ url, key: new Headers(init.headers).get("authorization"), model: payload.model });
+    return Response.json({ choices: [{ message: { content: cargo } }] });
+  });
+  const crossOriginWithoutKey = await callAiVisionText({
+    request: new Request(endpoint, { headers: {
+      "X-User-LLM-Key": "deepseek-key", "X-User-LLM-Base-URL": "https://api.deepseek.com/v1",
+      "X-User-LLM-Model": "deepseek-flash", "X-User-LLM-Vision-Model": "glm-4v-flash",
+      "X-User-LLM-Vision-Base-URL": "https://open.bigmodel.cn/api/paas/v4",
+    } }),
+    mimeType: "image/png", image: Buffer.from([1]),
+  });
+  assert.equal(crossOriginWithoutKey.ok, false);
+  assert.equal(sent.length, 0);
+
+  const separateVision = await callAiVisionText({
+    request: new Request(endpoint, { headers: {
+      "X-User-LLM-Key": "deepseek-key", "X-User-LLM-Base-URL": "https://api.deepseek.com/v1",
+      "X-User-LLM-Model": "deepseek-flash", "X-User-LLM-Vision-Model": "glm-4v-flash",
+      "X-User-LLM-Vision-Base-URL": "http://127.0.0.1/v1",
+      "X-User-LLM-Vision-Key": "zhipu-free-key",
+    } }),
+    mimeType: "image/png", image: Buffer.from([1]),
+  });
+  assert.equal(separateVision.ok, false);
+  assert.equal(separateVision.source, "byok");
+  assert.match(JSON.stringify(separateVision), /HTTPS 公网/);
+  assert.equal(sent.length, 0);
+});

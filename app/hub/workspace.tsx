@@ -4,12 +4,12 @@ import { ArrowRight, BookOpen, Plane, Plus, Ship, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-import { Badge, Button, Dialog, Tabs } from "@/components/ui";
+import { Badge, Button, Dialog, Input, Tabs, Textarea } from "@/components/ui";
 import { ZhihuResults } from "@/components/zhihu-results";
 import { MascotBadge } from "@/components/mascot-badge";
 import { insertEnglishSnippet, readDeskSession, writeDeskSession } from "@/lib/desk-draft";
 import type { RoutePrefill } from "@/lib/desk-business";
-import { removeExternalRoute, useLocalAssets } from "@/lib/local-store";
+import { addKnowledgeCard, removeExternalRoute, useLocalAssets } from "@/lib/local-store";
 import type { ZhihuAnchor } from "@/lib/seed-data";
 import type { KnowledgeCard, RouteProduct } from "@/shared/schema";
 
@@ -49,6 +49,12 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
   const knowledge = useRef<HTMLElement>(null);
   useEffect(() => setDraft(readDeskSession()?.draft?.en ?? null), []);
   const [showForm, setShowForm] = useState(Boolean(prefill));
+  const [showCardForm, setShowCardForm] = useState(false);
+  const [cardTitle, setCardTitle] = useState("");
+  const [cardSummary, setCardSummary] = useState("");
+  const [cardContent, setCardContent] = useState("");
+  const [cardTags, setCardTags] = useState("港口代码, 航司代码");
+  const [cardError, setCardError] = useState("");
   const [pendingRemoval, setPendingRemoval] = useState<RouteProduct | null>(null);
   const [notice, setNotice] = useState("");
   const routes = [...externalRoutes, ...products];
@@ -100,6 +106,37 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
     setPendingRemoval(null);
   }
 
+  function saveKnowledgeCard(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const tags = cardTags.split(/[,，、\s]+/).map(tag => tag.trim()).filter(Boolean);
+    if (!cardTitle.trim() || !cardSummary.trim() || !cardContent.trim() || !tags.length) {
+      setCardError("请完整填写标题、摘要、正文与至少 1 个标签。");
+      return;
+    }
+    try {
+      const saved = addKnowledgeCard({
+        id: `card-${crypto.randomUUID().slice(0, 8)}`,
+        title: cardTitle.trim(),
+        summary: cardSummary.trim(),
+        content: cardContent.trim(),
+        tags,
+        source_type: "user_review",
+        official_url: null,
+        zhihu_url: null,
+      });
+      setCardTitle("");
+      setCardSummary("");
+      setCardContent("");
+      setCardError("");
+      setShowCardForm(false);
+      switchTab("cards");
+      setLinkedCard(saved.id);
+      setNotice(`知识卡《${saved.title}》已入库，解析询盘时将自动检索参考。`);
+    } catch {
+      setCardError("保存失败，请检查输入内容或浏览器存储权限。");
+    }
+  }
+
   return (
     <>
       <div className={hub.toolbar} data-view={tab} data-tour-target="hub-views">
@@ -114,6 +151,9 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
         />
         <Button data-tour-target="hub-route-entry" onClick={() => setShowForm(true)}>
           <Plus size={16} aria-hidden="true" /> 录入外部航线
+        </Button>
+        <Button variant="secondary" onClick={() => { setCardError(""); setShowCardForm(true); }}>
+          <Plus size={16} aria-hidden="true" /> 录入知识卡
         </Button>
         <div className={hub.galleryTools} ref={setGalleryTools} />
       </div>
@@ -236,6 +276,24 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
             setNotice("外部航线已入库。");
           }}
         />}
+      </Dialog>
+      <Dialog open={showCardForm} onClose={() => setShowCardForm(false)} title="录入工作台知识卡">
+        <form className="api-settings-form" onSubmit={saveKnowledgeCard}>
+          <label htmlFor="card-title">标题</label>
+          <Input id="card-title" value={cardTitle} onChange={e => setCardTitle(e.target.value)} placeholder="如：常用航司/船司/港口代码对照表" />
+          <label htmlFor="card-summary">一句话摘要</label>
+          <Input id="card-summary" value={cardSummary} onChange={e => setCardSummary(e.target.value)} placeholder="用于检索命中与卡片预览" />
+          <label htmlFor="card-tags">标签（逗号分隔）</label>
+          <Input id="card-tags" value={cardTags} onChange={e => setCardTags(e.target.value)} placeholder="港口代码, 机场代码, 航司" />
+          <label htmlFor="card-content">正文内容（可直接粘贴代码表、规则或复盘经验）</label>
+          <Textarea id="card-content" rows={7} value={cardContent} onChange={e => setCardContent(e.target.value)}
+            placeholder="例如：NKG=南京禄口，MCT=马斯喀特，DUB/IEDUB=都柏林，DXB/DWC=迪拜..." />
+          {cardError && <p className="error-text" role="alert">{cardError}</p>}
+          <div className={styles.formActions}>
+            <Button variant="secondary" onClick={() => setShowCardForm(false)}>取消</Button>
+            <Button type="submit">保存入库</Button>
+          </div>
+        </form>
       </Dialog>
       <Dialog open={pendingRemoval !== null} onClose={() => setPendingRemoval(null)} title="删除外部航线">
         <p>删除 {pendingRemoval?.pol} 至 {pendingRemoval?.pod} 的商务录入记录？</p>
