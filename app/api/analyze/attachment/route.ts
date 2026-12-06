@@ -63,7 +63,7 @@ export async function POST(request: Request) {
     if (!assembled) {
       const analysis = analyzeLocally({ body: "" });
       return respond({ mode: "demo", analysis, risk: { level: "low", findings: [] },
-        draft: draftInquiryReply(analysis), ai_insights: null, attachment_results });
+        draft: draftInquiryReply(analysis), draft_source: "local", ai_insights: null, attachment_results });
     }
     // Read mail headers only from the user's message. Attachment headers remain cargo evidence.
     const heading = /^(From|Reply-To|Subject):([^\r\n]*)\r?\n?/i;

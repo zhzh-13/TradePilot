@@ -4,13 +4,13 @@ import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowRight, Copy, FilePenLine, GripHorizontal, Minus, Send, X } from "lucide-react";
-import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
+import { ArrowRight, Copy, FilePenLine, GripHorizontal, Lightbulb, Minus, Send, X } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState, type PointerEvent } from "react";
 import { Button } from "@/components/ui";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { redactDockyText, type DockyRoute } from "@/lib/docky-privacy";
 import { useLocalAssets } from "@/lib/local-store";
-import { readDockyContext, readSimulatorDocky, simulatorDockyKey, simulatorFillEvent, type SimulatorDockyUpdate } from "./docky-context";
+import { dockyOpenEvent, readDockyContext, readSimulatorDocky, simulatorDockyKey, simulatorFillEvent, type SimulatorDockyUpdate } from "./docky-context";
 import styles from "./docky-pet.module.css";
 
 const DockyModel = dynamic(() => import("./docky-model"), {
@@ -45,11 +45,13 @@ const mobileQuery = "(max-width: 640px)";
 export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   const pathname = usePathname();
   const route = routes[pathname];
+  const inSimulator = pathname === "/simulator";
   const assets = useLocalAssets();
   const panelId = useId();
   const dock = useRef<HTMLElement>(null);
   const visual = useRef<HTMLDivElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
+  const guideButton = useRef<HTMLButtonElement>(null);
   const expandButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const saved = useRef<Point>(origin);
@@ -72,22 +74,34 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   const [notice, setNotice] = useState("");
   const [simulator, setSimulator] = useState<SimulatorDockyUpdate | null>(null);
 
-  useEffect(() => {
-    setSimulator(pathname === "/simulator" ? readSimulatorDocky() : null);
-  }, [pathname]);
+  const openPanel = useCallback(() => {
+    window.clearTimeout(clickTimer.current);
+    setBubble("");
+    setCollapsed(false);
+    setOpen(true);
+    try { localStorage.removeItem(collapsedKey); } catch {}
+    requestAnimationFrame(() => closeButton.current?.focus({ preventScroll: true }));
+  }, []);
 
   useEffect(() => {
-    if (pathname !== "/simulator") return;
+    setSimulator(inSimulator ? readSimulatorDocky() : null);
+  }, [inSimulator]);
+
+  useEffect(() => {
+    if (!inSimulator) return;
     const hint = (event: Event) => {
       const update = (event as CustomEvent<SimulatorDockyUpdate | null>).detail;
       setSimulator(update);
       if (!update?.reminder || open || collapsed || document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      setBubble(update.reminder);
       setBounce(value => value + 1);
     };
     window.addEventListener(simulatorDockyKey, hint);
-    return () => window.removeEventListener(simulatorDockyKey, hint);
-  }, [pathname, open, collapsed]);
+    window.addEventListener(dockyOpenEvent, openPanel);
+    return () => {
+      window.removeEventListener(simulatorDockyKey, hint);
+      window.removeEventListener(dockyOpenEvent, openPanel);
+    };
+  }, [inSimulator, open, collapsed, openPanel]);
 
   function place({ x, y }: Point) {
     const element = dock.current;
@@ -207,7 +221,11 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
       { transform: "translateY(-3px)", offset: 0.85 },
       { transform: "translateY(0)", offset: 1 },
     ], { duration: 560, easing: "ease-out" });
-    return () => motion?.cancel();
+    const cue = guideButton.current?.animate(
+      [{ transform: "translateY(0)" }, { transform: "translateY(-5px)" }, { transform: "translateY(0)" }],
+      { duration: 360, easing: "ease-out" },
+    );
+    return () => { motion?.cancel(); cue?.cancel(); };
   }, [bounce, paused]);
 
   function startDrag(event: PointerEvent<HTMLElement>) {
@@ -243,7 +261,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   function close() {
     setOpen(false);
     setBubble("");
-    launcher.current?.focus();
+    requestAnimationFrame(() => (guideButton.current ?? launcher.current)?.focus({ preventScroll: true }));
   }
 
   function collapse() {
@@ -266,9 +284,8 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   }
 
   function toggle() {
-    setBubble("");
-    if (!open) requestAnimationFrame(() => closeButton.current?.focus({ preventScroll: true }));
-    setOpen(!open);
+    if (open) close();
+    else openPanel();
   }
 
   async function ask(text: string) {
@@ -318,16 +335,18 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   if (!route) return null;
   if (collapsed) {
     return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" data-collapsed="true">
-      <button ref={expandButton} type="button" className={styles.pill} aria-label="展开 Docky 桌宠" onClick={expand}>
+      <button ref={expandButton} type="button" className={styles.pill}
+        aria-label={inSimulator ? "展开 Docky · 本关提示" : "展开 Docky 桌宠"} onClick={inSimulator ? openPanel : expand}>
         <Image src="/assets/mascot/docky-3d.png" alt="" width={24} height={24} unoptimized />
-        <span>Docky</span>
+        <span>{inSimulator ? "Docky · 本关提示" : "Docky"}</span>
       </button>
     </aside>;
   }
   const [scene, ...shortcuts] = scenes[route];
   const pose = busy ? "scan" : mood;
   const showModel = has3dModel && (mobile === false || open);
-  const hint = pathname === "/simulator" ? simulator?.hint : undefined;
+  const hint = inSimulator ? simulator?.hint : undefined;
+  const guideLabel = simulator?.reminder ?? hint?.bubble ?? "点我看本关提示与参考邮件";
 
   return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" data-open={open} data-paused={paused}>
     {open && <section id={panelId} className={styles.panel} aria-label="向 Docky 提问" onKeyDown={(event) => {
@@ -386,7 +405,11 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
       <span className={styles.notice} role="status">{notice}</span>
     </section>}
     <div className={styles.launcher} data-model={showModel}>
-      {bubble && <p className={styles.bubble} role="status">{bubble}</p>}
+      {inSimulator && !open && <button ref={guideButton} type="button" className={`${styles.bubble} ${styles.guideButton}`}
+        data-emphasis={Boolean(simulator?.reminder)} aria-expanded={false} onClick={openPanel}>
+        <Lightbulb size={16} aria-hidden="true" /><span>{guideLabel.includes("点我") ? guideLabel : `点我 · ${guideLabel}`}</span>
+      </button>}
+      {!inSimulator && bubble && <p className={styles.bubble} role="status">{bubble}</p>}
       <div className={styles.figure} ref={visual} data-mood={pose} data-busy={busy || undefined} data-feedback={turns.length > 0 || undefined}>
         <div className={styles.motion}>
           {showModel ? <DockyModel paused={paused} interactive={open} /> : (

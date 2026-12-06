@@ -27,21 +27,21 @@ const fieldNames = {
   pickup_location: "提货地", pol: "起运港／机场", destination_location: "目的地线索", pod: "目的港／机场",
   customer: "发件人", commodity: "品名", stackable: "堆叠属性",
   hs6_candidates: "HS6 候选", pieces: "件数", gross_weight: "总毛重", dimensions: "单件尺寸",
-  volume: "总体积", container: "箱型与箱量", chargeable_weight_kg: "预估计费重 CW（1:167 推导）", cargo_ready_date: "货好日",
+  volume: "总体积", container: "箱型与箱量", chargeable_weight_kg: "预估计费重 CW", cargo_ready_date: "货好日",
   incoterm: "贸易条款", urgency: "时效诉求", isf_filer: "ISF 申报方", special_cargo: "特殊货属性",
   quote_requests: "客户询价关注项", additional_requirements: "附加要求",
 } satisfies Record<Exclude<keyof InquiryAnalysis, "missing_fields" | "warnings" | "dimension_groups">, string>;
 
 const businessLabels: Record<string, string> = {
   air: "空运", ocean: "海运", courier: "快递", fcl: "整柜（FCL）", lcl: "拼箱（LCL）",
-  transit_time: "运输时效", routing: "路线", vessel: "船舶", rate_match: "比价", space: "舱位",
+  transit_time: "运输时效", routing: "路线", vessel: "船舶", rate_match: "比价", space: "舱位", direct_flight: "直飞",
 };
 
 const warningNames = {
   ambiguous_date: "货好日歧义", imperial_units: "英制单位", fcc: "FCC 无线核验",
-  air_chargeable_weight: "空运计费重 1:167", battery_magnetism: "UN38.3 与磁检", isf: "ISF 10+2",
+  air_chargeable_weight: "空运计费重", battery_magnetism: "UN38.3 与磁检", isf: "ISF 10+2",
   transport_conflict: "运输方式冲突", origin_options: "多个起运机场", destination_area: "目的机场待确认",
-  packing_confirmation: "件重尺待复核", past_schedule: "拟订船期已过期", stackability_conflict: "堆叠属性待确认",
+  packing_confirmation: "件重尺待复核", packing_mismatch: "抬头与装箱明细不一致", past_schedule: "拟订船期已过期", stackability_conflict: "堆叠属性待确认",
 };
 const riskNames = {
   free_mail_impersonation: "免费邮箱身份核验", reply_to_mismatch: "Reply-To 域名不同",
@@ -49,7 +49,7 @@ const riskNames = {
 };
 const warningAnchors: Partial<Record<keyof typeof warningNames, string>> = {
   transport_conflict: "terminals", origin_options: "terminals", destination_area: "terminals",
-  packing_confirmation: "imperial_units", past_schedule: "ocean-cutoff-vgm-si-cy",
+  packing_confirmation: "imperial_units", packing_mismatch: "imperial_units", past_schedule: "ocean-cutoff-vgm-si-cy",
 };
 const toneLabels: Record<ReplyTone, string> = { standard: "专业标准", proactive: "积极促单", strict: "严谨风控" };
 type AttachmentStatus = "selected" | AttachmentResult["status"];
@@ -74,7 +74,7 @@ function Diagnosis({ insights }: { insights: AiInsights }) {
     </dl>
     <div><Badge tone="info" className={styles.profile}>{insights.profile_label}</Badge></div>
     <p><strong>跟单建议</strong> {insights.strategy_tip}</p>
-    {insights.customer_questions.length > 0 && <div><h4>客户具体提问</h4>
+    {insights.customer_questions.length > 0 && <div><h4>回信待确认问题</h4>
       <ul className={styles.checks}>{insights.customer_questions.map((question, index) => <li key={index}>{question}</li>)}</ul>
     </div>}
   </section>;
@@ -248,7 +248,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
         return field && key !== "customer" ? [[fieldNames[key], field.value]] : [];
       })),
       待确认: analysis.missing_fields,
-      客户提问: result?.ai_insights?.customer_questions,
+      回信待确认问题: result?.ai_insights?.customer_questions,
     }).slice(0, 4000);
     const response = await fetch("/api/ai/assist", {
       method: "POST", signal, headers: { "Content-Type": "application/json", ...getUserAiHeaders() },
@@ -390,7 +390,12 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
           </form>
         </Card>
         <Card>
-          <div className="panel-heading" data-tour-target="desk-reply"><h2 ref={draftHeading} tabIndex={-1}><Send size={17} />双语回复草稿</h2></div>
+          <div className={`panel-heading ${styles.draftHeading}`} data-tour-target="desk-reply">
+            <h2 ref={draftHeading} tabIndex={-1}><Send size={17} />双语回复草稿</h2>
+            {result?.draft_source === "ai" && <Badge tone="accent">AI 生成草稿</Badge>}
+            {result?.draft_source === "rule_fallback" && <Badge tone="warning" title={result.draft_fallback_reason}>规则模板兜底（校验回退）</Badge>}
+            {result?.draft_source === "local" && <Badge tone="neutral">本地规则草稿</Badge>}
+          </div>
           {draft ? <div className={styles.editor}>
             <label htmlFor="reply-en">英文回复</label>
             <Textarea id="reply-en" lang="en" rows={10} value={draft.en} ref={englishDraft} disabled={analyzing} onCopy={guardManualCopy}

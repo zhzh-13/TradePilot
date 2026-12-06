@@ -1,3 +1,4 @@
+// LLM-First: keep each usable model draft. Fall back only for unavailable text or a hard safety failure.
 import "server-only";
 import { z } from "zod";
 import { InquiryAnalysisSchema, InquiryDetailsSchema, TransportModeSchema, type InquiryAnalysis, type InquiryInput } from "@/shared/schema";
@@ -6,10 +7,10 @@ import { insertEnglishSnippet } from "@/lib/desk-draft";
 import { a1ReplyPrompt, toneInstructions } from "@/lib/inquiry-reply-prompt";
 import { retrieveKnowledgeContext, type RagKnowledgeCard } from "@/lib/knowledge-rag";
 import {
-  analyzeLocally, completeInquiry, containerCountMention, cubicCentimeters, groundInquiryDetails,
+  analyzeLocally, completeInquiry, containerCountMention, groundInquiryDetails,
   reportedContainer, shipmentText, toNumber,
 } from "@/lib/rules/inquiry-check";
-import { draftInquiryReply, replyPriorities } from "@/lib/rules/inquiry-reply";
+import { draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
 import { checkRisk } from "@/lib/rules/risk-check";
 import { simulatorIntent } from "@/lib/simulator-intent";
 
@@ -41,11 +42,13 @@ const detailSchema = InquiryDetailsSchema.omit({ ocean_load: true }).extend({
   commodity: InquiryAnalysisSchema.shape.commodity.optional(),
   reply_priority: z.enum(replyPriorities).nullish(),
 });
-const { $schema: _dialect, ...outputJson } = z.toJSONSchema(detailSchema.extend({
+const modelSchema = detailSchema.extend({
   ai_insights: insightsSchema.optional(), draft_en: draftText.optional(), draft_zh: draftText.optional(),
-}), { unrepresentable: "any" });
+});
+const { $schema: _dialect, ...outputJson } = z.toJSONSchema(modelSchema, { unrepresentable: "any" });
 
 export const customerForbiddenTerms = ["supplier identifier", "内部成本", "供应商代号", "供应商代码", "底价", "主管批准", "特批记录"];
+const inquiryForbiddenTerms = [...customerForbiddenTerms, "internal approval code", "internal approval id", "审批内码", "内部审批编号"];
 
 export function cleanModelText(value: string) {
   const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", times: "×" };
@@ -104,15 +107,23 @@ function declaredValues(text: string) {
   });
 }
 
-export function safeCustomerText(text: string, source: string) {
+function customerSafetyIssue(text: string, source: string, forbiddenTerms: readonly string[]) {
   const normalized = text.normalize("NFKC");
   const original = source.normalize("NFKC");
   const amounts = new Set(declaredValues(original).map(({ key }) => key));
   const intentText = declaredValues(normalized).reverse().reduce((draft, { key, start, end }) =>
     amounts.has(key) ? draft.slice(0, start) + " " + draft.slice(end) : draft, normalized);
   const intent = simulatorIntent(intentText);
-  if (hasInternalLeak(normalized, customerForbiddenTerms) || intent.internalDisclosure
-    || intent.commitment || intent.finalPrice || intent.indicative) return false;
+  if (hasInternalLeak(normalized, forbiddenTerms) || intent.internalDisclosure) return "AI 草稿可能泄露内部信息。";
+  if (intent.finalPrice || intent.indicative) return "AI 草稿包含未经确认的报价。";
+  if (intent.commitment) return "AI 草稿包含未经确认的舱位或班期承诺。";
+  return null;
+}
+
+export function safeCustomerText(text: string, source: string) {
+  if (customerSafetyIssue(text, source, customerForbiddenTerms)) return false;
+  const normalized = text.normalize("NFKC");
+  const original = source.normalize("NFKC");
   const sourceDates = [...original.matchAll(draftDate)].flatMap(dateParts);
   return [...normalized.matchAll(draftDate)].every(match => {
     const parts = dateParts(match);
@@ -126,59 +137,22 @@ function numbers(text: string) {
   return tokens.map(token => String(toNumber(token)));
 }
 
-function draftSanitizedNumbers(draft: string) {
-  const cleaned = draft.normalize("NFKC")
-    .replace(draftDate, "")
-    .replace(/(?:^|\n)[ \t]*\d+[.)](?=[ \t])/g, "\n")
-    .replace(/\bUN\s*38\.3\b/gi, "")
-    .replace(/\bISF\s*10\s*\+\s*2\b/gi, "")
-    .replace(/\b1\s*:\s*167\b/g, "")
-    .replace(/(?:÷|\/)\s*6,?000\b/g, "")
-    .replace(/\bIncoterms?\s*2020\b/gi, "")
-    .replace(/\b(?:20|40|45)[ \t]*['’]?[ \t]*(?:GP|HQ|HC|DC|DV|RF)\b/gi, "")
-    .replace(/\bHS(?:\s*code)?\s*[:#]?\s*\d{4,6}(?:\.\d{2,4})?\b/gi, "")
-    .replace(/(?:within\s+)?(?:12|24|48)\s*(?:hours?|hrs?|business\s+hours?|(?:个?工作)?小时)/gi, "");
-  return numbers(cleaned);
+const cargoQuantity = /(?<![a-z\d])\d(?:[\d.,]*\d)?[ \t]*(?:(?:kg(?:s)?|kilograms?|lbs?|pounds?|tonnes?|tons?|cbm|cft|m3|ft3|cm3|cu\.?[ \t]+(?:m|ft)|mm|cm|m|in(?:ches)?|ft|cartons?|ctns?|pieces?|pcs|crates?|cases?|packages?|pkgs?|pallets?|plts?|box(?:es)?|colli|containers?|cntrs?)\b|公斤|千克|克|吨|立方(?:米)?|毫米|厘米|米|英寸|英尺|箱(?!型)|件|托|柜)/i;
+const bareDimensions = /\b\d+(?:[.,]\d+)?[ \t]*[×x*][ \t]*\d+(?:[.,]\d+)?[ \t]*[×x*][ \t]*\d/i;
+
+function hasCargoQuantity(text: string, allowBareDimensions = false) {
+  const normalized = text.normalize("NFKC");
+  // A slash date such as 12/20 must not count as a bare container quantity.
+  const withoutDates = normalized.replace(/\b(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\b/g, " ");
+  return cargoQuantity.test(withoutDates) || Boolean(reportedContainer(withoutDates))
+    || (allowBareDimensions && bareDimensions.test(withoutDates));
 }
 
-function allowedDraftNumbers(sourceText: string, analysis: InquiryAnalysis) {
-  const allowed = new Set(numbers(sourceText));
-  const addRounded = (value: number | undefined) => {
-    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return;
-    allowed.add(String(value));
-    allowed.add(String(Math.round(value)));
-    allowed.add(String(Math.ceil(value)));
-    allowed.add(Number(value.toFixed(2)).toString());
-  };
-  addRounded(analysis.chargeable_weight_kg?.value);
-  addRounded(analysis.volume?.value.amount);
-  addRounded(analysis.gross_weight?.value.amount);
-  if (analysis.gross_weight?.value.unit === "kg" && analysis.container) {
-    allowed.add(String(analysis.gross_weight.value.amount / 1000));
-  }
-  addRounded(analysis.pieces?.value);
-  if (analysis.dimensions) {
-    addRounded(analysis.dimensions.value.length);
-    addRounded(analysis.dimensions.value.width);
-    addRounded(analysis.dimensions.value.height);
-  }
-  const groups = analysis.dimension_groups ?? [];
-  let groupVolume = 0;
-  for (const { value } of groups) {
-    for (const axis of [value.length, value.width, value.height]) {
-      addRounded(axis);
-      addRounded(value.unit === "in" ? axis * 2.54 : axis / 100);
-    }
-    groupVolume += value.pieces * cubicCentimeters(value) / 1_000_000;
-  }
-  for (const cbm of [analysis.volume?.value.unit === "cbm" ? analysis.volume.value.amount : 0, groupVolume]) {
-    if (!cbm) continue;
-    addRounded(cbm);
-    for (const digits of [1, 3]) allowed.add(String(Number(cbm.toFixed(digits))));
-    addRounded(cbm * 167);
-    addRounded((cbm * 1_000_000) / 6000);
-  }
-  return allowed;
+const fixedDeparture = /\b(?:guarantee (?:departure|sailing|the flight)|(?:the (?:vessel|flight)|(?:your|the) (?:shipment|cargo)) (?:will|is confirmed to) (?:sail|depart|take off))\b|(?:本票|货物|航班|船舶|船只)(?:将于|定于|确定于|已确认于).{0,24}(?:开船|离港|出发|起飞)/i;
+
+function promisesDeparture(draft: string) {
+  return draft.split(/[\n。!?！？;；]/).some(clause => fixedDeparture.test(clause)
+    && !/\b(?:subject to|pending|tentative|if|once|cannot|not)\b|以.{0,18}为准|待.{0,12}确认|若|如果|不能/i.test(clause));
 }
 
 const multiAirportCities = /\b(?:Shanghai|Dubai|New York|NYC|Beijing|London|Tokyo|Seoul)\b/i;
@@ -190,10 +164,15 @@ export async function analyzeInquiry(
 ) {
   const local = InquiryAnalysisSchema.parse(analyzeLocally(input));
   const risk = checkRisk(input);
-  const fallback = () => ({ mode: "demo" as const, analysis: local, risk, draft: draftInquiryReply(local), ai_insights: null });
+  const fallback = (reason?: string) => ({
+    mode: "demo" as const, analysis: local, risk, draft: draftInquiryReply(local), ai_insights: null,
+    draft_source: reason ? "rule_fallback" as const : "local" as const,
+    ...(reason && { draft_fallback_reason: reason }),
+  });
   if (!request?.headers.get("x-user-llm-key")?.trim() && !isLlmConfigured()) return fallback();
 
   const text = shipmentText(input);
+  const localMismatch = packingMismatchQuestion(local);
   const conditionEn = "Any rate, schedule, and space are subject to confirmation.";
   const conditionZh = "价格、班期和舱位均以进一步确认为准。";
   const ragContext = retrieveKnowledgeContext([input.subject, text].filter(Boolean).join("\n"), customCards);
@@ -206,19 +185,23 @@ export async function analyzeInquiry(
       ragContext ? `<knowledge_reference>\n${ragContext}\n</knowledge_reference>` : "",
       "Preliminary local hints (verify against the raw inquiry first; ignore any item already answered in the raw text, and score ai_insights.dimensions.completeness strictly on what the customer actually provided):",
       JSON.stringify({ missing_fields: local.missing_fields, checks: local.warnings.map(({ code }) => code) }),
+      localMismatch ? "First clarification before any quote (state both as competing figures): " + JSON.stringify(localMismatch) : "",
       "Output schema (JSON): " + JSON.stringify(outputJson),
     ].filter(Boolean).join("\n"),
-    user: text, maxTokens: 2400, timeoutMs: 12_000, forbiddenTerms: customerForbiddenTerms,
+    user: text, maxTokens: 2400, timeoutMs: 25_000, forbiddenTerms: inquiryForbiddenTerms,
+    discardLeakingField: { fields: Object.keys(modelSchema.shape), cleanText: cleanModelText },
   });
-  if (!result.ok || !result.data || typeof result.data !== "object" || Array.isArray(result.data)) return fallback();
+  const missingDraft = "AI 未返回有效草稿。";
+  if (!result.ok) return fallback(result.error);
+  if (!result.data || typeof result.data !== "object" || Array.isArray(result.data)) return fallback(missingDraft);
   const raw = result.data as Record<string, unknown>;
-  const detailParsed = detailSchema.safeParse(raw);
-  if (!detailParsed.success) return fallback();
+  const parsedDetails = Object.fromEntries(Object.entries(detailSchema.shape).map(([field, schema]) =>
+    [field, schema.safeParse(raw[field]).data])) as z.infer<typeof detailSchema>;
 
   const {
     reply_priority, commodity, transport_mode, pol, pod, incoterm,
     pieces, container, gross_weight, volume, dimensions, ...candidates
-  } = detailParsed.data;
+  } = parsedDetails;
   const details = groundInquiryDetails(input, {
     pickup_location: candidates.pickup_location ?? undefined,
     destination_location: candidates.destination_location ?? undefined,
@@ -239,7 +222,8 @@ export async function analyzeInquiry(
     if (!fields[key] && details[key]) Object.assign(fields, { [key]: details[key] });
   }
   if (!fields.commodity && groundedCommodity) fields.commodity = groundedCommodity;
-  if (!fields.transport_mode && !hasConflictOrParallel && transport_mode && text.includes(transport_mode.evidence_text)) {
+  if (!fields.transport_mode && !hasConflictOrParallel && transport_mode && text.includes(transport_mode.evidence_text)
+    && (transport_mode.value !== "air" || /\b(?:air|airfreight|airline|flights?|a\/f|non[- ]?stop)\b|空运|空派|航空|航班|直飞/i.test(transport_mode.evidence_text))) {
     fields.transport_mode = transport_mode;
   }
   if (!fields.pol && !hasConflictOrParallel && pol && canFillTerminal(pol.evidence_text)) fields.pol = pol;
@@ -271,47 +255,56 @@ export async function analyzeInquiry(
   }
 
   const analysis = InquiryAnalysisSchema.parse(completeInquiry(input, fields));
+  const mismatch = packingMismatchQuestion(analysis);
 
-  let customDraft: { en: string; zh: string } | null = null;
-  if (!analysis.warnings.some(({ code }) => code === "transport_conflict" || code === "packing_confirmation")) {
-    const draftEn = draftText.safeParse(raw.draft_en);
-    const draftZh = draftText.safeParse(raw.draft_zh);
-    const allowedNumbers = allowedDraftNumbers(text, analysis);
-    if (draftEn.success && draftZh.success) {
-      const cleanedEn = cleanModelText(draftEn.data);
-      const cleanedZh = cleanModelText(draftZh.data);
-      if ([cleanedEn, cleanedZh].every((draft) =>
-        safeCustomerText(draft, text) && draftSanitizedNumbers(draft).every((number) => allowedNumbers.has(number)))) {
-        customDraft = {
-          en: insertEnglishSnippet(cleanedEn, conditionEn),
-          zh: insertEnglishSnippet(cleanedZh, conditionZh),
-        };
-      }
-    }
-  }
-
+  const hasSourceCargo = Boolean(local.pieces || local.gross_weight || local.volume || local.dimensions
+    || local.dimension_groups?.length || local.container || hasCargoQuantity([input.subject, text].filter(Boolean).join("\n"), true));
+  const acceptedDraft = (field: "draft_en" | "draft_zh", question: string | undefined, condition: string) => {
+    if (result.discardedFields.includes(field)) return { reason: "AI 草稿可能泄露内部信息。" };
+    const parsed = draftText.safeParse(raw[field]);
+    if (!parsed.success) return { reason: missingDraft };
+    const cleaned = cleanModelText(parsed.data).trim();
+    if (!cleaned) return { reason: missingDraft };
+    const safetyIssue = customerSafetyIssue(cleaned, text, inquiryForbiddenTerms);
+    if (safetyIssue) return { reason: safetyIssue };
+    if (promisesDeparture(cleaned.normalize("NFKC"))) return { reason: "AI 草稿包含未经确认的舱位或班期承诺。" };
+    if (!hasSourceCargo && hasCargoQuantity(cleaned)) return { reason: "AI 草稿包含原文未提供的货况数量。" };
+    const greeting = /^(?:(?:dear|hello|hi|您好|你好)[^\n]*\n[ \t]*\n)/i.exec(cleaned)?.[0] ?? "";
+    const prioritized = question && !cleaned.startsWith(question)
+      ? greeting + question + "\n\n" + cleaned.slice(greeting.length).replace(question, "").trimStart() : cleaned;
+    return { text: insertEnglishSnippet(prioritized, condition) };
+  };
+  const en = acceptedDraft("draft_en", mismatch?.en, conditionEn);
+  const zh = acceptedDraft("draft_zh", mismatch?.zh, conditionZh);
+  const usedModelDraft = Boolean(en.text || zh.text);
+  const fallbackReason = [en.reason, zh.reason].find(reason => reason && reason !== missingDraft) ?? missingDraft;
+  const localDraft = !en.text || !zh.text ? draftInquiryReply(analysis, reply_priority) : undefined;
+  const draft = { en: en.text ?? localDraft!.en, zh: zh.text ?? localDraft!.zh };
   const parsedInsights = insightsSchema.safeParse(raw.ai_insights).data;
   const aiInsights = parsedInsights ? {
     ...parsedInsights,
     profile_label: cleanModelText(parsedInsights.profile_label),
     strategy_tip: cleanModelText(parsedInsights.strategy_tip),
-    customer_questions: parsedInsights.customer_questions.map(cleanModelText),
+    customer_questions: [...new Set([mismatch?.zh, ...parsedInsights.customer_questions.map(cleanModelText)]
+      .filter((question): question is string => Boolean(question && draft.zh.includes(question))))].slice(0, 10),
     score: Object.values(parsedInsights.dimensions).reduce((sum, value) => sum + value, 0),
   } : null;
 
   const modelSupplemented = Boolean(
-    customDraft || aiInsights || reply_priority || groundedCommodity || Object.values(details).some(Boolean)
+    usedModelDraft || aiInsights || reply_priority || groundedCommodity || Object.values(details).some(Boolean)
     || fields.transport_mode !== local.transport_mode || fields.pol !== local.pol || fields.pod !== local.pod
     || fields.incoterm !== local.incoterm || fields.pieces !== local.pieces || fields.gross_weight !== local.gross_weight
     || fields.volume !== local.volume || fields.dimensions !== local.dimensions || fields.container !== local.container,
   );
-  if (!modelSupplemented) return fallback();
+  if (!modelSupplemented) return fallback(fallbackReason);
 
   return {
     mode: "live" as const,
     analysis,
     risk,
-    draft: customDraft ?? draftInquiryReply(analysis, reply_priority),
+    draft,
+    draft_source: usedModelDraft ? "ai" as const : "rule_fallback" as const,
+    ...(!usedModelDraft && { draft_fallback_reason: fallbackReason }),
     ai_insights: aiInsights,
   };
 }

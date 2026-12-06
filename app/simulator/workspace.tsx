@@ -5,7 +5,7 @@ import { BookOpen, ClipboardList, FilePenLine, MessageCircle, Send, ShieldAlert,
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Badge, Button, Textarea } from "@/components/ui";
 import { MascotBadge } from "@/components/mascot-badge";
-import { simulatorDockyKey, simulatorFillEvent, type SimulatorDockyUpdate } from "@/components/docky-context";
+import { dockyOpenEvent, simulatorDockyKey, simulatorFillEvent, type SimulatorDockyUpdate } from "@/components/docky-context";
 import { ReviewCardForm, ReviewCards } from "@/components/review-card";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { matchingReviews } from "@/lib/fulfillment";
@@ -255,7 +255,9 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
     {!done && <aside className="panel" aria-label="操作与待核项">
       <div className="panel-heading"><h2><ClipboardList size={18} aria-hidden="true" /> 操作与待核项</h2></div>
       <div className={styles.operations} data-tour-target="simulator-operations">
-        <p className="muted">卡关可点右下角 Docky，查看本关提示与双语参考邮件。</p>
+        <Button variant="secondary" size="sm" onClick={() => window.dispatchEvent(new CustomEvent(dockyOpenEvent))}>
+          <BookOpen size={15} aria-hidden="true" />打开 Docky · 看本关提示与参考邮件
+        </Button>
         {help}
         {actions.length === 0 && <label>
           <span>演练方式</span>
