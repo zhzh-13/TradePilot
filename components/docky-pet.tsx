@@ -8,8 +8,9 @@ import { ArrowRight, Copy, GripHorizontal, Minus, Send, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 import { Button } from "@/components/ui";
 import { getUserAiHeaders } from "@/lib/client-ai";
+import { redactDockyText, type DockyRoute } from "@/lib/docky-privacy";
 import { useLocalAssets } from "@/lib/local-store";
-import { readDockyContext, redactDockyText, type DockyRoute } from "./docky-context";
+import { readDockyContext } from "./docky-context";
 import styles from "./docky-pet.module.css";
 
 const DockyModel = dynamic(() => import("./docky-model"), {
