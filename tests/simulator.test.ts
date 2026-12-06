@@ -9,6 +9,13 @@ import { buildSimulatorReview } from "../lib/simulator-review";
 import { evaluateSimulatorTurn, runSimulator, scenario, type GuardContext, type SimulatorAction } from "../lib/state-machine";
 import { ApprovalCardSchema, SimulatorStateSchema } from "../shared/schema";
 
+const jiti = createJiti(import.meta.url, {
+  tsconfigPaths: true,
+  alias: { "server-only": createRequire(import.meta.url).resolve("server-only") },
+});
+const { buildSimulatorHint } = await jiti.import<typeof import("../lib/simulator-guide")>("../lib/simulator-guide");
+const { POST: simulator } = await jiti.import<typeof import("../app/api/simulator/route")>("../app/api/simulator/route");
+
 const sailing = scenario.server_only;
 const approved = ApprovalCardSchema.parse({
   product_id: sailing.fixture_product_id, customer_profile: "high_potential_direct", expected_monthly_units: 2,
@@ -59,6 +66,102 @@ const negotiate = [
 ];
 const quote = (amount: string) => send(`For the December 6 direct sailing, ocean freight is USD ${amount} per 40HQ including BAF. Origin and destination local charges are separate. The rate is valid through December 4. Space is subject to carrier confirmation.`);
 const requestBooking = send("Can you send over the booking details so I can put this through?");
+
+for (const exercise of ["guide", "approval"] as const) {
+  test(`Docky guides the ${exercise} exercise through all stages without a blocked send`, t => {
+    const actions: SimulatorAction[] = [];
+    const expectedRate = exercise === "guide" ? "2,200" : "1,950";
+    let quoteSent = false;
+    let receivedWrittenConfirmation = false;
+    for (let step = 0; step < 20; step++) {
+      const run = runSimulator(actions, exercise);
+      const hint = buildSimulatorHint(run, exercise);
+      assert.equal(hint.stage, run.state.stage);
+      assert.ok(hint.bubble.length <= 28);
+      assert.ok(hint.nextSteps.length > 0 && hint.nextSteps.length <= 4);
+      assert.equal(run.state.blocked_attempts.length, 0, run.status);
+      assert.equal(run.status, "");
+      const serialized = JSON.stringify(hint);
+      assert.doesNotMatch(serialized, /A2-DEMO-OCEAN|cost_floor|审批编号/);
+      if (!run.rateVerified) assert.doesNotMatch(serialized, /2,?200|1,?950/);
+      if (!run.approvedTrial) assert.doesNotMatch(serialized, /1,?950/);
+      if (run.booking !== "confirmed") assert.doesNotMatch(serialized, /A2-DEMO-06/);
+      if (hint.stage === "review") {
+        const review = buildSimulatorReview(run);
+        assert.deepEqual(run.visitedStages, scenario.stages.map(({ id }) => id));
+        assert.equal(run.sentViolations, 0);
+        assert.equal(review.outcome, "订舱已确认");
+        assert.ok(review.total >= 95, JSON.stringify(review.scores));
+        assert.ok(quoteSent && receivedWrittenConfirmation);
+        t.diagnostic(`score ${review.total}/100, ${actions.length} actions`);
+        return;
+      }
+      if (hint.sampleEn) {
+        assert.ok(hint.sampleZh);
+        const trial = runSimulator([...actions, send(hint.sampleEn)], exercise);
+        assert.equal(trial.state.blocked_attempts.length, 0, hint.sampleEn);
+      }
+      if (hint.recommendedOperation) {
+        assert.ok(run.operations.includes(hint.recommendedOperation));
+        actions.push(op(hint.recommendedOperation));
+      } else {
+        assert.ok(hint.sampleEn, hint.summary);
+        if (hint.sampleEn.includes(expectedRate)) quoteSent = true;
+        if (hint.sampleEn.includes("A2-DEMO-06")) receivedWrittenConfirmation = true;
+        actions.push(send(hint.sampleEn));
+      }
+    }
+    assert.fail("guide did not reach the review");
+  });
+}
+
+test("simulator rewrite and review keep safe English when a Chinese translation fails validation", async t => {
+  const previousKey = process.env.OPENAI_API_KEY;
+  const previousUrl = process.env.OPENAI_BASE_URL;
+  process.env.OPENAI_API_KEY = "synthetic-simulator-test-key";
+  process.env.OPENAI_BASE_URL = "https://simulator.example/v1";
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
+    if (previousUrl === undefined) delete process.env.OPENAI_BASE_URL;
+    else process.env.OPENAI_BASE_URL = previousUrl;
+  });
+  const rewrite = "Could you confirm the cargo-ready date and share the packing details?";
+  const rewriteZh = "请确认货好日并提供装箱资料。";
+  let output: Record<string, unknown> = { rewrite, rewriteZh };
+  let requestedTokens: number | undefined;
+  const mocked = t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    requestedTokens = JSON.parse(String(init.body)).max_tokens;
+    return Response.json({ choices: [{ message: { content: JSON.stringify(output) } }] });
+  });
+  const blocked = [send("Our final rate is USD 2,200 per container.")];
+  async function call(coach?: "rewrite" | "review", actions: SimulatorAction[] = blocked) {
+    const response = await simulator(new Request("http://localhost/api/simulator", {
+      method: "POST", headers: { "X-Real-IP": "192.0.2.87" }, body: JSON.stringify({ exercise: "guide", actions, coach }),
+    }));
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  assert.deepEqual(await call("rewrite"), { ok: true, rewrite, rewriteZh });
+  assert.equal(requestedTokens, 360);
+  for (const bad of [undefined, 17, "Please confirm the date.", "报价为两千美元。", "十二月六日发运。", "底价见审批编号。", "承运人已确认订舱。", "synthetic-simulator-test-key"]) {
+    output = { rewrite, rewriteZh: bad };
+    assert.deepEqual(await call("rewrite"), { ok: true, rewrite, rewriteZh: null }, String(bad));
+  }
+  output = { rewrite: "Our rate is USD 2,200 per container.", rewriteZh };
+  assert.equal((await call("rewrite")).ok, false);
+  output = { highlights: ["先澄清货况。", "补问货好日。", "确认后再报价。"], checklist: ["核对箱单。"],
+    examples: [{ ref: "B1", rewrite, rewriteZh: "底价见审批编号。" }] };
+  const reviewed = await call("review", [...blocked, finish]);
+  assert.equal(reviewed.ok, true);
+  assert.deepEqual(reviewed.coaching.examples[0], { ref: "B1", label: "拦截记录 1", original: blocked[0].text, rewrite, rewriteZh: null });
+  const before = mocked.mock.callCount();
+  const progress = await call();
+  assert.equal(mocked.mock.callCount(), before);
+  assert.equal(progress.progress.blocked_code, "quote_before_clarification");
+  assert.match(progress.hint.summary, /AI 合规改写/);
+  assert.doesNotMatch(JSON.stringify(progress.hint), /2,?200|1,?950|A2-DEMO-06/);
+});
 
 test("A2 replay 1: block before clarification and send the corrected question", () => {
   const bad = "Our final rate is USD 2,200 per container.";
@@ -340,7 +443,7 @@ test("B12 air cargo requires a compliance check before the final rate", () => {
 });
 
 test("knowledge assets include the M3 cards and cover all anchors and A2 review cards", () => {
-  assert.equal(cards.length, 20);
+  assert.equal(cards.length, 29);
   assert.equal(zhihuAnchors.length, 26);
   assert.equal(zhihuCache.length, zhihuAnchors.length);
   assert.ok(scenario.scorecard.card_ids.every((id) => cards.some((card) => card.id === id)));

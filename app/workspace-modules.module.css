@@ -115,7 +115,7 @@
 
 .cardDetails p {
   margin: 8px 0 0;
-  white-space: pre-wrap;
+  white-space: pre-line;
   line-height: 1.65;
 }
 

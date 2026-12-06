@@ -10,6 +10,8 @@ const jiti = createJiti(import.meta.url, {
 });
 const { POST } = await jiti.import<typeof import("../app/api/analyze/attachment/route")>("../app/api/analyze/attachment/route");
 const { callAiVisionText } = await jiti.import<typeof import("../lib/ai-client")>("../lib/ai-client");
+const { applyZhipuVisionPresetConfig, emptyUserAiConfig, getUserAiHeaders, updateVisionBaseUrlConfig } =
+  await jiti.import<typeof import("../lib/client-ai")>("../lib/client-ai");
 
 beforeEach(() => {
   for (const name of ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_VISION_MODEL", "VISION_MODEL",
@@ -261,4 +263,102 @@ test("rejects a vision response that echoes the synthetic credential", async (t)
   const { attachment_results: [file] } = await analyze([image()]);
   assert.equal(file.status, "needs_manual_text");
   assert.ok(!JSON.stringify(file).includes(key));
+});
+
+test("uses separate BYOK vision endpoint and key while main text provider stays DeepSeek", async (t) => {
+  const sent: { url: string; key: string | null; model: string }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const payload = JSON.parse(String(init.body));
+    sent.push({ url, key: new Headers(init.headers).get("authorization"), model: payload.model });
+    return Response.json({ choices: [{ message: { content: cargo } }] });
+  });
+  const crossOriginWithoutKey = await callAiVisionText({
+    request: new Request(endpoint, { headers: {
+      "X-User-LLM-Key": "deepseek-key", "X-User-LLM-Base-URL": "https://api.deepseek.com/v1",
+      "X-User-LLM-Model": "deepseek-flash", "X-User-LLM-Vision-Model": "glm-4v-flash",
+      "X-User-LLM-Vision-Base-URL": "https://open.bigmodel.cn/api/paas/v4",
+    } }),
+    mimeType: "image/png", image: Buffer.from([1]),
+  });
+  assert.equal(crossOriginWithoutKey.ok, false);
+  assert.equal(sent.length, 0);
+
+  const separateVision = await callAiVisionText({
+    request: new Request(endpoint, { headers: {
+      "X-User-LLM-Key": "deepseek-key", "X-User-LLM-Base-URL": "https://api.deepseek.com/v1",
+      "X-User-LLM-Model": "deepseek-flash", "X-User-LLM-Vision-Model": "glm-4v-flash",
+      "X-User-LLM-Vision-Base-URL": "http://127.0.0.1/v1",
+      "X-User-LLM-Vision-Key": "zhipu-free-key",
+    } }),
+    mimeType: "image/png", image: Buffer.from([1]),
+  });
+  assert.equal(separateVision.ok, false);
+  assert.equal(separateVision.source, "byok");
+  assert.match(JSON.stringify(separateVision), /HTTPS 公网/);
+  assert.equal(sent.length, 0);
+});
+
+test("switching vision provider domain clears old synthetic key and sends only new key", async (t) => {
+  const vendorA = {
+    ...emptyUserAiConfig,
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+    apiKey: "synthetic-deepseek-key",
+    visionModel: "vendor-a-vl",
+    visionBaseUrl: "https://vendor-a.example/v1",
+    visionApiKey: "synthetic-vendor-a-key",
+  };
+  const preset = applyZhipuVisionPresetConfig(vendorA);
+  assert.equal(preset.clearedKey, true);
+  assert.equal(preset.config.visionBaseUrl, "https://open.bigmodel.cn/api/paas/v4");
+  assert.equal(preset.config.visionModel, "glm-4v-flash");
+  assert.equal(preset.config.visionApiKey, "");
+
+  const seenAuth: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    seenAuth.push(new Headers(init.headers).get("authorization") ?? "");
+    return Response.json({ choices: [{ message: { content: cargo } }] });
+  });
+
+  const beforeNewKey = await callAiVisionText({
+    request: new Request(endpoint, { headers: getUserAiHeaders(preset.config) }),
+    mimeType: "image/png", image: Buffer.from([1]),
+  });
+  assert.equal(beforeNewKey.ok, false);
+  assert.equal(seenAuth.length, 0);
+
+  const partial = updateVisionBaseUrlConfig({ ...preset.config, visionApiKey: "synthetic-zhipu-key" }, "https://", preset.boundOrigin);
+  assert.equal(partial.clearedKey, false);
+  assert.equal(partial.config.visionApiKey, "synthetic-zhipu-key");
+  const manualSwitch = updateVisionBaseUrlConfig(partial.config, "https://vendor-b.example/v1", partial.boundOrigin);
+  assert.equal(manualSwitch.clearedKey, true);
+  assert.equal(manualSwitch.config.visionApiKey, "");
+
+  const sameOrigin = updateVisionBaseUrlConfig(
+    { ...manualSwitch.config, visionApiKey: "synthetic-vendor-b-key" },
+    "https://vendor-b.example/v2",
+    manualSwitch.boundOrigin,
+  );
+  assert.equal(sameOrigin.clearedKey, false);
+  assert.equal(sameOrigin.config.visionApiKey, "synthetic-vendor-b-key");
+
+  const clearedToMain = updateVisionBaseUrlConfig(sameOrigin.config, "", sameOrigin.boundOrigin);
+  assert.equal(clearedToMain.clearedKey, true);
+  assert.equal(clearedToMain.config.visionApiKey, "");
+
+  const zhipuWithNewKey = { ...preset.config, visionApiKey: "synthetic-zhipu-key" };
+  const headersForZhipu = getUserAiHeaders(zhipuWithNewKey);
+  assert.equal(headersForZhipu["X-User-LLM-Vision-Base-URL"], "https://open.bigmodel.cn/api/paas/v4");
+  assert.equal(headersForZhipu["X-User-LLM-Vision-Key"], "synthetic-zhipu-key");
+  assert.ok(!JSON.stringify(headersForZhipu).includes("synthetic-vendor-a-key"));
+
+  const vendorBLocalCheck = updateVisionBaseUrlConfig(zhipuWithNewKey, "https://vendor-b.example/v1", preset.boundOrigin);
+  assert.equal(vendorBLocalCheck.clearedKey, true);
+  const withoutVendorBKey = await callAiVisionText({
+    request: new Request(endpoint, { headers: getUserAiHeaders(vendorBLocalCheck.config) }),
+    mimeType: "image/png", image: Buffer.from([1]),
+  });
+  assert.equal(withoutVendorBKey.ok, false);
+  assert.equal("reason" in withoutVendorBKey && withoutVendorBKey.reason, "vision_unconfigured");
+  assert.equal(seenAuth.length, 0);
 });

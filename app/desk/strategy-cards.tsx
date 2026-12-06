@@ -63,7 +63,9 @@ function SourcingCard({ request }: { request: SourcingRequest }) {
   }
 
   return <div className={styles.strategyBody}>
-    <p className="muted">暂无直签或有效外采资源。请向商务确认舱位、费用及有效期。</p>
+    <p className="muted">{request.transport_mode === "air"
+      ? "本地报价库暂无该航线的可用报价。请按实际诉求核查直飞／中转航班、运价及舱位，外部报价可录入外采单。"
+      : "本地报价库暂无该航线的可用报价。请核查实际船期、舱位、费用及有效期，外部报价可录入外采单。"}</p>
     {!show ? <div><Button size="sm" onClick={() => setShow(true)}>生成脱敏外采单</Button></div> : <>
       <label>通用品名 <Input value={commodity} maxLength={80} onChange={(event) => {
         setCommodity(event.target.value); setChecked(false); setStatus("");

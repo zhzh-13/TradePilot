@@ -145,7 +145,8 @@ export async function callAiJson({
   timeoutMs?: number;
   forbiddenTerms?: readonly string[];
   internalOutput?: boolean;
-  discardLeakingField?: string;
+  discardLeakingField?: string | { array: string; field: string }
+    | { fields: readonly string[]; cleanText: (text: string) => string };
 }) {
   const started = Date.now();
   const userKey = request.headers.get("x-user-llm-key")?.trim();
@@ -186,14 +187,41 @@ export async function callAiJson({
     const [choice] = parsed.data.choices;
     if (choice.finish_reason && choice.finish_reason !== "stop") return fail("AI 服务返回不完整。");
     const content = choice.message.content.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i, "$1");
-    const data: unknown = JSON.parse(content);
-    if (discardLeakingField && data && typeof data === "object" && !Array.isArray(data) && Object.hasOwn(data, discardLeakingField)) {
+    let data: unknown = JSON.parse(content);
+    const discardedFields: string[] = [];
+    if (discardLeakingField && data && typeof data === "object" && !Array.isArray(data)) {
       const record = data as Record<string, unknown>;
-      if (hasInternalLeak(JSON.stringify(record[discardLeakingField]).normalize("NFKC"), forbiddenTerms)) record[discardLeakingField] = null;
+      const clearLeak = (item: unknown, field: string, cleanText?: (text: string) => string) => {
+        if (!item || typeof item !== "object" || !Object.hasOwn(item, field)) return;
+        const row = item as Record<string, unknown>;
+        const value = JSON.stringify(row[field]);
+        let echoesKey = value.includes(key);
+        const cleaned = cleanText ? JSON.stringify(row[field], (_, part) => {
+          if (typeof part !== "string") return part;
+          const decoded = cleanText(part);
+          echoesKey ||= part.includes(key) || decoded.includes(key);
+          return decoded;
+        }) : value;
+        if (echoesKey || hasInternalLeak(value.normalize("NFKC"), forbiddenTerms)
+          || (cleanText && hasInternalLeak(cleaned.normalize("NFKC"), forbiddenTerms))) {
+          row[field] = null;
+          discardedFields.push(field);
+        }
+      };
+      if (typeof discardLeakingField === "string") clearLeak(record, discardLeakingField);
+      else if ("array" in discardLeakingField) {
+        const rows = record[discardLeakingField.array];
+        if (Array.isArray(rows)) for (const row of rows) clearLeak(row, discardLeakingField.field);
+      } else {
+        const { fields, cleanText } = discardLeakingField;
+        const publicData = Object.fromEntries(fields.filter(field => Object.hasOwn(record, field)).map(field => [field, record[field]]));
+        for (const field of Object.keys(publicData)) clearLeak(publicData, field, cleanText);
+        data = publicData;
+      }
     }
     const normalized = JSON.stringify(data);
     if ((!internalOutput && hasInternalLeak(normalized, forbiddenTerms)) || normalized.includes(key)) return fail("AI 返回内容包含内部字段。");
-    return { ok: true as const, ...details(), data };
+    return { ok: true as const, ...details(), data, discardedFields };
   } catch (error) {
     if (error instanceof PrivateAddressError) return fail(publicUrlError);
     if (error instanceof SyntaxError) return fail("AI 服务未返回 JSON。");
@@ -227,7 +255,12 @@ export async function callAiVisionText({ request, mimeType, image }: {
   const textModel = request.headers.get("x-user-llm-model")?.trim();
   const byokModel = request.headers.get("x-user-llm-vision-model")?.trim()
     || (textModel && visionModelPattern.test(textModel) ? textModel : undefined);
-  const byokReady = Boolean(userKey && userBase && byokModel);
+  const byokVisionBase = request.headers.get("x-user-llm-vision-base-url")?.trim() || userBase;
+  const byokVisionOriginSame = byokVisionBase && userBase && URL.canParse(byokVisionBase) && URL.canParse(userBase)
+    && new URL(byokVisionBase).origin === new URL(userBase).origin;
+  const byokVisionKey = request.headers.get("x-user-llm-vision-key")?.trim()
+    || (byokVisionOriginSame ? userKey : undefined);
+  const byokReady = Boolean(byokVisionKey && byokVisionBase && byokModel);
   const serverModel = process.env.OPENAI_VISION_MODEL?.trim() || process.env.VISION_MODEL?.trim();
   const textBase = process.env.OPENAI_BASE_URL?.trim();
   const textOrigin = textBase || DEFAULT_BASE_URL;
@@ -237,9 +270,9 @@ export async function callAiVisionText({ request, mimeType, image }: {
   const serverKey = process.env.OPENAI_VISION_API_KEY?.trim() || process.env.VISION_API_KEY?.trim()
     || (sameProvider ? process.env.OPENAI_API_KEY?.trim() : undefined);
   const source = byokReady ? "byok" as const : serverModel && serverKey && serverBase ? "server" as const : "none" as const;
-  const key = byokReady ? userKey! : serverKey;
+  const key = byokReady ? byokVisionKey! : serverKey;
   const model = byokReady ? byokModel! : serverModel;
-  const base = byokReady ? userBase! : serverBase;
+  const base = byokReady ? byokVisionBase! : serverBase;
   const fail = (error: string) => ({ ok: false as const, source, error });
   if (source === "none" || !key || !model || !base) return { ...fail("未配置视觉模型。"), reason: "vision_unconfigured" as const };
   if (!allowed(request)) return fail("请求过于频繁，请稍后再试。");
@@ -264,7 +297,7 @@ export async function callAiVisionText({ request, mimeType, image }: {
     if (!parsed.success) return fail("视觉模型返回格式无效。");
     const text = visionText(parsed.data.choices[0].message.content);
     if (!text) return fail("视觉模型未返回文字。");
-    if ([userKey, serverKey, process.env.OPENAI_API_KEY?.trim()].some((secret) => secret && text.includes(secret))) {
+    if ([userKey, byokVisionKey, serverKey, process.env.OPENAI_API_KEY?.trim()].some((secret) => secret && text.includes(secret))) {
       return fail("AI 返回内容包含凭据。");
     }
     return { ok: true as const, source, text };

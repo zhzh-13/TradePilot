@@ -9,7 +9,7 @@ import { ReviewCards } from "@/components/review-card";
 import { ZhihuResults } from "@/components/zhihu-results";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { customerCopyIssue, deskStrategies, matchingApproval, routeOptions, type FirstShipmentApproval } from "@/lib/desk-business";
-import { insertEnglishSnippet, readDeskSession, writeDeskSession, type AnalysisResult, type ReplyDraft } from "@/lib/desk-draft";
+import { insertEnglishSnippet, readDeskSession, writeDeskSession, type AnalysisResult, type DraftSource, type ReplyDraft } from "@/lib/desk-draft";
 import { createOrder, inquiryScenes, matchingReviews } from "@/lib/fulfillment";
 import { addOrder, listExternalRoutes, listOrders, useLocalAssets } from "@/lib/local-store";
 import type { AiInsights, ReplyTone } from "@/lib/llm";
@@ -27,21 +27,21 @@ const fieldNames = {
   pickup_location: "提货地", pol: "起运港／机场", destination_location: "目的地线索", pod: "目的港／机场",
   customer: "发件人", commodity: "品名", stackable: "堆叠属性",
   hs6_candidates: "HS6 候选", pieces: "件数", gross_weight: "总毛重", dimensions: "单件尺寸",
-  volume: "总体积", container: "箱型与箱量", chargeable_weight_kg: "计费重 CW", cargo_ready_date: "货好日",
+  volume: "总体积", container: "箱型与箱量", chargeable_weight_kg: "预估计费重 CW", cargo_ready_date: "货好日",
   incoterm: "贸易条款", urgency: "时效诉求", isf_filer: "ISF 申报方", special_cargo: "特殊货属性",
   quote_requests: "客户询价关注项", additional_requirements: "附加要求",
 } satisfies Record<Exclude<keyof InquiryAnalysis, "missing_fields" | "warnings" | "dimension_groups">, string>;
 
 const businessLabels: Record<string, string> = {
   air: "空运", ocean: "海运", courier: "快递", fcl: "整柜（FCL）", lcl: "拼箱（LCL）",
-  transit_time: "运输时效", routing: "路线", vessel: "船舶", rate_match: "比价", space: "舱位",
+  transit_time: "运输时效", routing: "路线", vessel: "船舶", rate_match: "比价", space: "舱位", direct_flight: "直飞",
 };
 
 const warningNames = {
   ambiguous_date: "货好日歧义", imperial_units: "英制单位", fcc: "FCC 无线核验",
-  air_chargeable_weight: "空运计费重 1:167", battery_magnetism: "UN38.3 与磁检", isf: "ISF 10+2",
+  air_chargeable_weight: "空运计费重", battery_magnetism: "UN38.3 与磁检", isf: "ISF 10+2",
   transport_conflict: "运输方式冲突", origin_options: "多个起运机场", destination_area: "目的机场待确认",
-  packing_confirmation: "件重尺待复核", past_schedule: "拟订船期已过期", stackability_conflict: "堆叠属性待确认",
+  packing_confirmation: "件重尺待复核", packing_mismatch: "抬头与装箱明细不一致", past_schedule: "拟订船期已过期", stackability_conflict: "堆叠属性待确认",
 };
 const riskNames = {
   free_mail_impersonation: "免费邮箱身份核验", reply_to_mismatch: "Reply-To 域名不同",
@@ -49,7 +49,7 @@ const riskNames = {
 };
 const warningAnchors: Partial<Record<keyof typeof warningNames, string>> = {
   transport_conflict: "terminals", origin_options: "terminals", destination_area: "terminals",
-  packing_confirmation: "imperial_units", past_schedule: "ocean-cutoff-vgm-si-cy",
+  packing_confirmation: "imperial_units", packing_mismatch: "imperial_units", past_schedule: "ocean-cutoff-vgm-si-cy",
 };
 const toneLabels: Record<ReplyTone, string> = { standard: "专业标准", proactive: "积极促单", strict: "严谨风控" };
 type AttachmentStatus = "selected" | AttachmentResult["status"];
@@ -61,6 +61,17 @@ const attachmentStatusLabels: Record<AttachmentStatus, string> = {
   selected: "待解析", parsed: "已解析", partial: "部分解析", needs_manual_text: "待补读", rejected: "未通过",
 };
 const scoreLabels = { completeness: "货况完整度", timing: "时效可行性", intent: "客户意向", compliance: "合规准备度" };
+
+function DraftLanguageBadge({ source, reason }: { source?: DraftSource; reason?: string }) {
+  if (source === "ai") return <Badge tone="accent">AI 生成</Badge>;
+  if (source === "rule_fallback") {
+    return <>
+      <Badge tone="warning" title={reason}>规则回退</Badge>
+      {reason && <span className={styles.draftReason}>回退原因：{reason}</span>}
+    </>;
+  }
+  return <Badge tone="neutral">本地规则</Badge>;
+}
 
 function Diagnosis({ insights }: { insights: AiInsights }) {
   return <section className={styles.diagnosis} aria-label="AI 询盘成单诊断卡">
@@ -74,7 +85,7 @@ function Diagnosis({ insights }: { insights: AiInsights }) {
     </dl>
     <div><Badge tone="info" className={styles.profile}>{insights.profile_label}</Badge></div>
     <p><strong>跟单建议</strong> {insights.strategy_tip}</p>
-    {insights.customer_questions.length > 0 && <div><h4>客户具体提问</h4>
+    {insights.customer_questions.length > 0 && <div><h4>回信待确认问题</h4>
       <ul className={styles.checks}>{insights.customer_questions.map((question, index) => <li key={index}>{question}</li>)}</ul>
     </div>}
   </section>;
@@ -156,7 +167,8 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
     ...(analysis?.warnings.map(({ code }) => warningAnchors[code] ?? code) ?? []),
     ...(result?.risk.findings.map(({ code }) => code) ?? []),
     ...(analysis?.missing_fields.flatMap((field) => anchors.find(({ aliases }) => aliases.includes(field))?.id ?? []) ?? []),
-    ...strategyAnchors, "ambiguous_date", "fcc", "isf",
+    ...strategyAnchors,
+    ...(result ? [] : ["ambiguous_date", "fcc", "isf"]),
   ])].flatMap((id) => anchors.find((anchor) => anchor.id === id) ?? []);
   const activeAnchor = anchors.find(({ id }) => id === anchorId);
   const oceanBackup = analysis?.transport_mode?.value === "air" && /\bocean option\b/i.test(text)
@@ -202,18 +214,20 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
     setError("");
     try {
       const hasAttachments = attachments.length > 0;
+      const customCards = knowledgeCards.slice(0, 50).map(({ id, title, summary, content, tags }) => ({ id, title, summary, content, tags }));
       let body: BodyInit;
       const headers = hasAttachments ? getUserAiHeaders() : { "Content-Type": "application/json", ...getUserAiHeaders() };
       if (hasAttachments) {
         const form = new FormData();
         form.append("text", text);
         form.append("tone", tone);
+        if (customCards.length) form.append("knowledge_cards", JSON.stringify(customCards));
         attachments.forEach(({ file }) => form.append("files", file, file.name));
         form.append("manual_texts", JSON.stringify(Object.fromEntries(attachments.flatMap(({ manualText }, index) =>
           manualText.trim() ? [[index, manualText]] : []))));
         body = form;
       } else {
-        body = JSON.stringify({ text, tone });
+        body = JSON.stringify({ text, tone, ...(customCards.length ? { knowledge_cards: customCards } : {}) });
       }
       const response = await fetch(hasAttachments ? "/api/analyze/attachment" : "/api/analyze", { method: "POST", headers, body });
       if (!response.ok) {
@@ -245,7 +259,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
         return field && key !== "customer" ? [[fieldNames[key], field.value]] : [];
       })),
       待确认: analysis.missing_fields,
-      客户提问: result?.ai_insights?.customer_questions,
+      回信待确认问题: result?.ai_insights?.customer_questions,
     }).slice(0, 4000);
     const response = await fetch("/api/ai/assist", {
       method: "POST", signal, headers: { "Content-Type": "application/json", ...getUserAiHeaders() },
@@ -349,7 +363,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
                 onChange={(event) => { addAttachments([...event.target.files ?? []]); event.currentTarget.value = ""; }} />
               <Button type="button" variant="secondary" size="sm" disabled={analyzing || attachments.length >= 3}
                 onClick={() => attachmentInput.current?.click()}><Paperclip size={14} aria-hidden="true" />选择附件</Button>
-              <small className="muted">也可拖入 PDF、PNG、JPEG、WebP、TXT 或 EML。文本每份 2 MB，其余每份 5 MB。</small>
+              <small className="muted">也可拖入 PDF（文字型直接提取，纯扫描件显示「待补读」并保留手工补录）、PNG、JPEG、WebP（可配视觉模型转写）、TXT 或 EML。文本每份 2 MB，其余每份 5 MB。</small>
               {attachments.map(({ id, file, result: attachment, manualText }) => {
                 const status = attachment?.status ?? "selected";
                 const canSupplement = status === "needs_manual_text" || status === "partial" || attachment?.source === "manual";
@@ -387,16 +401,36 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
           </form>
         </Card>
         <Card>
-          <div className="panel-heading" data-tour-target="desk-reply"><h2 ref={draftHeading} tabIndex={-1}><Send size={17} />双语回复草稿</h2></div>
+          <div className={`panel-heading ${styles.draftHeading}`} data-tour-target="desk-reply">
+            <h2 ref={draftHeading} tabIndex={-1}><Send size={17} />双语回复草稿</h2>
+            {result && (() => {
+              const enSource = result.draft_sources?.en ?? result.draft_source;
+              const zhSource = result.draft_sources?.zh ?? result.draft_source;
+              if (enSource === "ai" && zhSource === "ai") return <Badge tone="accent">AI 生成草稿</Badge>;
+              if (enSource === "ai" || zhSource === "ai") {
+                return <Badge tone="warning" title={result.draft_fallback_reasons?.en ?? result.draft_fallback_reasons?.zh}>部分规则兜底</Badge>;
+              }
+              if (enSource === "rule_fallback" || result.draft_source === "rule_fallback") {
+                return <Badge tone="warning" title={result.draft_fallback_reason}>规则模板兜底（校验回退）</Badge>;
+              }
+              return <Badge tone="neutral">本地规则草稿</Badge>;
+            })()}
+          </div>
           {draft ? <div className={styles.editor}>
-            <label htmlFor="reply-en">英文回复</label>
+            <div className={styles.draftLangRow}>
+              <label htmlFor="reply-en">英文回复</label>
+              {result && <DraftLanguageBadge source={result.draft_sources?.en ?? result.draft_source} reason={result.draft_fallback_reasons?.en} />}
+            </div>
             <Textarea id="reply-en" lang="en" rows={10} value={draft.en} ref={englishDraft} disabled={analyzing} onCopy={guardManualCopy}
               onChange={(event) => { draftVersion.current++; setDraft({ ...draft, en: event.target.value }); setCopyStatus(""); }} />
             <Button variant="secondary" size="sm" onClick={copyEnglish} disabled={analyzing || !draft.en.trim()}>
               <Copy size={14} />复制英文回复
             </Button>
             {copyStatus && <p className="muted" role="status">{copyStatus}</p>}
-            <label htmlFor="reply-zh">中文回复</label>
+            <div className={styles.draftLangRow}>
+              <label htmlFor="reply-zh">中文回复</label>
+              {result && <DraftLanguageBadge source={result.draft_sources?.zh ?? result.draft_source} reason={result.draft_fallback_reasons?.zh} />}
+            </div>
             <Textarea id="reply-zh" lang="zh-CN" rows={8} value={draft.zh} disabled={analyzing} onCopy={guardManualCopy}
               onChange={(event) => { draftVersion.current++; setDraft({ ...draft, zh: event.target.value }); }} />
           </div> : <p className="section-body muted">解析询盘后生成回复。</p>}
@@ -408,7 +442,10 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
         <Card>
           <div className="panel-heading" data-tour-target="desk-analysis"><h2><FileSearch size={17} />字段与证据</h2>
             {analyzing && result && <MascotBadge pose="carry" animate />}
-            {result && <Badge tone={result.mode === "demo" ? "warning" : "accent"}>{result.mode === "demo" ? "本地规则解析" : "模型解析"}</Badge>}
+            {result && <Badge tone={result.mode === "demo" ? "warning" : "accent"}
+              title={result.mode === "demo" ? "未配置模型或触发离线兜底，当前由本地规则引擎解析" : "已调用大模型结合知识库解析，关键字段已过原文证据校验"}>
+              {result.mode === "demo" ? "本地规则解析" : "大模型+知识库解析"}
+            </Badge>}
           </div>
           {!analysis ? (
             <div className={styles.empty}>
@@ -423,15 +460,23 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
                 {(Object.keys(fieldNames) as (keyof typeof fieldNames)[]).map((key) => {
                   if (key === "dimensions" && analysis.dimension_groups) {
                     return analysis.dimension_groups.map(({ value, evidence_text }, index) => (
-                      <div key={"dimension-group-" + index}><dt>箱规分组 {index + 1}</dt><dd>
+                      <div key={"dimension-group-" + index}><dt>尺寸明细 {index + 1}</dt><dd>
                         <details><summary>{value.pieces} 件 · {displayValue(value, "dimensions")}</summary><mark lang="en">{evidence_text}</mark></details>
                       </dd></div>
                     ));
                   }
                   const field = analysis[key];
                   if (!field) return null;
+                  if (key === "service_options" && analysis.transport_mode && Array.isArray(field.value)
+                    && field.value.length === 1 && field.value[0] === analysis.transport_mode.value) {
+                    return null;
+                  }
+                  const pieceUnit = key === "pieces"
+                    ? field.evidence_text.match(/(cartons?|ctns?|pieces?|pcs|crates?|packages?|pallets?|plts?|pkgs?|box(?:es)?|colli)\b|(箱(?!型)|件|托)/i)?.[0]
+                    : undefined;
+                  const summaryText = pieceUnit ? `${field.value} ${pieceUnit}` : displayValue(field.value, key);
                   return <div key={key}><dt>{fieldNames[key]}</dt><dd>
-                    <details><summary>{displayValue(field.value, key)}</summary><mark lang="en">{field.evidence_text}</mark></details>
+                    <details><summary>{summaryText}</summary><mark lang="en">{field.evidence_text}</mark></details>
                   </dd></div>;
                 })}
               </dl>

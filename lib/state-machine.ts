@@ -6,6 +6,7 @@ import { simulatorIntent } from "./simulator-intent";
 
 export const scenario = fixture;
 const sailing = scenario.server_only;
+export const simulatorBookingReference = sailing.booking_reference;
 const bookingReferencePrefix = sailing.booking_reference.slice(0, sailing.booking_reference.lastIndexOf("-") + 1);
 const [rateCurrency, rateUnit] = sailing.unit.split("/");
 const approvedGuide = `${rateCurrency} ${sailing.guide.toLocaleString("en-US")}/${rateUnit}`;
@@ -341,5 +342,9 @@ export function runSimulator(actions: SimulatorAction[], exercise: Exercise = "g
     state, turns, status, latestBlocked, warnings: warnings(), warningHistory,
     operations, nextStep, booking: bookingStatus(), sentViolations,
     quoteAccepted: accepted, earlierReviewed, rateVerified, cargoVerified, dateQuestionTurn, dateChangeTurn, visitedStages: [...visitedStages],
+    repeatVolumeAsked: seen.has(6),
+    approvedTrial: approval?.supervisor_approval === "approved" && approval.first_shipment_only
+      && approval.product_id === sailing.fixture_product_id && approval.sailing_etd === sailing.etd
+      && Boolean(ready()) && approval.cargo_ready_date === ready(),
   };
 }

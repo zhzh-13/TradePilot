@@ -9,7 +9,9 @@ const jiti = createJiti(import.meta.url, {
   alias: { "server-only": createRequire(import.meta.url).resolve("server-only") },
 });
 const { POST } = await jiti.import<typeof import("../app/api/ai/assist/route")>("../app/api/ai/assist/route");
-const { readDockyContext } = await jiti.import<typeof import("../components/docky-context")>("../components/docky-context");
+const { computeTourDockOffset, fitDockOffset, readDockyContext } =
+  await jiti.import<typeof import("../components/docky-context")>("../components/docky-context");
+const { safeDockySummary } = await jiti.import<typeof import("../lib/docky-privacy")>("../lib/docky-privacy");
 
 const settings = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"] as const;
 const previous = settings.map((name) => process.env[name]);
@@ -39,6 +41,50 @@ function mockProvider(t: TestContext, response: (init: RequestInit) => Response)
 }
 
 const model = (data: object) => Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] });
+
+test("tour Docky prefers the left, then the right, then above the card", () => {
+  const viewport = { width: 1440, height: 900 };
+  const pet = { width: 140, height: 140 };
+  const base = { left: 1280, top: 740 };
+  const card = { left: 480, top: 380, width: 360, height: 200 };
+  const target = { left: 0, top: 76, width: 468, height: 808 };
+  const left = computeTourDockOffset(viewport, card, null, base, pet);
+  assert.deepEqual(left, { x: -952, y: -330 });
+  const right = computeTourDockOffset(viewport, card, target, base, pet);
+  assert.deepEqual(right, { x: -428, y: -330 });
+  const wideCard = { ...card, left: 20, width: 1400 };
+  const above = computeTourDockOffset(viewport, wideCard, null, base, pet);
+  assert.deepEqual(above, { x: -630, y: -512 });
+});
+
+test("tour Docky stays inside the mobile safe area and clears the card even when the target spans the viewport", () => {
+  const viewport = { width: 360, height: 780 };
+  const pet = { width: 48, height: 48 };
+  const base = { left: 292, top: 712 };
+  const centeredCard = { left: 14, top: 310, width: 332, height: 180 };
+  const nearHeaderCard = { ...centeredCard, top: 85 };
+  const target = { left: 0, top: 76, width: 360, height: 688 };
+  for (const card of [centeredCard, nearHeaderCard]) {
+    const offset = computeTourDockOffset(viewport, card, target, base, pet);
+    assert.ok(offset);
+    const left = base.left + offset.x;
+    const top = base.top + offset.y;
+    assert.ok(left >= 16 && left + pet.width <= viewport.width - 16);
+    assert.ok(top >= 76 && top + pet.height <= viewport.height - 16);
+    assert.ok(top + pet.height + 12 <= card.top || top >= card.top + card.height + 12);
+  }
+});
+
+test("tour placement keeps the saved Docky offset separate and restores it within the normal viewport bounds", () => {
+  const base = { left: 1280, top: 740 };
+  const saved = { x: -300, y: -150 };
+  const offset = computeTourDockOffset({ width: 1440, height: 900 },
+    { left: 480, top: 380, width: 360, height: 200 }, null, base, { width: 140, height: 140 });
+  assert.notDeepEqual(offset, saved);
+  assert.deepEqual(fitDockOffset(base, saved), { x: -300, y: -150 });
+  assert.deepEqual(fitDockOffset(base, { x: 0, y: 0 }), { x: 0, y: 0 });
+  assert.deepEqual(fitDockOffset({ left: 292, top: 712 }, saved), { x: -272, y: -150 });
+});
 
 test("mascot_help rejects invalid route, blank/long questions, oversized context and unknown fields", async () => {
   for (const body of [
@@ -76,6 +122,39 @@ test("mascot_help blocks internal fields in questions and summaries before conta
     }
   }
   assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("simulator progress reaches Docky only through the six-field allowlist", async (t) => {
+  const progress = {
+    stage: "quote_negotiation", exercise: "approval", missing_fields: [], available_operations: ["rate_verified"],
+    blocked_code: "quote_before_clarification", booking_status: "none",
+  } as const;
+  let captured = "";
+  const fetch = mockProvider(t, init => {
+    captured = JSON.parse(JSON.parse(String(init.body)).messages[1].content).contextSummary;
+    return model({ mood: "scan", reply: "请先核对费率。" });
+  });
+  assert.equal(safeDockySummary("simulator", ""), "沙盘合规规则：先核对货况和所缺资料，再给方案。核实费用范围和有效期后才可报价，舱位与班期须有承运人书面回执。");
+  const accept = (value: object) => ask({ route: "simulator", contextSummary: JSON.stringify(value) });
+  const valid = await accept(progress);
+  assert.equal(valid.status, 200);
+  assert.equal((await valid.json()).source, "server");
+  assert.deepEqual(JSON.parse(captured), progress);
+  for (const fields of [
+    { cost_floor_usd: 1950 }, { privateMemo: "底价" }, { bookingId: "A2-DEMO-06" },
+    { missing_fields: ["原始对话"] }, { available_operations: ["finish"] }, { example: "Private body" },
+  ]) assert.equal((await accept({ ...progress, ...fields })).status, 400);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("simulator Docky discards generated prices and confirmation references even without labels", async t => {
+  mockProvider(t, () => model({ mood: "scan", reply: "请核对书面回执。", copyText: "A2-DEMO-06" }));
+  const reference = await ask({ route: "simulator" });
+  assert.equal((await reference.json()).copyText, null);
+  t.mock.restoreAll();
+  mockProvider(t, () => model({ mood: "scan", reply: "请核对 １，９５０。", copyText: null }));
+  const price = await ask({ route: "simulator" });
+  assert.equal((await price.json()).source, "demo");
 });
 
 test("mascot_help sends only allowed context fields and redacts contact and order references on the server", async (t) => {

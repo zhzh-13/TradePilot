@@ -1,5 +1,6 @@
 import type { InquiryAnalysis } from "../../shared/schema";
 import { cargoMentions } from "./inquiry-cargo";
+import { cubicCentimeters, reportedContainerWeight } from "./inquiry-check";
 
 const questions = {
   "运输方式": ["Would you prefer ocean freight or air freight?", "请问您希望采用海运还是空运？"],
@@ -26,11 +27,39 @@ export type InquiryMissingField = keyof typeof questions;
 export const replyPriorities = ["shipment", "compliance"] as const;
 
 const monthAndDay = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+const inlandAlmaty = /^(?:Almaty|阿拉木图)$/i;
 
-function packingAcknowledgement({ pieces, gross_weight: gross, dimensions, dimension_groups: groups }: InquiryAnalysis) {
+export function packingMismatchQuestion(analysis: InquiryAnalysis) {
+  const warning = analysis.warnings.find(({ code }) => code === "packing_mismatch");
+  const groups = analysis.dimension_groups;
+  if (!warning || !groups?.length) return null;
+  const count = groups.reduce((total, { value }) => total + value.pieces, 0);
+  const cbm = groups.reduce((total, { value }) => total + value.pieces * cubicCentimeters(value), 0) / 1_000_000;
+  const header = [
+    analysis.pieces && analysis.pieces.value + " packages",
+    analysis.volume && `${analysis.volume.value.amount.toFixed(2)} ${analysis.volume.value.unit}`,
+  ].filter(Boolean).join(" / ");
+  return {
+    en: `The packing details add up to ${count} packages / ${cbm.toFixed(2)} cbm${header ? `, while the header lists ${header}` : ""}. Could you confirm the actual shipment count and total volume before we quote?`,
+    zh: warning.message,
+  };
+}
+
+function packingAcknowledgement({ pieces, gross_weight: gross, dimensions, dimension_groups: groups, volume, chargeable_weight_kg: cw, transport_mode: mode, container, destination_location }: InquiryAnalysis) {
+  if (!pieces && container && mode?.value === "ocean") {
+    const { quantity, unit_type } = container.value;
+    const size = unit_type.replace("（GP/HQ 待确认）", "");
+    const total = gross && `${gross.value.amount} ${gross.value.unit}`;
+    const single = reportedContainerWeight(gross?.evidence_text ?? "", container);
+    const each = single && `${single.value.amount} ${single.value.unit}`;
+    return {
+      en: `We've noted ${quantity} × ${size} containers${each ? `, ${each} gross per container` : ""}${total ? `, ${total} total gross` : ""}.`,
+      zh: `已记录 ${quantity} × ${size} 整柜${each ? `，单柜毛重 ${each}` : ""}${total ? `，整票总毛重 ${total}` : ""}。`,
+    };
+  }
   if (!pieces || !gross) return null;
   const count = pieces.value;
-  const kind = pieces.evidence_text.match(/\b(box|carton|pallet|crate)(?:es|s)?\b/i)?.[1].toLowerCase() ?? "package";
+  const kind = pieces.evidence_text.match(/\b(box|carton|pallet|plt|crate)(?:es|s)?\b/i)?.[1].toLowerCase().replace(/^plt$/, "pallet") ?? "package";
   const englishCount = (amount: number) => `${amount} ${amount === 1 ? kind : kind === "box" ? "boxes" : kind + "s"}`;
   const chineseUnit = kind === "pallet" ? "托" : ["box", "carton", "crate"].includes(kind) ? "箱" : "件";
   const size = ({ length, width, height, unit }: NonNullable<InquiryAnalysis["dimensions"]>["value"]) =>
@@ -42,9 +71,31 @@ function packingAcknowledgement({ pieces, gross_weight: gross, dimensions, dimen
   const sizesZh = reconciled ? groupValues.map((group) => `${group.pieces} ${chineseUnit}为 ${size(group)}`).join("，")
     : !groups && dimensions ? `单件尺寸 ${size(dimensions.value)}` : "";
   const weight = `${gross.value.amount} ${gross.value.unit}`;
+
+  const notesEn: string[] = [];
+  const notesZh: string[] = [];
+  if (groupValues.length > 0 && !reconciled) {
+    notesEn.push(`across ${groupValues.length} pallets (${groupValues.map((group, index) => `Pallet ${index + 1}: ${size(group)}`).join("; ")})`);
+    notesZh.push(`分 ${groupValues.length} 托（${groupValues.map((group, index) => `托 ${index + 1}：${size(group)}`).join("；")}）`);
+  }
+  if (volume) {
+    const volText = `${volume.value.amount} ${volume.value.unit}`;
+    notesEn.push(`total volume ${volText}`);
+    notesZh.push(`总体积 ${volText}`);
+  }
+  if (mode?.value === "air" && cw) {
+    notesEn.push(`estimated air chargeable weight ${cw.value} kg (÷6000)`);
+    notesZh.push(`按 ÷6000 预估空运计费重 ${cw.value} kg`);
+  } else if (!mode && volume && gross.value.unit === "kg" && volume.value.unit === "cbm") {
+    const estAirCw = Math.ceil(Math.max(gross.value.amount, (volume.value.amount * 1_000_000) / 6000) * 100) / 100;
+    const inland = inlandAlmaty.test(destination_location?.value ?? "");
+    notesEn.push(`approx. ${estAirCw} kg chargeable by air (÷6000)${inland ? "" : `, or ${volume.value.amount} cbm W/M by ocean LCL`}`);
+    notesZh.push(`若走空运，按 ÷6000 预估计费重约 ${estAirCw} kg${inland ? "" : `，若走海运拼箱则按 ${volume.value.amount} cbm W/M 计`}`);
+  }
+
   return {
-    en: `For the quote, we'll use the reported ${englishCount(count)} and ${weight} gross${sizesEn ? `, with ${sizesEn}` : ""}.`,
-    zh: `我们会按您提供的货况核价。共 ${count} ${chineseUnit}，毛重 ${weight}${sizesZh ? `，${sizesZh}` : ""}。`,
+    en: `For the quote, we'll use the reported ${englishCount(count)} and ${weight} gross${sizesEn ? `, with ${sizesEn}` : ""}${notesEn.length ? ` (${notesEn.join("; ")})` : ""}.`,
+    zh: `我们会按您提供的货况核价。共 ${count} ${chineseUnit}，毛重 ${weight}${sizesZh ? `，${sizesZh}` : ""}${notesZh.length ? `（${notesZh.join("；")}）` : ""}。`,
   };
 }
 
@@ -53,7 +104,8 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
   const compliance: [string, string][] = [];
   const warningCodes = new Set(analysis.warnings.map(({ code }) => code));
   const transportConflict = warningCodes.has("transport_conflict");
-  const packing = !transportConflict && !warningCodes.has("packing_confirmation") ? packingAcknowledgement(analysis) : null;
+  const mismatch = packingMismatchQuestion(analysis);
+  const packing = !transportConflict && !mismatch && !warningCodes.has("packing_confirmation") ? packingAcknowledgement(analysis) : null;
   const originOptions = warningCodes.has("origin_options");
   const dateEvidence = analysis.warnings.find(({ code }) => code === "ambiguous_date")?.evidence_text;
   const reportedDate = dateEvidence?.match(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/)?.[0];
@@ -61,19 +113,37 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
   const reportedPeriod = dateEvidence && period && /^(?:today|tomorrow|(?:early|mid|late|next)[ -]+[a-z]+\.?(?:,? \d{4})?)$/i.test(period) && dateEvidence.includes(period)
     ? period : null;
   const cargo = cargoMentions(analysis.special_cargo?.value ?? "");
+  const generalCargo = cargo.some(({ kind, negated }) => kind === "general" && !negated);
   const quoteRequests = analysis.quote_requests?.value ?? [];
   const options = analysis.service_options?.value ?? [];
   const destination = analysis.destination_location?.value;
   const city = destination && /^[\p{L}][\p{L} '-]{1,47}$/u.test(destination) ? destination : null;
+  const inland = inlandAlmaty.test(city ?? "");
   const airOrCourier = options.includes("air") && options.includes("courier");
   const parallelModes = !transportConflict && !analysis.transport_mode && options.includes("air") && options.includes("ocean")
     && !analysis.missing_fields.includes("运输方式");
   const air = analysis.transport_mode?.value === "air";
   const reportedBox = analysis.additional_requirements?.value
     .match(/^(?:20|40|45)\s*['’]?\s*(?:HQ|HC|GP|DC|DV|RF|RH|OT|FR)$/i)?.[0];
+  const sizePending = analysis.container?.value.unit_type.match(/^(20|40|45)'（GP\/HQ 待确认）$/)?.[1];
+  const single = reportedContainerWeight(analysis.gross_weight?.evidence_text ?? "", analysis.container);
+  if (single && single.value.amount * (single.value.unit === "lb" ? 0.45359237 : 1) >= 24_000) {
+    compliance.push([
+      "Please verify the payload limit for the selected container and the verified gross mass (VGM) before booking.",
+      "请在订舱前核对所选箱型的载重上限，并确认核实的集装箱总重（VGM）。",
+    ]);
+  }
+  const cutoff = analysis.additional_requirements?.value.match(/^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s+([a-z][a-z0-9-]{0,15})\s+cut[ -]?off$/i);
+  if (cutoff) {
+    const [, date, name] = cutoff;
+    followUps.push([
+      `For ${date}, is this the CY cut-off or the ETD, and which carrier or service does “${name}” refer to?`,
+      `请确认 ${date} 指进港截关（CY cut-off）还是预计开船（ETD），以及“${name}”指哪家船司或哪条航线？`,
+    ]);
+  }
 
   for (const [field, question] of Object.entries(questions)) {
-    if (!analysis.missing_fields.includes(field)) continue;
+    if (!analysis.missing_fields.includes(field) || (mismatch && (field === "件数" || field === "单件尺寸及单位"))) continue;
     if (field === "运输方式" && transportConflict) {
       const splitSources = analysis.warnings.some(({ code, evidence_text }) => code === "transport_conflict"
         && /packing list|箱单/i.test(evidence_text ?? "") && /courier|快递/i.test(evidence_text ?? ""));
@@ -84,6 +154,11 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
         "Your inquiry mentions both ocean freight and a flight. Could you confirm which mode we should check and the required departure date?",
         "原文同时提到海运和航班。请确认希望核查的运输方式和计划发运日期。",
       ]);
+    } else if (field === "运输方式" && inland) {
+      followUps.push([
+        `For ${city}, we can check air freight, road freight, or rail. Which options would you like us to compare?`,
+        `运往 ${city} 可核查空运、卡航陆运或铁运（中欧班列），请确认希望比较哪些方案。`,
+      ]);
     } else if (field === "运输方式" && quoteRequests.includes("vessel")) {
       followUps.push([
         "Could you confirm whether you need air freight or ocean freight? If ocean, please let us know whether this is FCL or LCL.",
@@ -93,12 +168,15 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
       followUps.push([`Would you prefer ocean freight or air freight for delivery to ${city}?`, `请确认运往 ${city} 的货物需要海运还是空运。`]);
     } else if (field === "起运港／机场" && airOrCourier) {
       followUps.push(["For the air freight option, do you have a preferred departure airport?", "如需空运，请告知是否有指定的起飞机场。"]);
+    } else if (field === "起运港／机场" && air) {
+      followUps.push(["Which specific departure airport should we quote from (e.g., PVG or SHA if departing Shanghai)?", "请确认具体的起飞机场（如上海请注明浦东 PVG 或虹桥 SHA）。"]);
     } else if (field === "目的港／机场" && warningCodes.has("destination_area")) {
       followUps.push(["Do you have a preferred arrival airport in the New York area, such as JFK, EWR, or LGA?", "请确认纽约地区的具体到达机场，如 JFK、EWR 或 LGA。"]);
     } else if (field === "目的港／机场" && city) {
+      const dubaiHint = /^dubai$/i.test(city);
       followUps.push(air ? [
-        (airOrCourier ? "For air freight, do" : "Do") + " you have a preferred arrival airport in " + city + "?",
-        (airOrCourier ? "如需空运，" : "") + "请确认 " + city + " 是否有指定的到达机场。",
+        (airOrCourier ? "For air freight, do" : "Do") + " you have a preferred arrival airport in " + city + (dubaiHint ? " (such as DXB or DWC)?" : "?"),
+        (airOrCourier ? "如需空运，" : "") + "请确认 " + city + " 是否有指定的到达机场" + (dubaiHint ? "（如 DXB 或 DWC）。" : "。"),
       ] : [
         "Could you confirm the exact destination listed as “" + city + "” and the port or airport to quote?",
         "请核实“" + city + "”的具体目的地，并注明需要报价的港口或机场。",
@@ -140,8 +218,15 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
         `Could you confirm the exact cargo-ready date for “${reportedPeriod}”, including the year (YYYY-MM-DD)?`,
         `请将原文中的“${reportedPeriod}”确认到具体日期（YYYY-MM-DD，含年份）。`,
       ]);
+    } else if (field === "箱型与箱量" && sizePending) {
+      followUps.push([
+        `Please confirm whether the ${sizePending}' containers are ${sizePending}'GP or ${sizePending}'HQ.`,
+        `请确认所需 ${sizePending} 英尺柜为 ${sizePending}GP 还是 ${sizePending}HQ。`,
+      ]);
     } else if (field === "箱型与箱量" && reportedBox) {
       followUps.push(["How many " + reportedBox + " containers are required?", "请确认需要多少个 " + reportedBox + " 柜。"]);
+    } else if (field === "无线、锂电池及磁性属性" && generalCargo) {
+      continue;
     } else if (field === "无线、锂电池及磁性属性" && cargo.some(({ kind }) => kind === "wireless")) {
       compliance.push(["Does the shipment contain batteries, magnets, or magnetic components?", "请确认货物是否含电池、磁铁或其他磁性部件。"]);
     } else if (field === "ISF 申报责任方" || field === "无线、锂电池及磁性属性") {
@@ -173,12 +258,25 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
     compliance.push(["Could you share the product model and, if applicable, the FCC ID or equipment authorization details?", "请提供产品型号及适用的 FCC ID 或设备授权信息。"]);
   }
   const battery = cargo.some(({ kind, negated }) => kind === "battery" && !negated);
+  const explicitNonDg = cargo.some(({ kind, negated }) => kind === "dg" && negated);
   if (air) {
+    if (explicitNonDg && !battery) {
+      compliance.push([
+        "Since the cargo is stated as non-hazardous, please provide the MSDS or a non-hazardous declaration letter for airline acceptance, and confirm if pickup or destination clearance/delivery is needed.",
+        "客户已声明非危险品，订舱前烦请提供 MSDS 或非危保函以便航司审单，并确认是否需上门提货及目的港清关派送。",
+      ]);
+    }
     if (battery) {
       compliance.push(["Could you confirm the battery type, watt-hours, and how the batteries are packed, and share the UN38.3 test summary if applicable?", "请确认电池类型、瓦时数及装配方式，并提供适用的 UN38.3 测试摘要。"]);
     }
     if (cargo.some(({ kind, negated }) => kind === "magnetism" && !negated)) {
       compliance.push(["Could you confirm the magnetic field strength of the packed cargo and provide a magnetic inspection report if the airline requires one?", "请确认外包装状态下的磁场强度，并提供航司要求的磁检报告（如适用）。"]);
+    }
+    if (analysis.incoterm?.value === "FOB") {
+      followUps.push([
+        "The inquiry lists “FOB” for an air shipment—please confirm whether FCA airport applies, who handles pickup and export customs clearance, and whether destination clearance or delivery is needed.",
+        "原文空运写为“FOB”，请确认是否按 FCA 机场交接核价、是否需我方提货及出口报关，以及目的港是否需清关派送。",
+      ]);
     }
   } else if (!analysis.transport_mode && battery) {
     compliance.push([
@@ -187,13 +285,40 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
     ]);
   }
 
+  if (analysis.incoterm?.value === "EXW" && !analysis.missing_fields.includes("提货地址")) {
+    const multiOrigin = /\bEXW\s+[^/\r\n]+\/[^/\r\n]+\s+to\b/i.test(analysis.destination_location?.evidence_text ?? "");
+    followUps.push([
+      multiOrigin
+        ? "Under EXW, please confirm the exact origin handover city (vs. the listed pickup address), loading dock/forklift conditions, export customs responsibility, whether destination delivery is to terminal or door, and whether cargo is loose or palletized."
+        : "Under EXW, please confirm loading dock/forklift conditions, export customs clearance responsibility, whether destination delivery is to terminal or door, and whether cargo is loose or palletized.",
+      multiOrigin
+        ? "EXW 条款下请确认实际揽收城市（原文并列多地与揽收地址请明确）、工厂装卸/叉车条件、出口报关归属、目的地到港／到机场还是门到门派送，以及货物为散箱还是已打托。"
+        : "EXW 条款下请确认工厂装卸/叉车条件、出口报关归属、目的地到港／到机场还是门到门派送，以及货物为散箱还是已打托。",
+    ]);
+  }
+
   const orderedQuestions = priority === "compliance" && !transportConflict ? [...compliance, ...followUps] : [...followUps, ...compliance];
+  if (mismatch) orderedQuestions.unshift([mismatch.en, mismatch.zh]);
   const origin = originOptions || transportConflict ? undefined : analysis.pol?.value;
   const destinations = analysis.pod?.value.join(" / ");
   const route = origin && destinations ? `${origin} → ${destinations}` : "";
   const schedule = analysis.transport_mode?.value === "air" ? "flight schedule" : analysis.transport_mode?.value === "ocean" ? "sailing schedule" : "schedule";
   const scheduleZh = analysis.transport_mode?.value === "air" ? "航班" : analysis.transport_mode?.value === "ocean" ? "船期" : "运输班期";
   const requests: [string, string][] = [];
+  if (quoteRequests.includes("direct_flight")) requests.push([
+    "We'll prioritize checking nonstop flights, available space and rates, and compare a connecting option.",
+    "将优先为您核查直飞航班与舱位及运价，并提供中转备选对比。",
+  ]);
+  if (generalCargo) {
+    requests.push([
+      "We'll provisionally review this as general cargo as declared. Could you confirm whether the goods contain batteries, magnetic parts or wireless functions?",
+      "暂按客户声明的普货／非危险品核查。请确认货物是否含电池、磁性部件或无线功能。",
+    ]);
+  }
+  if (cutoff) requests.push([
+    "We'll check space and the applicable cut-off with the carrier once we have those details.",
+    "确认对应航线和日期口径后，我们会向承运人核查舱位与截关时间。",
+  ]);
   if (parallelModes) requests.push([
     "We'll check the requested service options separately.", "我们会分别核查您询问的运输方案。",
   ]);
@@ -202,7 +327,11 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
     quoteRequests.includes("routing") ? ["routing", "运输路线"] : null,
     quoteRequests.includes("vessel") ? ["vessel details where applicable", "适用的船舶信息"] : null,
   ].filter((item) => item !== null);
-  if (shipmentRequests.length) requests.push([
+  if (shipmentRequests.length === 1 && quoteRequests.includes("routing")) requests.push([
+    "Once the shipping details are clear, we'll check the routing and transit options for you.",
+    "确认运输信息后，我们会为您核实具体路线与班期方案。",
+  ]);
+  else if (shipmentRequests.length) requests.push([
     "Once the shipping details are clear, we'll check the following for you: " + shipmentRequests.map(([en]) => en).join(", ") + ".",
     "确认运输信息后，我们会为您核实" + shipmentRequests.map(([, zh]) => zh).join("、") + "。",
   ]);

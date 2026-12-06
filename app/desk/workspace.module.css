@@ -47,6 +47,9 @@
 .part h3, .laneTitle { font-size: 13px; }
 .badgeRow, .anchorList { display: flex; flex-wrap: wrap; gap: 6px; }
 .badgeRow { margin-top: 7px; }
+.draftHeading { flex-wrap: wrap; }
+.draftLangRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.draftReason { font-size: 12px; color: var(--warning); }
 .finding { background: #f2f7fb; border-left: 3px solid #88aac5; padding: 9px 11px; }
 .finding[data-risk="medium"] { background: #fff4df; border-color: #ae7722; }
 .finding[data-risk="high"] { background: #fff0e9; border-color: #b05234; }

@@ -295,5 +295,141 @@
     "source_type": "system",
     "official_url": null,
     "zhihu_url": null
+  },
+  {
+    "id": "inquiry-extraction-anti-pitfalls",
+    "title": "询盘字段防漏抓与防错配规范",
+    "summary": "区分提货抬头与门牌地址，识别 a/f/plt 缩写、同行汇总及括号限定词。",
+    "content": "1) Collection/Pick up 后首行若含 LLC/Ltd/Co. 等公司后缀且无道路门牌，归为发货方抬头而非提货地址，继续向后抓街道、园区与邮编；2) Total 行同列给出件数、CBM 与毛重时须拆全抓取，不把 NW 净重当毛重；3) 编号 Pallet 1/Pallet 2 拆入分托尺寸明细并保留托盘/箱数层级；4) 识别 a/f=空运、plt=托盘；5) 品名括号内 non-hazardous、stackable、approx 分别留痕不吞词；6) EXW Guangzhou/Shenzhen 并列多地时保留歧义提示，禁止静默删城。",
+    "tags": ["询盘解析", "件重尺", "提货地址", "缩写识别", "防漏抓"],
+    "source_type": "system",
+    "official_url": null,
+    "zhihu_url": null
+  },
+  {
+    "id": "inquiry-reply-golden-checklist",
+    "title": "首封询盘回复黄金检查清单",
+    "summary": "禁重复追问已给信息，先复述货量与计费重，按条款与航线精准提问。",
+    "content": "1) 通读原文与缩写后再列待确认，已给运输方式、起讫代码、毛重、体积与尺寸绝不重复追问；2) 主动复述完整件重尺并给出预估口径：空运按 1:167（cm÷6000）对比实重取大，海运拼箱按 W/M；3) EXW 须追问提货装卸/叉车条件、出口报关归属、目的港到港或派送到门、散箱或打托；4) 空运遇到 FOB airport 时提示按 FCA 机场交接核对并明确报关及目的港范围；5) 一城多机场核对 PVG/SHA、DXB/DWC；6) 非美国线禁问 ISF 10+2 或 FCC；7) 禁出 HTML 实体乱码与残缺冒号句。",
+    "tags": ["询盘回复", "EXW", "FCA", "1:167", "跟单规范"],
+    "source_type": "system",
+    "official_url": null,
+    "zhihu_url": null
+  },
+  {
+    "id": "kb-ocean-carriers-top20",
+    "title": "全球前 20 大集装箱船公司与别名速查",
+    "summary": "按 2026-12-06 运营集装箱船队运力列出排名、总部、TEU、份额和业务别名。",
+    "content": "1. MSC Mediterranean Shipping Company（MSC Shipping） · 瑞士 · 约 7,530,000 TEU · 21.6%\n2. Maersk（Maersk Line） · 丹麦 · 约 4,710,000 TEU · 13.5%\n3. CMA CGM CMA CGM Group（CMA） · 法国 · 约 4,500,000 TEU · 12.9%\n4. COSCO COSCO Group（COSCO Shipping） · 中国 · 约 3,730,000 TEU · 10.7%\n5. Hapag-Lloyd（HPL、Hapag） · 德国 · 约 2,410,000 TEU · 6.9%\n6. ONE Ocean Network Express · 新加坡/日本股东背景 · 约 2,210,000 TEU · 6.3%\n7. Evergreen Evergreen Line（EMC） · 中国台湾 · 约 2,080,000 TEU · 5.9%\n8. HMM HMM Co Ltd（Hyundai Merchant Marine） · 韩国 · 约 1,030,000 TEU · 3%\n9. Yang Ming Yang Ming Marine Transport（YML） · 中国台湾 · 771,280 TEU · 2.2%\n10. ZIM Zim Integrated Shipping Services · 以色列 · 698,994 TEU · 2%\n11. Wan Hai Wan Hai Lines（WHL） · 中国台湾 · 621,848 TEU · 1.8%\n12. PIL Pacific International Lines（Pacific International Lines） · 新加坡 · 470,419 TEU · 1.3%\n13. X-Press Feeders X-Press Feeders Group（XPF、X-Press） · 新加坡 · 200,943 TEU · 0.6%\n14. SITC SITC International（SITC Container Lines） · 中国香港 · 191,249 TEU · 0.5%\n15. KMTC Korea Marine Transport Co.（Korea Marine Transport） · 韩国 · 171,222 TEU · 0.5%\n16. GFS Global Feeder Shipping LLC · 阿联酋 · 154,750 TEU · 0.4%\n17. DP World · 阿联酋 · 145,809 TEU · 0.4%\n18. IRISL Islamic Republic of Iran Shipping Lines Group（IRISL Group） · 伊朗 · 140,184 TEU · 0.4%\n19. ESL Emirates Shipping Line · 阿联酋 · 133,680 TEU · 0.4%\n20. Sinokor Sinokor Merchant Marine（Sinokor Merchant Marine） · 韩国 · 132,526 TEU · 0.4%\n\n资料口径：Alphaliner（2026-12-06）。船司别名与 SCAC、BIC、IMO 或内部订舱码分开核对。排名无法证明直达、舱位或价格。IRISL 涉及制裁、银行或合规限制时独立筛查。",
+    "tags": [
+      "海运",
+      "MSC",
+      "船司",
+      "SCAC"
+    ],
+    "source_type": "system",
+    "official_url": "https://alphaliner.axsmarine.com/PublicTop100/",
+    "zhihu_url": null
+  },
+  {
+    "id": "kb-airlines-cargo-40",
+    "title": "航空货代 40 家常用航司 IATA 二字代码速查",
+    "summary": "分组核对全货机、客机腹舱、国际快递和主要中转承运人。",
+    "content": "中国全货机 / 专业货运\nCA Air China / Air China Cargo（中国国际航空 / 中国国际货运航空） · CK China Cargo Airlines（中国货运航空（中货航）） · CZ China Southern Airlines / China Southern Cargo（中国南方航空 / 南航货运） · O3 SF Airlines（顺丰航空） · CF China Postal Airlines（中国邮政航空） · Y8 Suparna Airlines（金鹏航空） · HT Tianjin Air Cargo（天津货运航空） · GI Air Central（中原龙浩航空） · JG Jiangsu Jingdong Cargo Airlines（江苏京东货运航空） · YG YTO Cargo Airlines（圆通航空）\n\n中国客机腹舱 / 混合\nMU China Eastern Airlines（中国东方航空） · KY Kunming Airlines（昆明航空） · 3U Sichuan Airlines（四川航空） · MF Xiamen Airlines（厦门航空） · ZH Shenzhen Airlines（深圳航空） · SC Shandong Airlines（山东航空） · FM Shanghai Airlines（上海航空）\n\n国际快递与全货机\nD0 DHL Air（DHL 航空（英国）） · QY European Air Transport（欧洲航空运输（DHL Aviation 体系）） · FX FedEx Express（联邦快递航空） · 5X UPS Airlines（UPS 航空） · 5Y Atlas Air（阿特拉斯航空） · CV Cargolux Airlines International（卢森堡货运航空） · LH Lufthansa Cargo（汉莎货运航空） · CX Cathay Cargo（国泰货运） · KE Korean Air Cargo（大韩航空货运） · KJ AIRZETA（原 Air Incheon）（AIRZETA（原仁川航空）） · LD Air Hong Kong（香港华民航空） · KZ Nippon Cargo Airlines（日本货物航空） · CI China Airlines（中华航空） · BR EVA Air（长荣航空）\n\n中东、欧洲及其他国际航司\nEK Emirates（阿联酋航空 / Emirates SkyCargo） · QR Qatar Airways（卡塔尔航空 / Qatar Airways Cargo） · TK Turkish Airlines（土耳其航空 / Turkish Cargo） · EY Etihad Airways（阿提哈德航空 / Etihad Cargo） · ET Ethiopian Airlines（埃塞俄比亚航空 / Ethiopian Cargo） · SV Saudia（沙特阿拉伯航空 / Saudia Cargo） · AF Air France（法国航空 / Air France Cargo） · KL KLM Royal Dutch Airlines（荷兰皇家航空 / KLM Cargo） · SQ Singapore Airlines（新加坡航空 / SIA Cargo）\n\nD0 末位是数字 0。5X 是 UPS、5Y 是 Atlas Air；KY 是昆明航空、KZ 是日货航。KJ 在货运语境优先 AIRZETA（原 Air Incheon），KJ* KlasJet 为受控重复代码，遇公务航空、商务包机或 KlasJet 再按实际运营人核对。",
+    "tags": [
+      "空运",
+      "航司",
+      "IATA",
+      "5Y",
+      "KJ",
+      "D0"
+    ],
+    "source_type": "system",
+    "official_url": "https://www.iata.org/en/publications/directories/code-search/",
+    "zhihu_url": null
+  },
+  {
+    "id": "kb-airports-cn-us-eu",
+    "title": "中、美、欧核心货运机场 IATA 代码速查",
+    "summary": "按中国大陆及港澳台、美国四个区域、欧洲列航空货运节点。",
+    "content": "中国大陆\nPVG 上海浦东国际机场 · CAN 广州白云国际机场 · SZX 深圳宝安国际机场 · PEK 北京首都国际机场 · EHU 鄂州花湖机场 · CGO 郑州新郑国际机场 · SHA 上海虹桥国际机场 · HGH 杭州萧山国际机场 · NKG 南京禄口国际机场 · NGB 宁波栎社国际机场 · TAO 青岛胶东国际机场 · TNA 济南遥墙国际机场 · TSN 天津滨海国际机场 · DLC 大连周水子国际机场 · SHE 沈阳桃仙国际机场 · CGQ 长春龙嘉国际机场 · HRB 哈尔滨太平国际机场 · WUH 武汉天河国际机场 · CSX 长沙黄花国际机场 · CKG 重庆江北国际机场 · TFU 成都天府国际机场 · CTU 成都双流国际机场 · KMG 昆明长水国际机场 · KWE 贵阳龙洞堡国际机场 · XIY 西安咸阳国际机场 · URC 乌鲁木齐天山国际机场 · XMN 厦门高崎国际机场 · FOC 福州长乐国际机场 · NNG 南宁吴圩国际机场 · HAK 海口美兰国际机场 · SYX 三亚凤凰国际机场 · PKX 北京大兴国际机场\n\n港澳台\nHKG 香港国际机场 · MFM 澳门国际机场 · TPE 台湾桃园国际机场 · KHH 高雄国际机场\n\n美国美西\nLAX 洛杉矶国际机场 · ONT 安大略国际机场（加州） · SFO 旧金山国际机场 · OAK 奥克兰国际机场 · SEA 西雅图塔科马国际机场 · PDX 波特兰国际机场 · SAN 圣迭戈国际机场 · PHX 凤凰城天港国际机场 · LAS 拉斯维加斯国际机场 · SLC 盐湖城国际机场 · ANC 安克雷奇国际机场\n\n美国美中\nORD 芝加哥奥黑尔国际机场 · MEM 孟菲斯国际机场 · SDF 路易维尔穆罕默德·阿里国际机场 · CVG 辛辛那提/北肯塔基国际机场 · IND 印第安纳波利斯国际机场 · RFD 芝加哥罗克福德国际机场 · DFW 达拉斯沃斯堡国际机场 · IAH 休斯敦乔治·布什洲际机场 · DEN 丹佛国际机场 · MSP 明尼阿波利斯—圣保罗国际机场 · MCI 堪萨斯城国际机场 · DTW 底特律大都会韦恩县机场\n\n美国美东\nJFK 纽约肯尼迪国际机场 · EWR 纽瓦克自由国际机场 · PHL 费城国际机场 · BOS 波士顿洛根国际机场 · IAD 华盛顿杜勒斯国际机场 · BWI 巴尔的摩/华盛顿国际机场 · PIT 匹兹堡国际机场 · BDL 布拉德利国际机场 · MHT 曼彻斯特—波士顿地区机场 · RIC 里士满国际机场 · LGA 纽约拉瓜迪亚机场\n\n美国美南\nMIA 迈阿密国际机场 · ATL 亚特兰大国际机场 · CLT 夏洛特道格拉斯国际机场 · RDU 罗利—达勒姆国际机场 · MCO 奥兰多国际机场 · TPA 坦帕国际机场 · SAT 圣安东尼奥国际机场 · MSY 新奥尔良路易斯·阿姆斯特朗国际机场\n\n欧洲\nFRA 法兰克福机场 · LEJ 莱比锡/哈雷机场 · CGN 科隆/波恩机场 · MUC 慕尼黑机场 · DUS 杜塞尔多夫机场 · HHN 法兰克福哈恩机场 · AMS 阿姆斯特丹史基浦机场 · LGG 列日机场 · BRU 布鲁塞尔机场 · LUX 卢森堡机场 · CDG 巴黎戴高乐机场 · LYS 里昂圣埃克絮佩里机场 · MRS 马赛普罗旺斯机场 · LHR 伦敦希思罗机场 · STN 伦敦斯坦斯特德机场 · EMA 东米德兰兹机场 · MAN 曼彻斯特机场 · BHX 伯明翰机场 · LGW 伦敦盖特威克机场 · MXP 米兰马尔彭萨机场 · FCO 罗马菲乌米奇诺机场 · MAD 马德里机场 · BCN 巴塞罗那机场 · ZAZ 萨拉戈萨机场 · IST 伊斯坦布尔机场 · ZRH 苏黎世机场 · VIE 维也纳国际机场 · WAW 华沙肖邦机场 · CPH 哥本哈根机场 · ARN 斯德哥尔摩机场 · DUB 都柏林机场 · HEL 赫尔辛基机场 · PRG 布拉格瓦茨拉夫·哈维尔机场 · BUD 布达佩斯李斯特·费伦茨国际机场 · ATH 雅典国际机场\n\n一城多场请核对实际货站：PVG/SHA、PEK/PKX、CTU/TFU、JFK/EWR/LGA、LAX/ONT、LHR/LGW/STN。",
+    "tags": [
+      "空运",
+      "IATA",
+      "机场代码",
+      "中国",
+      "美国",
+      "欧洲"
+    ],
+    "source_type": "system",
+    "official_url": "https://www.iata.org/en/publications/directories/code-search/",
+    "zhihu_url": null
+  },
+  {
+    "id": "kb-airports-asia-me-global",
+    "title": "东亚、东南亚、中东及全球主要货运机场速查",
+    "summary": "按区域核对日韩、东南亚、南亚、中东、加墨、澳新及非洲拉美口岸。",
+    "content": "日韩及东南亚\nICN 仁川国际机场 · GMP 金浦国际机场 · NRT 成田国际机场 · HND 东京羽田机场 · KIX 关西国际机场 · NGO 中部国际机场 · FUK 福冈机场 · SIN 新加坡樟宜机场 · BKK 素万那普机场 · DMK 廊曼国际机场 · KUL 吉隆坡国际机场 · PEN 槟城国际机场 · CGK 苏加诺—哈达国际机场 · SGN 新山一国际机场 · HAN 河内内排国际机场 · MNL 马尼拉国际机场 · SUB 泗水朱安达国际机场 · CEB 麦克坦—宿务国际机场 · DAD 岘港国际机场\n\n南亚\nDEL 德里英迪拉·甘地国际机场 · BOM 孟买贾特拉帕蒂·希瓦吉国际机场 · BLR 班加罗尔国际机场 · MAA 钦奈国际机场 · HYD 海得拉巴拉吉夫·甘地国际机场 · CMB 班达拉奈克国际机场 · DAC 达卡沙阿贾拉勒国际机场\n\n中东\nDXB 迪拜国际机场 · DWC 阿勒马克图姆国际机场 · AUH 扎耶德国际机场 · SHJ 沙迦国际机场 · DOH 多哈哈马德国际机场 · JED 吉达阿卜杜勒-阿齐兹国王国际机场 · RUH 利雅得哈立德国王国际机场 · BAH 巴林国际机场 · MCT 马斯喀特国际机场 · DMM 达曼法赫德国王国际机场 · KWI 科威特国际机场\n\n加墨\nYYZ 多伦多皮尔逊国际机场 · YVR 温哥华国际机场 · YUL 蒙特利尔特鲁多国际机场 · YHM 汉密尔顿国际机场 · MEX 墨西哥城国际机场 · GDL 瓜达拉哈拉国际机场 · MTY 蒙特雷国际机场 · TIJ 蒂华纳国际机场\n\n澳新\nSYD 悉尼金斯福德·史密斯机场 · MEL 墨尔本机场 · BNE 布里斯班机场 · PER 珀斯机场 · AKL 奥克兰机场\n\n非洲及拉美\nJNB 约翰内斯堡奥利弗·坦博国际机场 · CPT 开普敦国际机场 · ADD 亚的斯亚贝巴博莱国际机场 · NBO 内罗毕乔莫·肯雅塔国际机场 · CAI 开罗国际机场 · GRU 圣保罗瓜鲁柳斯国际机场 · EZE 布宜诺斯艾利斯皮斯塔里尼国际机场 · SCL 圣地亚哥国际机场 · BOG 波哥大埃尔多拉多国际机场 · PTY 巴拿马托库门国际机场\n\n核对 NRT/HND、ICN/GMP、DXB/DWC、BKK/DMK 的具体机场。MCT 为马斯喀特；DXB 与 DWC 不能互换。",
+    "tags": [
+      "空运",
+      "IATA",
+      "机场代码",
+      "中东",
+      "MCT"
+    ],
+    "source_type": "system",
+    "official_url": "https://www.iata.org/en/publications/directories/code-search/",
+    "zhihu_url": null
+  },
+  {
+    "id": "kb-seaports-global-clusters",
+    "title": "全球核心海港 UN/LOCODE 与重点港区体系",
+    "summary": "汇总中国、美欧主要港口、越南港区以及中东、红海和非洲重点港口。",
+    "content": "中国大陆 2025 TOP20\n1 上海港 · 2 宁波舟山港 · 3 深圳港 · 4 青岛港 · 5 广州港 · 6 天津港 · 7 厦门港 · 8 苏州港（内河） · 9 北部湾港 · 10 日照港 · 11 连云港港 · 12 营口港 · 13 烟台港 · 14 大连港 · 15 嘉兴港 · 16 东莞港 · 17 南京港（内河） · 18 福州港 · 19 佛山港（内河） · 20 洋浦港\nCNSHG 上海港 · CNNBG 宁波港 · CNSZP 深圳港 · CNYTN 盐田 · CNSHK 蛇口 · CNQDG 青岛港 · CNGZG 广州港 · CNNSA 南沙 · CNTXG 天津新港 · CNXMG 厦门港 · CNLYG 连云港 · CNDAG 大连港 · CNYAT 烟台港 · CNQZH 秦州港 · CNDGG 东莞港 · CNNJG 南京港 · CNJAX 嘉兴港 · CNFRT 佛山新港 · CNFZG 福州港 · CNMAW 马尾港\n历史写法 CNSHA / CNNGB / CNSZX / CNTAO / CNDLC / CNXMN 可查。港口群、城市、港区与码头分开核对，苏州、日照、营口、洋浦等按现行目录核验。\n\n美国 2025 TOP15\n1 Los Angeles · 2 Long Beach · 3 New York/New Jersey · 4 Savannah · 5 Houston · 6 Virginia/Norfolk · 7 Northwest Seaport Alliance（Seattle + Tacoma） · 8 Charleston · 9 Oakland · 10 Jacksonville · 11 Port Everglades · 12 PortMiami · 13 Baltimore · 14 Philadelphia\nUSLAX 洛杉矶 · USLGB 长滩 · USNYC 纽约/新泽西港区 · USSAV 萨凡纳 · USHOU 休斯敦 · USORF 诺福克 · USSEA 西雅图 · USTIW 塔科马 · USCHS 查尔斯顿 · USOAK 奥克兰 · USJAX 杰克逊维尔 · USPEF 埃弗格莱兹港 · USMIA 迈阿密 · USBAL 巴尔的摩 · USPHL 费城 · USMOB 莫比尔\nNWSA 含 Seattle 和 Tacoma；两港独立订舱。\n\n欧盟 2025 TOP15\n1 Rotterdam · 2 Antwerp-Bruges · 3 Hamburg · 4 Valencia · 5 Algeciras · 6 Bremerhaven · 7 Piraeus · 8 Gioia Tauro · 9 Barcelona · 10 HAROPA（Le Havre + Rouen 等港口体系） · 11 Gdansk · 12 Genoa · 13 Sines\nNLRTM 鹿特丹 · BEANR 安特卫普 · BEZEE 泽布吕赫 · DEHAM 汉堡 · ESVLC 瓦伦西亚 · ESALG 阿尔赫西拉斯 · DEBRV 不来梅港 · GRPIR 比雷埃夫斯 · ITGIT 焦亚陶罗 · ESBCN 巴塞罗那 · FRLEH 勒阿弗尔 · PLGDN 格但斯克 · ITGOA 热那亚\nHAROPA 为港口体系；Sines、Las Palmas、Marseille 先核验具体港口代码。\n\n越南港区\nVNHPH 海防 · VNCVE 海防 Chua Ve 码头 · VNSGN 胡志明市 · VNCLI 吉莱港区 · VNTOT 盖梅 · VNCMT 盖梅国际码头 · VNSPC 协福港 · VNDAD 岘港\nVNSGN 是胡志明市地点，Cat Lai（VNCLI）与 Cai Mep（VNTOT；VNCMT 为具体码头）须分别核对。\n\n中东、红海及非洲\nAEJEA 杰贝阿里 · AEAUH 阿布扎比港 · QAHMD 哈马德港 · SADMM 达曼港 · SAJUB 朱拜勒港 · OMSOH 苏哈尔 · OMSLL 塞拉莱 · OMDQM 杜库姆 · IQUQR 乌姆盖斯尔 · SAJED 吉达伊斯兰港 · SAYNB 延布港 · SADHU 杜巴港 · SAGIZ 吉赞港 · JOAQJ 亚喀巴 · EGPSD 塞得港 · EGPSE 东塞得港 · EGSOK 苏赫奈泉港 · EGALY 亚历山大港 · EGDAM 达米埃塔 · SDPZU 苏丹港 · SDSSD 萨瓦金 · DJPOD 吉布提港 · DJDCT 多哈雷集装箱码头 · YEADE 亚丁港 · YEHOD 荷台达 · SOBBO 柏培拉 · ERMSW 马萨瓦 · ERASA 阿萨布 · MAPTM 丹吉尔地中海港 · MACAS 卡萨布兰卡 · NGAPP 阿帕帕 · GHTEM 特马 · CIABJ 阿比让 · SNDKR 达喀尔 · TGLFW 洛美 · BJCOO 科托努 · CISPY 圣佩德罗 · KEMBA 蒙巴萨 · TZDAR 达累斯萨拉姆 · ZADUR 德班 · ZACPT 开普敦 · ZAPLZ 伊丽莎白港 · ZARCB 理查兹湾 · ZANGQ 恩库拉港 · NAWVB 鲸湾港 · MZMPM 马普托 · MZBEW 贝拉港 · AOLAD 罗安达\n具体码头、当前挂靠、改道、运营状态和战争险以承运人及代理确认为准。",
+    "tags": [
+      "海运",
+      "UN/LOCODE",
+      "码头",
+      "港口代码",
+      "VNSGN",
+      "Cai Mep"
+    ],
+    "source_type": "system",
+    "official_url": "https://unece.org/trade/cefact/unlocode-code-list-country-and-territory",
+    "zhihu_url": null
+  },
+  {
+    "id": "kb-incoterms-2020-matrix",
+    "title": "Incoterms® 2020 11 种贸易术语全览",
+    "summary": "按全方式七种、水运四种分组，区分交货、风险、清关及保险。",
+    "content": "全运输方式（含多式联运）\nEXW Ex Works（工厂交货）｜约定地点将货物交买方处置，未装上提货车时转风险。买方办理出口、过境及进口；双方均无投保义务。核对工厂地址、装车及买方出口资格。\nFCA Free Carrier（货交承运人）｜卖方场所装上买方运输工具，或在其他指定地点抵达后待卸并交指定承运人时转风险。卖方出口，买方过境及进口；无强制保险。明确指定地点、装卸及承运人。\nCPT Carriage Paid To（运费付至）｜交约定承运人时转风险；无明确多承运人交接约定时通常为第一承运人，卖方支付运费至指定目的地。卖方出口，买方过境及进口；无强制保险。分别确认交货点与运费终点。\nCIP Carriage and Insurance Paid To（运费和保险费付至）｜交约定承运人时转风险；卖方支付运费至指定目的地。卖方出口，买方过境及进口；通常 ICC-A 或类似险，最低合同价 110%，除非另有约定。核对交货点、运费终点、保单和保险受益安排。\nDAP Delivered at Place（目的地交货）｜抵达指定地，货物在运输工具上待卸，供买方处置时转风险。卖方出口及过境，买方进口及税费；无强制保险。确认准确地址、卸货和进口责任。\nDPU Delivered at Place Unloaded（目的地卸货后交货）｜在目的地由卖方卸货后交付，届时转风险。卖方出口及过境，买方进口及税费；无强制保险。确认卖方有条件安排卸货。\nDDP Delivered Duty Paid（完税后交货）｜进口清关完毕，在目的地运输工具上待卸时转风险。卖方办理出口、过境及进口并承担约定关税和税费；无强制保险。确认进口主体资格、税费和地址，无法合规进口时先澄清。\n\n仅海运及内河水运\nFAS Free Alongside Ship（船边交货）｜指定装运港将货物置于买方指定船舶旁时转风险。卖方出口，买方进口；无强制保险。限海运/内河，核对装运港船边交接。\nFOB Free On Board（船上交货）｜指定装运港装上买方指定船舶时转风险。卖方出口，买方进口；无强制保险。限海运/内河；集装箱在货站先交承运人时核对 FCA 是否合适。\nCFR Cost and Freight（成本加运费）｜装运港货物上船时转风险；卖方支付运费至目的港。卖方出口，买方进口；无强制保险。限海运/内河；运费终点不是风险点。\nCIF Cost, Insurance and Freight（成本、保险费加运费）｜装运港货物上船时转风险；卖方支付运费至目的港。卖方出口，买方进口；通常 ICC-C 或类似险，最低合同价 110%，除非另有约定。限海运/内河，不能直接用于空运。\n\nCIP 通常 ICC-A，CIF 通常 ICC-C，两者最低均为合同价的 110%，除非另有约定。涉及货损时，风险转移与具体承运人责任分别核定。",
+    "tags": [
+      "海空共享",
+      "Incoterms 2020",
+      "清关",
+      "保险",
+      "CIP",
+      "CIF"
+    ],
+    "source_type": "system",
+    "official_url": "https://iccwbo.org/business-solutions/incoterms-rules/incoterms-2020/",
+    "zhihu_url": null
+  },
+  {
+    "id": "kb-incoterms-nonstandard-fees",
+    "title": "非标准术语表达、运费支付与海空费用拆解",
+    "summary": "核对 FOB Airport、CIF Air、预付到付及运输区段的业务含义。",
+    "content": "FOB Airport / FOB Air｜核对指定机场货站与交接、风险起点。核对卖方出口清关、起运费范围、谁订舱及付主运费；保险另确认。保留原文，不自动改写为 FCA。双方确认后可评估 FCA。\nCIF Air / CIF Airport｜核对承运人交接点和约定运费终点。核对出口/进口清关、是否包含保险、险别和保额。保留原文，不覆盖为 CIP。有保险可评估 CIP，无保险可评估 CPT。\nFOB Price / FOB Rate｜报价表达，核对运输方式、交货地点、风险点。确认起运费、清关和保险范围。不据此认定正式 FOB 或已含哪些费用。\nEXW Factory｜核对工厂提货地址、联系人与装车地点。核对出口清关及卖方协助，保险另确认。不据此推断卖方负责送机场。\nFreight Prepaid / Freight Collect｜预付/到付只描述结算地点或责任，不能推断风险点。清关与保险另确认；逐项确认付款主体和费用范围。不得把运费支付方式等同贸易术语。\nDoor-to-Door / Airport-to-Airport｜服务区段不能确定交货与风险点。核对地址/机场、清关、税费、保险、卸货与派送范围。服务区段不是 Incoterms；港到港等同理。\n\n空运：主运费、提货、机场操作、安检、单证/AWB、燃油、安全、派送、仓储及超重附加费。\n海运：主运费、起运/目的港 THC、订舱、拖车、报关、封条、VGM、文件、目的港代理、滞箱与堆存费用。\n逐项核对费用归属、单位、有效期、免费期、报价包含范围和第三方收费。",
+    "tags": [
+      "海空共享",
+      "Incoterms",
+      "FOB Airport",
+      "CIF Air",
+      "海空费用",
+      "THC"
+    ],
+    "source_type": "system",
+    "official_url": "https://iccwbo.org/business-solutions/incoterms-rules/incoterms-2020/",
+    "zhihu_url": null
   }
 ]

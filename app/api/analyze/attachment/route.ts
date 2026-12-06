@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { extractAttachments, attachmentLimits, AttachmentValidationError } from "@/lib/attachment-extract";
+import { parseCustomKnowledgeCards } from "@/lib/knowledge-rag";
 import { analyzeInquiry, replyToneSchema } from "@/lib/llm";
 import { analyzeLocally } from "@/lib/rules/inquiry-check";
 import { draftInquiryReply } from "@/lib/rules/inquiry-reply";
@@ -62,7 +63,7 @@ export async function POST(request: Request) {
     if (!assembled) {
       const analysis = analyzeLocally({ body: "" });
       return respond({ mode: "demo", analysis, risk: { level: "low", findings: [] },
-        draft: draftInquiryReply(analysis), ai_insights: null, attachment_results });
+        draft: draftInquiryReply(analysis), draft_source: "local", draft_sources: { en: "local", zh: "local" }, ai_insights: null, attachment_results });
     }
     // Read mail headers only from the user's message. Attachment headers remain cargo evidence.
     const heading = /^(From|Reply-To|Subject):([^\r\n]*)\r?\n?/i;
@@ -76,7 +77,12 @@ export async function POST(request: Request) {
       body: message.trim() ? message.replace(/^\r?\n/, "") : assembled,
       from: mail.from || undefined, reply_to: mail["reply-to"] || undefined, subject: mail.subject || undefined,
     });
-    return respond({ ...await analyzeInquiry(input, { request, tone }), attachment_results });
+    const customCardsRaw = form.get("knowledge_cards");
+    let customCards: ReturnType<typeof parseCustomKnowledgeCards> = [];
+    if (typeof customCardsRaw === "string" && customCardsRaw.trim()) {
+      try { customCards = parseCustomKnowledgeCards(JSON.parse(customCardsRaw)); } catch {}
+    }
+    return respond({ ...await analyzeInquiry(input, { request, tone, customCards }), attachment_results });
   } catch (error) {
     if (error instanceof AttachmentValidationError) return respond({ error: error.message }, 400);
     return respond({ error: "附件解析未完成，请改为手动补录或重试。" }, 500);

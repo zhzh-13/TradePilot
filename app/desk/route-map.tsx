@@ -42,6 +42,6 @@ export function RouteMap({ origin, destinations = [], pending }: {
         </g>;
       })}
     </svg>
-    {pending ? <p>运输方式或起运地待核对。</p> : missing.length > 0 && <p>{missing.join(" / ")} 暂无坐标。</p>}
+    {pending ? <p>运输方式或起运地待核对。</p> : missing.length > 0 && <p>{missing.join(" / ")} 位于跨太平洋示意图范围外，代码已识别。</p>}
   </figure>;
 }
