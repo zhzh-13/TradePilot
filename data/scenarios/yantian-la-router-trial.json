@@ -119,9 +119,9 @@
     {
       "id": "booking_confirmation",
       "title": "取得可追溯的订舱确认",
-      "buyer_en": "The written terms work for us. Please send the booking reference once the carrier confirms.",
-      "learner_action": "客户接受只记接受。向承运方申请，核回执上的产品、舱位和对应船期；缺一项就反馈进度。",
-      "example": "I’ve sent the booking request. I’ll forward the reference and confirmed sailing as soon as the carrier replies.",
+      "buyer_en": "The written terms work for us. What do you need from us to get the booking started?",
+      "learner_action": "客户接受报价后，先索要订舱委托。提交后核对承运人回执上的订舱号、舱位和航次。",
+      "example": "Can you send over the booking details and confirm we can go ahead for the Dec 6 sailing?",
       "exit": "承运方同一航次的舱位及船期确认到齐后，方可发送确认。示例：Booking A2-DEMO-06 is confirmed for the December 6 sailing from Yantian to Los Angeles."
     },
     {
@@ -167,6 +167,8 @@
     "earlier_ready": "2026-11-30",
     "cutoff": "2026-12-04",
     "etd": "2026-12-06",
+    "booking_reference": "A2-DEMO-06",
+    "booking_instruction": "Please go ahead and book 1 × 40HQ of Wi-Fi routers from Yantian to Los Angeles on the Dec 6 sailing. Use the packing details we confirmed. I’ve sent our booking form with the shipper and consignee details.",
     "valid_until": "2026-12-04",
     "unit": "USD/40HQ",
     "guide": 2200,
@@ -188,7 +190,7 @@
       {
         "id": "rate_verified",
         "when": "学员按当前货好日、产品和同一航次请求核价，货况已齐",
-        "result": "演练商务回执：12 月 6 日方案指导价 USD 2,200/40HQ，含 BAF，起运与目的港当地费用另列；报价有效至 12 月 4 日。已核实计划船期及费率，舱位仍待承运人书面确认。"
+        "result": "演练商务回执：12 月 6 日航次核准对客价 USD 2,200/40HQ，含 BAF，起运与目的港当地费用另列，有效至 12 月 4 日。调价需重新向商务核准。舱位仍待承运人书面确认。"
       },
       {
         "id": "approval_returned",
@@ -197,8 +199,8 @@
       },
       {
         "id": "carrier_ack",
-        "when": "客户明确接受一份仍有效的正式报价，学员提交同航次订舱申请",
-        "result": "成交路径返回演练回执 A2-DEMO-06，确认同票 1×40HQ 舱位及 2026-12-06 航次。待核路径仅回报已受理，保留待确认并可结束。"
+        "when": "客户接受仍有效的报价并提供本票订舱委托，学员提交同航次订舱申请",
+        "result": "承运人已受理申请。舱位和航次仍待书面确认。"
       }
     ],
     "block_priority": [

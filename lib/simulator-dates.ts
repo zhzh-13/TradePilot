@@ -34,6 +34,6 @@ export function simulatorDates(text: string, referenceDate: string) {
     const role = validityBefore.test(before) ? "validity"
       : sailingBefore.test(before) || sailingAfter.test(after) ? "sailing"
       : readyBefore.test(before) || readyAfter.test(after) ? "ready" : "other";
-    return { iso: unambiguous && isoDate.safeParse(iso).success ? iso : null, role, namedMonth: !!namedMonth, explicitYear: !!year };
+    return { iso: unambiguous && isoDate.safeParse(iso).success ? iso : null, role, namedMonth: !!namedMonth || raw.includes("月"), explicitYear: !!year };
   });
 }

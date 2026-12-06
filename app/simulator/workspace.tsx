@@ -173,8 +173,9 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
       </div>
       {!done && <form className={styles.composer} onSubmit={(event) => { event.preventDefault(); void submit({ kind: "send", text: draft }); }}>
         <label htmlFor="learner-message">给 Jordan 的回复</label>
+        <p id="simulator-next-step" className="muted" aria-live="polite">{session?.nextStep ?? "先和 Jordan 核对 12/02 的货好日及缺少的货况。"}</p>
         <Textarea id="learner-message" ref={editor} rows={4} maxLength={1600} value={draft} disabled={busy || atLimit} data-tour-target="simulator-composer"
-          onChange={(event) => setDraft(event.target.value)} placeholder="可用中文或英文练习" />
+          aria-describedby="simulator-next-step" onChange={(event) => setDraft(event.target.value)} placeholder="可用中文或英文练习" />
         {session?.status && <div className={styles.feedback} role="alert">
           <strong><ShieldAlert size={17} aria-hidden="true" />{session.blocked ? "发送已拦截" : "操作暂不可用"}</strong>
           <p>{session.status}</p>
@@ -224,7 +225,7 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
         {session?.operations.length ? <div className={styles.actions}>
           {session.operations.map((event) => <Button variant="secondary" size="sm" key={event} disabled={processing || atLimit}
             onClick={() => void submit({ kind: "operation", event })}>{operationNames[event]}</Button>)}
-        </div> : <p className="muted">操作入口随货况和对话进度开放。</p>}
+        </div> : null}
       </div>
     </aside>}
 
@@ -232,10 +233,10 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
       <div className="panel-heading"><h2><BookOpen size={18} aria-hidden="true" /> 本轮复盘</h2></div>
       <div className={styles.reviewBody}>
         <div className={styles.scoreSummary} data-tour-target="simulator-composer">
-          <div className={styles.ring} style={{ "--score": `${review.total}%` } as CSSProperties}
+          {review.answered ? <div className={styles.ring} style={{ "--score": `${review.total}%` } as CSSProperties}
             role="meter" aria-label="本轮总分" aria-valuemin={0} aria-valuemax={100} aria-valuenow={review.total}>
             <span><b>{review.total}</b> / 100</span>
-          </div>
+          </div> : <Badge tone="neutral">未作答</Badge>}
           <div><strong>{review.outcome}</strong><div className={styles.actions}>
             <Badge tone={review.blocks.length ? "warning" : "neutral"}>拦截尝试 {review.blocks.length}</Badge>
             <Badge tone={review.sentViolations ? "warning" : "neutral"}>已发送违规 {review.sentViolations}</Badge>
@@ -258,11 +259,11 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
               <div><h4>优缺点总结</h4><ol>{coaching.highlights.map((text, index) => <li key={index}>{text}</li>)}</ol></div>
               <div><h4>查漏补缺清单</h4><ul>{coaching.checklist.map((text, index) => <li key={index}>{text}</li>)}</ul></div>
             </div>
-            <div><h4>学员原话与英文改写</h4>
+            {coaching.examples.length > 0 && <div><h4>学员原话与英文改写</h4>
               {coaching.examples.map(({ ref, label, original, rewrite }) => <article key={ref} className={styles.reviewLine}>
                 <blockquote>{label} · {original}</blockquote><p lang="en">{rewrite}</p>
               </article>)}
-            </div>
+            </div>}
           </>}
         </section>
         <div className={styles.scores}>
