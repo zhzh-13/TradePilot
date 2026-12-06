@@ -11,6 +11,7 @@ const dimensions = (size?: { length: number; width: number; height: number; unit
 
 export const simulatorDockyKey = "tradepilot:simulator-hint";
 export const simulatorFillEvent = "tradepilot:simulator-fill";
+export const dockyOpenEvent = "tradepilot:docky-open";
 export type SimulatorDockyUpdate = { hint: SimulatorHint; progress: SimulatorDockyProgress; canFill: boolean; reminder?: string };
 
 export function readSimulatorDocky(): SimulatorDockyUpdate | null {

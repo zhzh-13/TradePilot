@@ -106,6 +106,24 @@
 .dock[data-near-left] .bubble { right: auto; left: 0; }
 .dock[data-near-top] .bubble { bottom: auto; top: calc(100% + 8px); }
 
+.guideButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  border-color: var(--accent);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.guideButton svg { flex-shrink: 0; }
+.guideButton:hover, .guideButton[data-emphasis="true"] { background: var(--selected); }
+.guideButton[data-emphasis="true"] { box-shadow: 0 0 0 2px var(--accent), 0 4px 14px #0b294722; }
+.guideButton:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
 .panel {
   display: flex;
   flex-flow: column;

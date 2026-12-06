@@ -9,6 +9,7 @@ export type ReplyDraft = ReturnType<typeof draftInquiryReply>;
 export type AnalysisResult = {
   mode: RunMode; analysis: InquiryAnalysis; risk: RiskCheck; draft: ReplyDraft;
   draft_source?: "ai" | "rule_fallback" | "local";
+  draft_fallback_reason?: string;
   ai_insights?: AiInsights | null; attachment_results?: AttachmentResult[];
 };
 type DeskSession = {

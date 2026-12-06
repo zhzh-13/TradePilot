@@ -393,7 +393,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
           <div className={`panel-heading ${styles.draftHeading}`} data-tour-target="desk-reply">
             <h2 ref={draftHeading} tabIndex={-1}><Send size={17} />双语回复草稿</h2>
             {result?.draft_source === "ai" && <Badge tone="accent">AI 生成草稿</Badge>}
-            {result?.draft_source === "rule_fallback" && <Badge tone="warning">规则模板兜底（校验回退）</Badge>}
+            {result?.draft_source === "rule_fallback" && <Badge tone="warning" title={result.draft_fallback_reason}>规则模板兜底（校验回退）</Badge>}
             {result?.draft_source === "local" && <Badge tone="neutral">本地规则草稿</Badge>}
           </div>
           {draft ? <div className={styles.editor}>
