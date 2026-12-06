@@ -1,6 +1,7 @@
 import { readDeskSession } from "@/lib/desk-draft";
 import { dockyIncoterm, dockyMissingFields, dockyNodeKeys, dockyReadyDate, redactDockyText, simulatorProgressSchema, type DockyRoute, type SimulatorDockyProgress } from "@/lib/docky-privacy";
 import type { SimulatorHint } from "@/lib/simulator-guide";
+import type { DockyPose } from "./mascot-badge";
 import { milestoneParts } from "@/lib/fulfillment";
 import type { useLocalAssets } from "@/lib/local-store";
 import { InquiryWarningCodeSchema } from "@/shared/schema";
@@ -12,7 +13,47 @@ const dimensions = (size?: { length: number; width: number; height: number; unit
 export const simulatorDockyKey = "tradepilot:simulator-hint";
 export const simulatorFillEvent = "tradepilot:simulator-fill";
 export const dockyOpenEvent = "tradepilot:docky-open";
+export const dockyTourEvent = "tradepilot:docky-tour";
 export type SimulatorDockyUpdate = { hint: SimulatorHint; progress: SimulatorDockyProgress; canFill: boolean; reminder?: string };
+export type TourRect = { top: number; left: number; width: number; height: number };
+export type DockyTourStep = { active: true; step: number; total: number; targetRect: TourRect | null; cardRect: TourRect; pose: DockyPose };
+export type DockyTourUpdate = DockyTourStep | { active: false };
+type Size = Pick<TourRect, "width" | "height">;
+type Offset = { x: number; y: number };
+
+export function fitDockOffset(base: Pick<TourRect, "left" | "top">, saved: Offset): Offset {
+  return {
+    x: Math.min(0, Math.max(20 - base.left, saved.x)),
+    y: Math.min(0, Math.max(20 - base.top, saved.y)),
+  };
+}
+
+export function computeTourDockOffset(
+  viewport: Size, cardRect: TourRect, targetRect: TourRect | null, baseRect: Pick<TourRect, "left" | "top">, petSize: Size,
+): Offset | null {
+  const { width, height } = petSize;
+  const gap = 12;
+  const minX = 16, maxX = viewport.width - 16 - width;
+  const minY = 76, maxY = viewport.height - 16 - height;
+  const x = cardRect.left + (cardRect.width - width) / 2;
+  const y = cardRect.top + (cardRect.height - height) / 2;
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+  const vertical = [y, ...(targetRect ? [targetRect.top - height - gap, targetRect.top + targetRect.height + gap] : [])]
+    .map(top => clamp(top, minY, maxY));
+  const horizontal = [x, ...(targetRect ? [targetRect.left - width - gap, targetRect.left + targetRect.width + gap] : [])]
+    .map(left => clamp(left, minX, maxX));
+  const candidates = [
+    ...vertical.map(top => ({ left: cardRect.left - width - gap, top })),
+    ...vertical.map(top => ({ left: cardRect.left + cardRect.width + gap, top })),
+    ...horizontal.map(left => ({ left, top: cardRect.top - height - gap })),
+    ...horizontal.map(left => ({ left, top: cardRect.top + cardRect.height + gap })),
+  ].filter(({ left, top }) => left >= minX && left <= maxX && top >= minY && top <= maxY);
+  const overlapsTarget = ({ left, top }: Pick<TourRect, "left" | "top">) => targetRect
+    && left < targetRect.left + targetRect.width && left + width > targetRect.left
+    && top < targetRect.top + targetRect.height && top + height > targetRect.top;
+  const spot = candidates.find(candidate => !overlapsTarget(candidate)) ?? candidates[0];
+  return spot ? { x: spot.left - baseRect.left, y: spot.top - baseRect.top } : null;
+}
 
 export function readSimulatorDocky(): SimulatorDockyUpdate | null {
   try {

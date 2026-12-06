@@ -9,6 +9,9 @@
   pointer-events: none;
 }
 
+.dock[data-tour="true"] { z-index: 70; }
+.dock[data-tour-unplaced] { visibility: hidden; }
+
 .launcher {
   position: relative;
   width: 140px;
@@ -173,6 +176,7 @@
 .notice:empty { position: absolute; }
 
 @media (prefers-reduced-motion: no-preference) {
+  .dock[data-tour="true"] { transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1); }
   .pose { transform: perspective(340px) rotateX(var(--look-y, 0deg)) rotateY(var(--look-x, 0deg)); transition: transform 180ms ease-out; }
   .figure[data-feedback] .motion { animation: reply 380ms ease-in-out; }
   .figure[data-mood="alert"] .motion { --reply-end: rotate(-6deg); }

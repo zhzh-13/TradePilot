@@ -5,12 +5,15 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRight, Copy, FilePenLine, GripHorizontal, Lightbulb, Minus, Send, X } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { Button } from "@/components/ui";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { redactDockyText, type DockyRoute } from "@/lib/docky-privacy";
 import { useLocalAssets } from "@/lib/local-store";
-import { dockyOpenEvent, readDockyContext, readSimulatorDocky, simulatorDockyKey, simulatorFillEvent, type SimulatorDockyUpdate } from "./docky-context";
+import {
+  computeTourDockOffset, dockyOpenEvent, dockyTourEvent, fitDockOffset, readDockyContext, readSimulatorDocky,
+  simulatorDockyKey, simulatorFillEvent, type DockyTourStep, type DockyTourUpdate, type SimulatorDockyUpdate,
+} from "./docky-context";
 import styles from "./docky-pet.module.css";
 
 const DockyModel = dynamic(() => import("./docky-model"), {
@@ -58,6 +61,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   const position = useRef<Point>(origin);
   const drag = useRef<{ pointer: number; start: Point; position: Point; moved: boolean }>(null);
   const ignoreClick = useRef(false);
+  const tourLocked = useRef(false);
   const clickTimer = useRef<number>(undefined);
   const pending = useRef<AbortController>(null);
   const tipIndex = useRef(0);
@@ -73,14 +77,40 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [simulator, setSimulator] = useState<SimulatorDockyUpdate | null>(null);
+  const [tour, setTour] = useState<DockyTourStep | "returning" | null>(null);
+  const [tourOrbit, setTourOrbit] = useState<string>();
+  const touring = tour !== null;
+  const activeTour = tour === "returning" ? null : tour;
+  const tourStep = activeTour?.step;
 
   const openPanel = useCallback(() => {
+    if (tourLocked.current) return;
     window.clearTimeout(clickTimer.current);
     setBubble("");
     setCollapsed(false);
     setOpen(true);
     try { localStorage.removeItem(collapsedKey); } catch {}
     requestAnimationFrame(() => closeButton.current?.focus({ preventScroll: true }));
+  }, []);
+
+  useLayoutEffect(() => {
+    const updateTour = (event: Event) => {
+      const update = (event as CustomEvent<DockyTourUpdate>).detail;
+      if (!update.active) {
+        setTour(current => current ? "returning" : null);
+        return;
+      }
+      if (!tourLocked.current) {
+        tourLocked.current = true;
+        window.clearTimeout(clickTimer.current);
+        drag.current = null;
+        setOpen(false);
+        setBubble("");
+      }
+      setTour(update);
+    };
+    window.addEventListener(dockyTourEvent, updateTour);
+    return () => window.removeEventListener(dockyTourEvent, updateTour);
   }, []);
 
   useEffect(() => {
@@ -92,7 +122,8 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
     const hint = (event: Event) => {
       const update = (event as CustomEvent<SimulatorDockyUpdate | null>).detail;
       setSimulator(update);
-      if (!update?.reminder || open || collapsed || document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      if (!update?.reminder || open || collapsed || tourLocked.current || document.hidden
+        || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       setBounce(value => value + 1);
     };
     window.addEventListener(simulatorDockyKey, hint);
@@ -103,12 +134,10 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
     };
   }, [inSimulator, open, collapsed, openPanel]);
 
-  function place({ x, y }: Point) {
+  function place(offset: Point) {
     const element = dock.current;
     if (!element) return;
-    const left = Math.min(0, 20 - element.offsetLeft);
-    const top = Math.min(0, 20 - element.offsetTop);
-    position.current = { x: Math.min(0, Math.max(left, x)), y: Math.min(0, Math.max(top, y)) };
+    position.current = fitDockOffset({ left: element.offsetLeft, top: element.offsetTop }, offset);
     element.style.transform = "translate(" + position.current.x + "px, " + position.current.y + "px)";
     const figure = visual.current;
     if (figure) {
@@ -117,6 +146,50 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
       element.toggleAttribute("data-near-left", rect.right < 200);
     }
   }
+
+  useLayoutEffect(() => {
+    if (!tour) {
+      tourLocked.current = false;
+      return;
+    }
+    const element = dock.current;
+    if (!element) {
+      setTour(null);
+      setTourOrbit(undefined);
+      return;
+    }
+    if (tour === "returning") {
+      element.removeAttribute("data-tour-unplaced");
+      place(saved.current);
+      setTourOrbit(undefined);
+      const finish = () => setTour(current => current === "returning" ? null : current);
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        finish();
+        return;
+      }
+      const ended = (event: TransitionEvent) => {
+        if (event.target === element && event.propertyName === "transform") finish();
+      };
+      const timeout = window.setTimeout(finish, 580);
+      element.addEventListener("transitionend", ended);
+      return () => {
+        window.clearTimeout(timeout);
+        element.removeEventListener("transitionend", ended);
+      };
+    }
+    const base = { left: element.offsetLeft, top: element.offsetTop, width: element.offsetWidth, height: element.offsetHeight };
+    const viewport = { width: document.documentElement.clientWidth, height: window.innerHeight };
+    const offset = computeTourDockOffset(viewport, tour.cardRect, tour.targetRect, base, base);
+    element.toggleAttribute("data-tour-unplaced", !offset);
+    if (!offset) return;
+    element.style.transform = `translate(${offset.x}px, ${offset.y}px)`;
+    const focus = tour.targetRect ?? tour.cardRect;
+    const dx = focus.left + focus.width / 2 - (base.left + offset.x + base.width / 2);
+    const dy = focus.top + focus.height / 2 - (base.top + offset.y + base.height / 2);
+    const yaw = Math.max(-32, Math.min(32, -dx / 8));
+    const pitch = Math.max(68, Math.min(93, 80 - dy / 22));
+    setTourOrbit(window.matchMedia("(prefers-reduced-motion: reduce)").matches ? undefined : `${yaw.toFixed(1)}deg ${pitch.toFixed(1)}deg auto`);
+  }, [tour, route, paused]);
 
   useEffect(() => {
     const mobileMedia = window.matchMedia(mobileQuery);
@@ -143,12 +216,12 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
     let frame = 0;
     let pointer: Point = origin;
     function look(event: globalThis.PointerEvent) {
-      if (document.hidden || reduced.matches || mobileMedia.matches || !fine.matches || drag.current) return;
+      if (document.hidden || reduced.matches || mobileMedia.matches || !fine.matches || drag.current || tourLocked.current) return;
       pointer = { x: event.clientX, y: event.clientY };
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        if (!visual.current || document.hidden || reduced.matches || drag.current) return;
+        if (!visual.current || document.hidden || reduced.matches || drag.current || tourLocked.current) return;
         const rect = visual.current.getBoundingClientRect();
         const cx = rect.left + rect.width / 2;
         const cy = rect.top + rect.height / 2;
@@ -178,12 +251,12 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   }, []);
 
   useEffect(() => {
-    if (!dock.current) return;
+    if (!dock.current || touring) return;
     if (collapsed) {
       dock.current.style.transform = "";
       return;
     }
-    const fit = () => { if (!drag.current) place(saved.current); };
+    const fit = () => { if (!drag.current && !tourLocked.current) place(saved.current); };
     const observer = new ResizeObserver(fit);
     observer.observe(dock.current);
     window.addEventListener("resize", fit);
@@ -192,7 +265,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
       observer.disconnect();
       window.removeEventListener("resize", fit);
     };
-  }, [route, collapsed]);
+  }, [route, collapsed, touring]);
 
   useEffect(() => {
     setTurns([]);
@@ -213,7 +286,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   }, [bubble, bounce]);
 
   useEffect(() => {
-    if (!bounce || paused) return;
+    if (!bounce || paused || tourLocked.current) return;
     const motion = visual.current?.animate([
       { transform: "translateY(0) scale(0.92, 1.08)", offset: 0 },
       { transform: "translateY(-16px) scale(1.04, 0.97)", offset: 0.35 },
@@ -228,8 +301,17 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
     return () => { motion?.cancel(); cue?.cancel(); };
   }, [bounce, paused]);
 
+  useEffect(() => {
+    if (tourStep === undefined || paused) return;
+    const motion = visual.current?.animate(
+      [{ transform: "translateY(0)" }, { transform: "translateY(-6px)" }, { transform: "translateY(0)" }],
+      { duration: 350, easing: "ease-in-out" },
+    );
+    return () => motion?.cancel();
+  }, [tourStep, paused]);
+
   function startDrag(event: PointerEvent<HTMLElement>) {
-    if (!event.isPrimary || event.button !== 0 || drag.current) return;
+    if (!event.isPrimary || event.button !== 0 || drag.current || tourLocked.current) return;
     ignoreClick.current = false;
     window.clearTimeout(clickTimer.current);
     drag.current = { pointer: event.pointerId, start: { x: event.clientX, y: event.clientY }, position: position.current, moved: false };
@@ -333,7 +415,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   }
 
   if (!route) return null;
-  if (collapsed) {
+  if (collapsed && !touring) {
     return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" data-collapsed="true">
       <button ref={expandButton} type="button" className={styles.pill}
         aria-label={inSimulator ? "展开 Docky · 本关提示" : "展开 Docky 桌宠"} onClick={inSimulator ? openPanel : expand}>
@@ -343,12 +425,13 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
     </aside>;
   }
   const [scene, ...shortcuts] = scenes[route];
-  const pose = busy ? "scan" : mood;
+  const pose = activeTour?.pose ?? (busy ? "scan" : mood);
   const showModel = has3dModel && (mobile === false || open);
   const hint = inSimulator ? simulator?.hint : undefined;
   const guideLabel = simulator?.reminder ?? hint?.bubble ?? "点我看本关提示与参考邮件";
 
-  return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" data-open={open} data-paused={paused}>
+  return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" aria-hidden={touring || undefined}
+    data-open={open} data-paused={paused} data-tour={touring || undefined}>
     {open && <section id={panelId} className={styles.panel} aria-label="向 Docky 提问" onKeyDown={(event) => {
       if (event.key === "Escape") { event.stopPropagation(); close(); }
     }}>
@@ -405,19 +488,19 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
       <span className={styles.notice} role="status">{notice}</span>
     </section>}
     <div className={styles.launcher} data-model={showModel}>
-      {inSimulator && !open && <button ref={guideButton} type="button" className={`${styles.bubble} ${styles.guideButton}`}
+      {inSimulator && !open && !touring && <button ref={guideButton} type="button" className={`${styles.bubble} ${styles.guideButton}`}
         data-emphasis={Boolean(simulator?.reminder)} aria-expanded={false} onClick={openPanel}>
         <Lightbulb size={16} aria-hidden="true" /><span>{guideLabel.includes("点我") ? guideLabel : `点我 · ${guideLabel}`}</span>
       </button>}
-      {!inSimulator && bubble && <p className={styles.bubble} role="status">{bubble}</p>}
-      <div className={styles.figure} ref={visual} data-mood={pose} data-busy={busy || undefined} data-feedback={turns.length > 0 || undefined}>
+      {!inSimulator && !touring && bubble && <p className={styles.bubble} role="status">{bubble}</p>}
+      <div className={styles.figure} ref={visual} data-mood={pose} data-busy={!touring && busy || undefined} data-feedback={!touring && turns.length > 0 || undefined}>
         <div className={styles.motion}>
-          {showModel ? <DockyModel paused={paused} interactive={open} /> : (
+          {showModel ? <DockyModel paused={paused} interactive={open} tourOrbit={tourOrbit} /> : (
             <Image className={styles.pose} src="/assets/mascot/docky-3d.png" alt="" fill sizes="(max-width: 640px) 48px, 140px" unoptimized />
           )}
         </div>
       </div>
-      <button ref={launcher} className={styles.trigger} type="button" aria-label={open ? "收起 Docky" : "打开 Docky"}
+      {!touring && <><button ref={launcher} className={styles.trigger} type="button" aria-label={open ? "收起 Docky" : "打开 Docky"}
         aria-expanded={open} aria-controls={open ? panelId : undefined} {...(mobile ? dragEvents : {})}
         onClick={(event) => {
           if (ignoreClick.current) { ignoreClick.current = false; return; }
@@ -435,7 +518,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
         <button type="button" className={styles.hide} aria-label="收起 Docky 桌宠" title="收起 Docky" onClick={collapse}>
           <Minus size={14} aria-hidden="true" />
         </button>
-      </div>
+      </div></>}
     </div>
   </aside>;
 }
