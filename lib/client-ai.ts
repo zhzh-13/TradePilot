@@ -2,15 +2,29 @@
 
 const configKey = "tradepilot.user_llm_config";
 const configEvent = "tradepilot:user-ai-config";
-export type UserAiConfig = { baseUrl: string; model: string; apiKey: string; visionModel?: string };
-export const emptyUserAiConfig: UserAiConfig = { baseUrl: "", model: "", apiKey: "", visionModel: "" };
+export type UserAiConfig = {
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  visionModel?: string;
+  visionBaseUrl?: string;
+  visionApiKey?: string;
+};
+export const emptyUserAiConfig: UserAiConfig = {
+  baseUrl: "", model: "", apiKey: "", visionModel: "", visionBaseUrl: "", visionApiKey: "",
+};
 
 export function getUserAiConfig(): UserAiConfig {
   if (typeof window === "undefined") return emptyUserAiConfig;
   try {
     const value = JSON.parse(localStorage.getItem(configKey) || "null");
     if (typeof value?.baseUrl === "string" && typeof value?.model === "string" && typeof value?.apiKey === "string") {
-      return { ...value, visionModel: typeof value.visionModel === "string" ? value.visionModel : "" };
+      return {
+        ...value,
+        visionModel: typeof value.visionModel === "string" ? value.visionModel : "",
+        visionBaseUrl: typeof value.visionBaseUrl === "string" ? value.visionBaseUrl : "",
+        visionApiKey: typeof value.visionApiKey === "string" ? value.visionApiKey : "",
+      };
     }
   } catch {}
   return emptyUserAiConfig;
@@ -24,12 +38,17 @@ export function saveUserAiConfig(config: UserAiConfig | null) {
 
 export function getUserAiHeaders(config = getUserAiConfig()): Record<string, string> {
   const key = config.apiKey.trim();
-  if (!key) return {};
+  const visionModel = config.visionModel?.trim();
+  const visionBaseUrl = config.visionBaseUrl?.trim();
+  const visionApiKey = config.visionApiKey?.trim();
+  if (!key && !(visionModel && visionBaseUrl && visionApiKey)) return {};
   return {
-    "X-User-LLM-Key": key,
-    ...(config.baseUrl.trim() && { "X-User-LLM-Base-URL": config.baseUrl.trim() }),
-    ...(config.model.trim() && { "X-User-LLM-Model": config.model.trim() }),
-    ...(config.visionModel?.trim() && { "X-User-LLM-Vision-Model": config.visionModel.trim() }),
+    ...(key && { "X-User-LLM-Key": key }),
+    ...(key && config.baseUrl.trim() && { "X-User-LLM-Base-URL": config.baseUrl.trim() }),
+    ...(key && config.model.trim() && { "X-User-LLM-Model": config.model.trim() }),
+    ...(visionModel && { "X-User-LLM-Vision-Model": visionModel }),
+    ...(visionBaseUrl && { "X-User-LLM-Vision-Base-URL": visionBaseUrl }),
+    ...(visionApiKey && { "X-User-LLM-Vision-Key": visionApiKey }),
   };
 }
 

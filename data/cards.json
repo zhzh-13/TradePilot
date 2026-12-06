@@ -295,5 +295,35 @@
     "source_type": "system",
     "official_url": null,
     "zhihu_url": null
+  },
+  {
+    "id": "inquiry-extraction-anti-pitfalls",
+    "title": "询盘字段防漏抓与防错配规范",
+    "summary": "区分提货抬头与门牌地址，识别 a/f/plt 缩写、同行汇总及括号限定词。",
+    "content": "1) Collection/Pick up 后首行若含 LLC/Ltd/Co. 等公司后缀且无道路门牌，归为发货方抬头而非提货地址，继续向后抓街道、园区与邮编；2) Total 行同列给出件数、CBM 与毛重时须拆全抓取，不把 NW 净重当毛重；3) 编号 Pallet 1/Pallet 2 拆入分托尺寸明细并保留托盘/箱数层级；4) 识别 a/f=空运、plt=托盘；5) 品名括号内 non-hazardous、stackable、approx 分别留痕不吞词；6) EXW Guangzhou/Shenzhen 并列多地时保留歧义提示，禁止静默删城。",
+    "tags": ["询盘解析", "件重尺", "提货地址", "缩写识别", "防漏抓"],
+    "source_type": "system",
+    "official_url": null,
+    "zhihu_url": null
+  },
+  {
+    "id": "inquiry-reply-golden-checklist",
+    "title": "首封询盘回复黄金检查清单",
+    "summary": "禁重复追问已给信息，先复述货量与计费重，按条款与航线精准提问。",
+    "content": "1) 通读原文与缩写后再列待确认，已给运输方式、起讫代码、毛重、体积与尺寸绝不重复追问；2) 主动复述完整件重尺并给出预估口径：空运按 1:167（cm÷6000）对比实重取大，海运拼箱按 W/M；3) EXW 须追问提货装卸/叉车条件、出口报关归属、目的港到港或派送到门、散箱或打托；4) 空运遇到 FOB airport 时提示按 FCA 机场交接核对并明确报关及目的港范围；5) 一城多机场核对 PVG/SHA、DXB/DWC；6) 非美国线禁问 ISF 10+2 或 FCC；7) 禁出 HTML 实体乱码与残缺冒号句。",
+    "tags": ["询盘回复", "EXW", "FCA", "1:167", "跟单规范"],
+    "source_type": "system",
+    "official_url": null,
+    "zhihu_url": null
+  },
+  {
+    "id": "global-port-airport-code-primer",
+    "title": "常见国际空港 IATA 与海港 UN/LOCODE 速查底座",
+    "summary": "沉淀中欧、中东及美线常用空港三字码、海港五字码与一城多场核对口径。",
+    "content": "中国常用空港 IATA：上海浦东 PVG、上海虹桥 SHA、深圳 SZX、广州 CAN、香港 HKG、南京 NKG、北京 PEK/PKX、杭州 HGH、厦门 XMN、青岛 TAO、宁波 NGB、成都 CTU、重庆 CKG、天津 TSN、武汉 WUH、郑州 CGO。中欧与中东常用空港：马斯喀特 MCT、迪拜 DXB/阿勒马克图姆 DWC、多哈 DOH、科威特 KWI、阿布扎比 AUH、都柏林 DUB、伦敦 LHR、法兰克福 FRA、阿姆斯特丹 AMS、巴黎 CDG。主力海港 UN/LOCODE：盐田 CNYTN、上海 CNSHA、宁波 CNNGB、青岛 CNTAO、南沙 CNNSA、厦门 CNXMN、天津新港 CNTXG、都柏林 IEDUB、鹿特丹 NLRTM、安特卫普 BEANR、汉堡 DEHAM、杰贝阿里 AEJEA、洛杉矶 USLAX、长滩 USLGB、萨凡纳 USSAV、纽约 USNYC。遇到只写城市名的一城多场（如 Shanghai / Dubai / New York），必须保留歧义并请客户确认具体代码。",
+    "tags": ["港口代码", "IATA", "UN/LOCODE", "航司船司", "代码检索"],
+    "source_type": "system",
+    "official_url": "https://www.iata.org/en/publications/directories/code-search/",
+    "zhihu_url": null
   }
 ]

@@ -73,7 +73,14 @@ export function ApiSettings() {
   }
 
   function save() {
-    const next = { baseUrl: config.baseUrl.trim(), model: config.model.trim(), apiKey: config.apiKey.trim(), visionModel: config.visionModel?.trim() ?? "" };
+    const next = {
+      baseUrl: config.baseUrl.trim(),
+      model: config.model.trim(),
+      apiKey: config.apiKey.trim(),
+      visionModel: config.visionModel?.trim() ?? "",
+      visionBaseUrl: config.visionBaseUrl?.trim() ?? "",
+      visionApiKey: config.visionApiKey?.trim() ?? "",
+    };
     if (!next.baseUrl || !next.model || !next.apiKey) {
       setStatus(`请填写${!next.baseUrl ? " Base URL" : !next.model ? " Model" : " API Key"}。`);
       return;
@@ -85,6 +92,15 @@ export function ApiSettings() {
     } catch {
       setStatus("浏览器未允许保存 API 设置。");
     }
+  }
+
+  function applyZhipuVisionPreset() {
+    setConfig((current) => ({
+      ...current,
+      visionModel: "glm-4v-flash",
+      visionBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    }));
+    setStatus("已填入智谱免费视觉预设（glm-4v-flash），再粘贴智谱 API Key 并点保存生效即可解析图片。");
   }
 
   function clear() {
@@ -126,9 +142,14 @@ export function ApiSettings() {
         <Input id="api-vision-model" value={config.visionModel ?? ""} onChange={(event) => update("visionModel", event.target.value)} placeholder="如 qwen-vl-plus / glm-4v-flash / gpt-4o-mini（DeepSeek 为纯文本模型）" />
         <label htmlFor="api-key">API Key</label>
         <Input id="api-key" type="password" value={config.apiKey} onChange={(event) => update("apiKey", event.target.value)} placeholder="sk-..." autoComplete="off" />
+        <label htmlFor="api-vision-base-url">独立视觉 Base URL（主模型为 DeepSeek 等纯文本时可选）</label>
+        <Input id="api-vision-base-url" value={config.visionBaseUrl ?? ""} onChange={(event) => setConfig((current) => ({ ...current, visionBaseUrl: event.target.value }))} placeholder="留空复用主服务商；如 https://open.bigmodel.cn/api/paas/v4" autoComplete="url" />
+        <label htmlFor="api-vision-key">独立视觉 API Key（跨服务商时填写）</label>
+        <Input id="api-vision-key" type="password" value={config.visionApiKey ?? ""} onChange={(event) => setConfig((current) => ({ ...current, visionApiKey: event.target.value }))} placeholder="留空复用主 Key；填对应视觉服务商 Key" autoComplete="off" />
       </div>
       <div className="api-settings-actions">
         <Button variant="secondary" size="sm" disabled={busy} onClick={testConnection}><PlugZap size={14} />测试连接</Button>
+        <Button variant="secondary" size="sm" disabled={busy} onClick={applyZhipuVisionPreset}>一键填智谱免费视觉</Button>
         <Button size="sm" disabled={busy} onClick={save}><Save size={14} />保存生效</Button>
         <Button variant="danger" size="sm" disabled={busy} onClick={clear}><Trash2 size={14} />清除恢复默认</Button>
       </div>

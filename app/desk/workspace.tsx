@@ -27,7 +27,7 @@ const fieldNames = {
   pickup_location: "提货地", pol: "起运港／机场", destination_location: "目的地线索", pod: "目的港／机场",
   customer: "发件人", commodity: "品名", stackable: "堆叠属性",
   hs6_candidates: "HS6 候选", pieces: "件数", gross_weight: "总毛重", dimensions: "单件尺寸",
-  volume: "总体积", container: "箱型与箱量", chargeable_weight_kg: "计费重 CW", cargo_ready_date: "货好日",
+  volume: "总体积", container: "箱型与箱量", chargeable_weight_kg: "预估计费重 CW（1:167 推导）", cargo_ready_date: "货好日",
   incoterm: "贸易条款", urgency: "时效诉求", isf_filer: "ISF 申报方", special_cargo: "特殊货属性",
   quote_requests: "客户询价关注项", additional_requirements: "附加要求",
 } satisfies Record<Exclude<keyof InquiryAnalysis, "missing_fields" | "warnings" | "dimension_groups">, string>;
@@ -156,7 +156,8 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
     ...(analysis?.warnings.map(({ code }) => warningAnchors[code] ?? code) ?? []),
     ...(result?.risk.findings.map(({ code }) => code) ?? []),
     ...(analysis?.missing_fields.flatMap((field) => anchors.find(({ aliases }) => aliases.includes(field))?.id ?? []) ?? []),
-    ...strategyAnchors, "ambiguous_date", "fcc", "isf",
+    ...strategyAnchors,
+    ...(result ? [] : ["ambiguous_date", "fcc", "isf"]),
   ])].flatMap((id) => anchors.find((anchor) => anchor.id === id) ?? []);
   const activeAnchor = anchors.find(({ id }) => id === anchorId);
   const oceanBackup = analysis?.transport_mode?.value === "air" && /\bocean option\b/i.test(text)
@@ -202,18 +203,20 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
     setError("");
     try {
       const hasAttachments = attachments.length > 0;
+      const customCards = knowledgeCards.slice(0, 50).map(({ id, title, summary, content, tags }) => ({ id, title, summary, content, tags }));
       let body: BodyInit;
       const headers = hasAttachments ? getUserAiHeaders() : { "Content-Type": "application/json", ...getUserAiHeaders() };
       if (hasAttachments) {
         const form = new FormData();
         form.append("text", text);
         form.append("tone", tone);
+        if (customCards.length) form.append("knowledge_cards", JSON.stringify(customCards));
         attachments.forEach(({ file }) => form.append("files", file, file.name));
         form.append("manual_texts", JSON.stringify(Object.fromEntries(attachments.flatMap(({ manualText }, index) =>
           manualText.trim() ? [[index, manualText]] : []))));
         body = form;
       } else {
-        body = JSON.stringify({ text, tone });
+        body = JSON.stringify({ text, tone, ...(customCards.length ? { knowledge_cards: customCards } : {}) });
       }
       const response = await fetch(hasAttachments ? "/api/analyze/attachment" : "/api/analyze", { method: "POST", headers, body });
       if (!response.ok) {
@@ -408,7 +411,10 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
         <Card>
           <div className="panel-heading" data-tour-target="desk-analysis"><h2><FileSearch size={17} />字段与证据</h2>
             {analyzing && result && <MascotBadge pose="carry" animate />}
-            {result && <Badge tone={result.mode === "demo" ? "warning" : "accent"}>{result.mode === "demo" ? "本地规则解析" : "模型解析"}</Badge>}
+            {result && <Badge tone={result.mode === "demo" ? "warning" : "accent"}
+              title={result.mode === "demo" ? "未配置模型或触发离线兜底，当前由本地规则引擎解析" : "已调用大模型结合知识库解析，关键字段已过原文证据校验"}>
+              {result.mode === "demo" ? "本地规则解析" : "大模型+知识库解析"}
+            </Badge>}
           </div>
           {!analysis ? (
             <div className={styles.empty}>
@@ -423,15 +429,23 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
                 {(Object.keys(fieldNames) as (keyof typeof fieldNames)[]).map((key) => {
                   if (key === "dimensions" && analysis.dimension_groups) {
                     return analysis.dimension_groups.map(({ value, evidence_text }, index) => (
-                      <div key={"dimension-group-" + index}><dt>箱规分组 {index + 1}</dt><dd>
+                      <div key={"dimension-group-" + index}><dt>尺寸明细 {index + 1}</dt><dd>
                         <details><summary>{value.pieces} 件 · {displayValue(value, "dimensions")}</summary><mark lang="en">{evidence_text}</mark></details>
                       </dd></div>
                     ));
                   }
                   const field = analysis[key];
                   if (!field) return null;
+                  if (key === "service_options" && analysis.transport_mode && Array.isArray(field.value)
+                    && field.value.length === 1 && field.value[0] === analysis.transport_mode.value) {
+                    return null;
+                  }
+                  const pieceUnit = key === "pieces"
+                    ? field.evidence_text.match(/(cartons?|ctns?|pieces?|pcs|crates?|packages?|pallets?|plts?|pkgs?|box(?:es)?|colli)\b|(箱(?!型)|件|托)/i)?.[0]
+                    : undefined;
+                  const summaryText = pieceUnit ? `${field.value} ${pieceUnit}` : displayValue(field.value, key);
                   return <div key={key}><dt>{fieldNames[key]}</dt><dd>
-                    <details><summary>{displayValue(field.value, key)}</summary><mark lang="en">{field.evidence_text}</mark></details>
+                    <details><summary>{summaryText}</summary><mark lang="en">{field.evidence_text}</mark></details>
                   </dd></div>;
                 })}
               </dl>

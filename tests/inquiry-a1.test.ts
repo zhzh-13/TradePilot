@@ -620,3 +620,78 @@ test("M4 rejects upstream JSON above the byte limit even with multibyte text", a
   process.env.OPENAI_API_KEY = "fixture-deepseek-key";
   assert.deepEqual(await postInquiry(moldsInquiry), local);
 });
+
+test("M4 real-world inquiries extract abbreviations, split company headers, total lines and pallet groups without US leakage", async () => {
+  const mct = analyzeLocally({
+    body: "Dear Team,\n\nPlease quote your best a/f freight to MCT\n\nCollection:\nRed Sky Lighting LLC\n\nBuilding C8, Zhongnan Zhigu Industrial Park, XiongZhou Rd,\n\nZip Code 211500, NanJing, Jiangsu, China\n\nDraft packing:\nPallet 1: 1.4 × 1.05 × 1.53 m, 36 cartons, 1.256 m³, 599.6 kg\nPallet 2: 1.4 × 1.05 × 0.84 m, 14 cartons, 0.488 m³, 245.4 kg\n\nTotal: 50 cartons, 1.745 m³, 845 kg\n\nMaterials:\nEx proof flood lights (non-hazardous- stackable)",
+  });
+  assert.equal(mct.transport_mode?.value, "air");
+  assert.equal(mct.pol?.value, "NKG");
+  assert.deepEqual(mct.pod?.value, ["MCT"]);
+  assert.equal(mct.pickup_location?.value, "Building C8, Zhongnan Zhigu Industrial Park, XiongZhou Rd, Zip Code 211500, NanJing, Jiangsu, China");
+  assert.equal(mct.commodity?.value, "Ex proof flood lights");
+  assert.equal(mct.pieces?.value, 50);
+  assert.equal(mct.gross_weight?.value.amount, 845);
+  assert.equal(mct.volume?.value.amount, 1.745);
+  assert.equal(mct.chargeable_weight_kg?.value, 845);
+  assert.equal(mct.dimension_groups?.length, 2);
+  assert.equal(mct.stackable?.value, true);
+  assert.ok(!mct.missing_fields.some((field) => ["运输方式", "起运港／机场", "目的港／机场", "总毛重及单位", "单件尺寸及单位", "品名", "件数", "无线、锂电池及磁性属性"].includes(field)));
+  assert.ok(!mct.warnings.some(({ code }) => code === "isf" || code === "fcc"));
+  const mctDraft = draftInquiryReply(mct);
+  assert.match(mctDraft.en, /1\.745 cbm.*845 kg/);
+  assert.match(mctDraft.en, /MSDS or a non-hazardous declaration letter/);
+  assert.doesNotMatch(mctDraft.en, /ocean freight or air freight|total gross weight/);
+
+  const dublin = analyzeLocally({
+    body: "Hi Jason,\n\nWould you please quote me the EXW for the following route ?\n\nEXW Guangzhou/Shenzhen to Dublin Ireland\n\nPick up :\nBldg B1 , NO 76-4 Chuangyu Road, Ningxi Street\nZeng Cheng District Guangzhou, Guangdong- 511340\n\nQuantity : 50boxes / 240kg / 3.69cbm (60 x44 x 28cm)\nCommodity : travel suitcases",
+  });
+  assert.equal(dublin.quote_requests, null);
+  assert.equal(dublin.pieces?.value, 50);
+  assert.equal(dublin.gross_weight?.value.amount, 240);
+  assert.equal(dublin.volume?.value.amount, 3.69);
+  const dublinDraft = draftInquiryReply(dublin);
+  assert.doesNotMatch(dublinDraft.en, /for you: routing/);
+  assert.match(dublinDraft.en, /3\.69 cbm.*615 kg/);
+  assert.match(dublinDraft.en, /Under EXW.*export customs.*loose or palletized/i);
+
+  const dubai = analyzeLocally({
+    body: "Dear Team,\n\nKindly share your best air rates to Dubai.\n\nFob Shanghai airport\n\nGw : 800KG- 1plt\npacking dimension is about 1000*1000*1000mm.\n1 CBM",
+  });
+  assert.equal(dubai.pieces?.value, 1);
+  assert.equal(dubai.chargeable_weight_kg?.value, 800);
+  const dubaiDraft = draftInquiryReply(dubai);
+  assert.match(dubaiDraft.en, /PVG or SHA/);
+  assert.match(dubaiDraft.en, /DXB or DWC/);
+  assert.match(dubaiDraft.en, /FCA airport/);
+});
+
+test("M4 injects workspace RAG cards, decodes HTML entities and keeps verified derived CW in live drafts", async (t) => {
+  process.env.OPENAI_API_KEY = "fixture-deepseek-key";
+  process.env.OPENAI_BASE_URL = "https://api.deepseek.com";
+  let capturedSystem = "";
+  t.mock.method(globalThis, "fetch", async (_url: string, request: RequestInit) => {
+    const payload = JSON.parse(String(request.body));
+    capturedSystem = payload.messages[0].content;
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+      pol: { value: "ZUH", evidence_text: "from Zhuhai ZUH" },
+      draft_en: "Dear Team,\n\n1. We noted 1 pallet (800 kg, 1 CBM; dimensions 100&#x30;_&#x31;00&#x30;_&#x31;000 mm) at 800 kg chargeable (1:167).\n2. We will revert within 24 hours.\nAny rate, schedule, and space are subject to confirmation.",
+      draft_zh: "您好，\n\n1. 已确认 1 托（800 kg，1 CBM，100&#x30;_&#x31;00&#x30;_&#x31;000 mm），按 1:167 计费重 800 kg。\n2. 将在 24 小时内反馈报价。\n价格、班期和舱位均以进一步确认为准。",
+    }) } }] });
+  });
+  const response = await analyze(new Request("https://tradepilot.test/api/analyze", {
+    method: "POST",
+    body: JSON.stringify({
+      text: "Air freight from Zhuhai ZUH to DUB. 1 plt, 800 kg, 1 CBM, 1000*1000*1000mm.",
+      knowledge_cards: [{ id: "custom-zuh", title: "珠海机场代码", summary: "ZUH 珠海金湾机场", content: "ZUH = Zhuhai Jinwan Airport; DUB = Dublin", tags: ["ZUH", "机场代码"] }],
+    }),
+  }));
+  const live = await response.json() as AnalysisResult;
+  assert.equal(live.mode, "live");
+  assert.equal(live.analysis.pol?.value, "ZUH");
+  assert.match(capturedSystem, /ZUH = Zhuhai Jinwan Airport/);
+  assert.doesNotMatch(capturedSystem, /\[ISF 10\+2 申报\]|\[FCC 无线产品核验\]/);
+  assert.match(live.draft.en, /1000 × 1000 × 1000 mm/);
+  assert.doesNotMatch(live.draft.en, /&#x30;/);
+  assert.match(live.draft.zh, /1000 × 1000 × 1000 mm/);
+});
