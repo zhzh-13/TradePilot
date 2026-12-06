@@ -17,6 +17,151 @@ const jiti = createJiti(import.meta.url, {
   alias: { "server-only": createRequire(import.meta.url).resolve("server-only") },
 });
 const { POST: analyze } = await jiti.import<typeof import("../app/api/analyze/route")>("../app/api/analyze/route");
+const { safeCustomerText } = await jiti.import<typeof import("../lib/llm")>("../lib/llm");
+
+const almatyInquiry = [
+  "Please quote EXW China - Almaty.",
+  "Invoice 9400241137, value: 5,302.84 USD.",
+  "(размеры в mm)",
+  "1. 1 package 430 x 430 x 270",
+  "2. 1 package 800 x 700 x 350",
+  "3. 1 package 800 x 700 x 450",
+  "4. 1 package 800 x 780 x 501",
+  "5. 1 package 900 x 900 x 350",
+  "In total 5 package / 637kg gross weight / 1,1 m3",
+  "package #1~4   No. 9 WenZhu Road, Wuxi, Jiangsu, China",
+  "package #5   No.3 Tiangang Road, Wuxi, Jiangsu, China",
+].join("\n");
+const karachiInquiry = (port: string, each: number) =>
+  `Please quote from ${port} to Karachi. 5*40, ${each} kgs / cntr. Can you check 24/07 lal cutoff?`;
+
+test("EXW Wuxi–Almaty preserves both collection points and metric packing totals", () => {
+  const analysis = analyzeLocally({ body: almatyInquiry });
+  assert.equal(analysis.transport_mode, null);
+  assert.deepEqual(analysis.volume?.value, { amount: 1.1, unit: "cbm" });
+  assert.deepEqual(analysis.gross_weight?.value, { amount: 637, unit: "kg" });
+  assert.equal(analysis.dimension_groups?.length, 5);
+  assert.deepEqual(analysis.dimension_groups?.[0].value, { pieces: 1, length: 43, width: 43, height: 27, unit: "cm" });
+  assert.equal(analysis.destination_location?.value, "Almaty");
+  const pickup = analysis.pickup_location!;
+  assert.match(pickup.value, /WenZhu Road, Wuxi[\s\S]*Tiangang Road, Wuxi/);
+  assert.ok(almatyInquiry.includes(pickup.evidence_text));
+  assert.ok(!analysis.missing_fields.some(field => ["单件尺寸及单位", "提货地址", "总毛重及单位"].includes(field)));
+  const draft = draftInquiryReply(analysis);
+  assert.match(draft.en, /air freight, road freight, or rail/);
+  assert.match(draft.zh, /空运、卡航陆运或铁运/);
+  assert.doesNotMatch(draft.en, /ocean freight or air freight|by ocean LCL/);
+  assert.match(retrieveKnowledgeContext(almatyInquiry), /\[KB-Airport\] ALA.*Almaty/);
+  const mixedUnits = analyzeLocally({ body: "(dimensions in mm)\n1. 1 package 430 x 430 x 270\n2. 1 package 43 x 43 x 27 cm" });
+  assert.deepEqual(mixedUnits.dimension_groups?.[0].value, mixedUnits.dimension_groups?.[1].value);
+});
+
+test("Karachi FCL inquiries separate box size, package count and per-container gross weight", () => {
+  for (const [port, each, total] of [["Qingdao", 26_000, 130_000], ["Ningbo", 24_000, 120_000]] as const) {
+    const body = karachiInquiry(port, each);
+    const analysis = analyzeLocally({ body });
+    assert.equal(analysis.transport_mode?.value, "ocean");
+    assert.equal(analysis.ocean_load?.value, "fcl");
+    assert.equal(analysis.pieces, null);
+    assert.deepEqual(analysis.container, { value: { quantity: 5, unit_type: "40'（GP/HQ 待确认）" }, evidence_text: "5*40" });
+    assert.deepEqual(analysis.gross_weight?.value, { amount: total, unit: "kg" });
+    assert.ok(body.includes(analysis.gross_weight!.evidence_text));
+    assert.ok(!analysis.missing_fields.includes("整柜或拼箱"));
+    for (const priority of ["shipment", "compliance"] as const) {
+      const draft = draftInquiryReply(analysis, priority);
+      assert.match(draft.en, new RegExp(`5 × 40'.*${each} kg.*${total} kg`));
+      assert.match(draft.en, /40'GP.*40'HQ/);
+      assert.match(draft.en, /payload.*VGM/);
+      assert.doesNotMatch(draft.en, /packages/);
+      assert.equal(draft.en.split("\n- ").length, draft.zh.split("\n- ").length);
+      assert.match(draft.en, /24\/07.*CY cut-off.*ETD.*lal/);
+    }
+  }
+  const explicit = analyzeLocally({ body: "Ocean freight: 2x40HC and 120 kg / carton." });
+  assert.equal(explicit.container?.value.unit_type, "40HQ");
+  assert.equal(explicit.gross_weight, null);
+  assert.equal(analyzeLocally({ body: "Ocean freight: 26,000 kgs / cntr." }).gross_weight, null);
+  assert.equal(analyzeLocally({ body: "Please quote. 5*40 x 50 x 60 cm." }).container, null);
+  assert.equal(analyzeLocally({ body: "Cargo ready on 2/20." }).container, null);
+  assert.equal(analyzeLocally({ body: "Please quote for 2x20 ft." }).container?.value.unit_type, "20'（GP/HQ 待确认）");
+  const attached = { body: "Ocean freight, 5×40'.\n--- Attachment: packing.txt ---\n26,000 kg / container." };
+  const attachedWeight = analyzeLocally(attached).gross_weight!;
+  assert.equal(attachedWeight.value.amount, 130_000);
+  assert.ok(attached.body.includes(attachedWeight.evidence_text));
+  const context = retrieveKnowledgeContext("Ocean freight to Karachi, PKKHI or Port Qasim PKQAS.");
+  assert.match(context, /\[KB-Seaport\] PKKHI.*PKQAS/);
+  assert.match(context, /\[KB-Seaport\] PKQAS.*Port Qasim/);
+});
+
+test("draft guard admits evidenced invoice value and equivalent dates while rejecting price and fabricated dates", () => {
+  for (const draft of ["Value USD 5,302.84", "Invoice value: 5,302.84 USD", "申报价值为 5,302.84 美元。"]) {
+    assert.equal(safeCustomerText(draft, almatyInquiry), true, draft);
+  }
+  for (const draft of ["Our rate is USD 2,200.", "USD 5/kg", "Value USD 5,302.84 per container.", "Invoice value USD 5,302.85.", "Our rate is USD 5,302.84.", "Value USD 5,302.84. Our rate is USD 2,200.", "Invoice USD 5,302.84 for freight."]) {
+    assert.equal(safeCustomerText(draft, almatyInquiry), false, draft);
+  }
+  for (const date of ["July 24", "Jul 24", "24 July", "7月24日", "7月24号"]) {
+    assert.equal(safeCustomerText(date, "24/07 lal cutoff"), true, date);
+  }
+  assert.equal(safeCustomerText("March 4 or April 3?", "03/04"), true);
+  assert.equal(safeCustomerText("December 10", "Please check the cutoff"), false);
+  assert.equal(safeCustomerText("2027-07-24", "2026-07-24"), false);
+  assert.equal(safeCustomerText("Invoice value USD 5,302.84", "That is not the cargo value: USD 5,302.84"), false);
+});
+
+test("mock DeepSeek preserves bilingual drafts with grounded conversions, invoice value and cut-off dates", async (t) => {
+  const cases = [
+    {
+      text: almatyInquiry,
+      en: "We noted invoice 9400241137 and cargo value USD 5,302.84. For the two Wuxi pickups, can you confirm whether one truck can consolidate both? Total gross: 637 kg and declared volume: 1.1 cbm. The first package is 43 × 43 × 27 cm. The dimensions give 1.094 cbm, or about 183 kg volumetric at 1:167. Please verify HS code 9400.11.",
+      zh: "已记录发票 9400241137、申报货值 5,302.84 美元、整票毛重 637 kg 和申报体积 1.1 cbm。无锡两点提货能否一车集拼？首件尺寸为 43 × 43 × 27 cm。复算体积为 1.094 cbm，按 ÷6000 计算的泡重约 183 kg。",
+      container: null,
+    },
+    ...([["Qingdao", 26_000, "130,000", 130], ["Ningbo", 24_000, "120,000", 120]] as const).map(([port, each, total, tonnes]) => ({
+      text: karachiInquiry(port, each),
+      en: `We noted 5 × 40' containers with ${each} kg each, ${total} kg (${tonnes} tonnes) total. For 24 July, is that the CY cut-off or ETD, and which carrier or service does lal mean? Please confirm 40GP/40HQ and verify the payload and VGM.`,
+      zh: `已记录 5 × 40 英尺柜，每柜 ${each} kg，整票毛重 ${total} kg。7月24日指 CY 截关还是 ETD？请确认 lal 对应的承运人和 40GP/40HQ，并核对载重与 VGM。`,
+      container: { value: { quantity: 5, unit_type: "40HQ" }, evidence_text: "5*40" },
+    })),
+  ];
+  const previousKey = process.env.OPENAI_API_KEY;
+  const previousUrl = process.env.OPENAI_BASE_URL;
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
+    if (previousUrl === undefined) delete process.env.OPENAI_BASE_URL;
+    else process.env.OPENAI_BASE_URL = previousUrl;
+  });
+  process.env.OPENAI_API_KEY = "fixture-deepseek-key";
+  process.env.OPENAI_BASE_URL = "https://api.deepseek.com";
+  const mocked = t.mock.method(globalThis, "fetch", async (_url: string, request: RequestInit) => {
+    const { messages } = JSON.parse(String(request.body));
+    const fixture = cases.find(({ text }) => messages[1].content.includes(text));
+    assert.ok(fixture);
+    assert.match(messages[0].content, /Preliminary local hints \(verify against the raw inquiry first/);
+    const content = JSON.stringify({
+      draft_en: fixture.en, draft_zh: fixture.zh, container: fixture.container,
+      ...(fixture.container ? { pieces: { value: 5, evidence_text: "5*40" } } : {}),
+    });
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
+  });
+  for (const [index, fixture] of cases.entries()) {
+    const response = await analyze(new Request("https://tradepilot.test/api/analyze", {
+      method: "POST",
+      headers: { "x-forwarded-for": `192.0.2.${61 + index}` },
+      body: JSON.stringify({ text: fixture.text }),
+    }));
+    const result = await response.json() as AnalysisResult;
+    assert.equal(result.mode, "live");
+    assert.ok(result.draft.en.includes(fixture.en), result.draft.en);
+    assert.ok(result.draft.zh.includes(fixture.zh), result.draft.zh);
+    if (fixture.container) {
+      assert.equal(result.analysis.pieces, null);
+      assert.equal(result.analysis.container?.value.unit_type, "40'（GP/HQ 待确认）");
+    }
+  }
+  assert.equal(mocked.mock.callCount(), cases.length);
+});
 
 test("freight reference includes the source carrier lists, terms and compatibility codes", () => {
   assert.deepEqual(reference.ocean_carriers.map(({ rank }) => rank), Array.from({ length: 20 }, (_, i) => i + 1));

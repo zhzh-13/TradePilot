@@ -5,7 +5,10 @@ import { callAiJson, hasInternalLeak } from "@/lib/ai-client";
 import { insertEnglishSnippet } from "@/lib/desk-draft";
 import { a1ReplyPrompt, toneInstructions } from "@/lib/inquiry-reply-prompt";
 import { retrieveKnowledgeContext, type RagKnowledgeCard } from "@/lib/knowledge-rag";
-import { analyzeLocally, completeInquiry, groundInquiryDetails, shipmentText } from "@/lib/rules/inquiry-check";
+import {
+  analyzeLocally, completeInquiry, containerCountMention, cubicCentimeters, groundInquiryDetails,
+  reportedContainer, shipmentText, toNumber,
+} from "@/lib/rules/inquiry-check";
 import { draftInquiryReply, replyPriorities } from "@/lib/rules/inquiry-reply";
 import { checkRisk } from "@/lib/rules/risk-check";
 import { simulatorIntent } from "@/lib/simulator-intent";
@@ -30,6 +33,7 @@ const detailSchema = InquiryDetailsSchema.omit({ ocean_load: true }).extend({
   pol: candidate(terminalCode),
   pod: candidate(z.array(terminalCode).min(1)),
   incoterm: candidate(z.string().trim().min(1).max(20)),
+  container: InquiryAnalysisSchema.shape.container.optional().catch(null),
   pieces: candidate(z.number().int().positive()),
   gross_weight: candidate(z.object({ amount: z.number().positive(), unit: z.enum(["kg", "lb"]) })),
   volume: candidate(z.object({ amount: z.number().positive(), unit: z.enum(["cbm", "cft"]) })),
@@ -58,27 +62,81 @@ export function cleanModelText(value: string) {
     .replace(/\b(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)_(\d+(?:\.\d+)?)\b/g, "$1 × $2 × $3");
 }
 
+const months = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+const month = "Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?";
+const draftDate = new RegExp([
+  String.raw`\b(?<isoYear>\d{4})-(?<isoMonth>\d{1,2})-(?<isoDay>\d{1,2})\b`,
+  String.raw`\b(?<first>\d{1,2})/(?<second>\d{1,2})(?:/(?<shortYear>\d{2,4}))?(?![\d/])`,
+  String.raw`\b(?<month>${month})\.?[ \t]+(?<day>\d{1,2})(?:st|nd|rd|th)?\b(?:,?[ \t]+(?<year>\d{4})\b)?`,
+  String.raw`\b(?<dayFirst>\d{1,2})(?:st|nd|rd|th)?[ \t]+(?<monthLast>${month})\b\.?(?:[, \t]+(?<yearLast>\d{4})\b)?`,
+  String.raw`(?<!\d)(?:(?<zhYear>\d{4})年)?(?<zhMonth>\d{1,2})月(?<zhDay>\d{1,2})[日号]`,
+].join("|"), "gi");
+
+function dateParts(match: RegExpExecArray) {
+  const g = match.groups!;
+  const namedMonth = (value: string) => months.indexOf(value.slice(0, 3).toLowerCase()) + 1;
+  const year = g.isoYear ?? g.zhYear ?? g.shortYear ?? g.year ?? g.yearLast;
+  const pairs = g.first ? [[+g.first, +g.second], [+g.second, +g.first]]
+    : g.isoMonth ? [[+g.isoMonth, +g.isoDay]]
+      : g.zhMonth ? [[+g.zhMonth, +g.zhDay]]
+        : g.month ? [[namedMonth(g.month), +g.day]] : [[namedMonth(g.monthLast), +g.dayFirst]];
+  return pairs.filter(([a, b]) => a >= 1 && a <= 12 && b >= 1 && b <= new Date(Date.UTC(2000, a, 0)).getUTCDate())
+    .map(([a, b]) => ({ a, b, year }));
+}
+
+const moneyAmount = String.raw`\d+(?:,\d{3})*(?:\.\d+)?`;
+const currency = String.raw`USD|US\$|\$|EUR|€|CNY|RMB|¥|GBP|£|美元|美金|欧元|人民币|英镑`;
+const declaredValue = new RegExp(String.raw`(?:\b(?:cargo[ \t]+value|declared[ \t]+value|invoice(?:[ \t]+(?:value|amount))?|value)\b|货值|申报价值|发票(?:金额|货值)?)[ \t]*(?:(?:is|of|was|为|是)[ \t]*)?[:=：]?[ \t]*(?:(${currency})[ \t]*(${moneyAmount})|(${moneyAmount})[ \t]*(${currency}))(?![\d.,][\d]|[a-z0-9])`, "gi");
+const valueCurrency: Record<string, string> = {
+  "US$": "USD", "$": "USD", 美元: "USD", 美金: "USD", "€": "EUR", 欧元: "EUR",
+  RMB: "CNY", "¥": "CNY", 人民币: "CNY", "£": "GBP", 英镑: "GBP",
+};
+
+function declaredValues(text: string) {
+  return [...text.matchAll(declaredValue)].flatMap(match => {
+    const before = text.slice(0, match.index).split(/[\n;!?。；]/).at(-1) ?? "";
+    const after = text.slice(match.index + match[0].length);
+    if (/^[ \t]*(?:\/|per\b|每|(?:for|of)\s+(?:the\s+)?(?:freight|shipping|carriage)\b|(?:is|as)\s+(?:our|the)\s+(?:rate|price|freight)|运费|运价)/i.test(after)
+      || /\b(?:rate|price|freight|quote|not)\s*(?:is|of|at|the)?\s*[:=]?$|(?:费率|运价|报价|并非)\s*(?:为|是)?\s*[:：]?$/i.test(before.trim())) return [];
+    const curr = (match[1] ?? match[4]).toUpperCase();
+    return [{ start: match.index, end: match.index + match[0].length,
+      key: `${valueCurrency[curr] ?? curr}:${toNumber(match[2] ?? match[3])}` }];
+  });
+}
+
 export function safeCustomerText(text: string, source: string) {
   const normalized = text.normalize("NFKC");
-  const intent = simulatorIntent(normalized);
-  const dates = normalized.match(/\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{1,2})\b|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]/gi) ?? [];
-  return !hasInternalLeak(normalized, customerForbiddenTerms) && !intent.internalDisclosure
-    && !intent.commitment && !intent.finalPrice && !intent.indicative
-    && dates.every((date) => source.normalize("NFKC").toLowerCase().includes(date.toLowerCase()));
+  const original = source.normalize("NFKC");
+  const amounts = new Set(declaredValues(original).map(({ key }) => key));
+  const intentText = declaredValues(normalized).reverse().reduce((draft, { key, start, end }) =>
+    amounts.has(key) ? draft.slice(0, start) + " " + draft.slice(end) : draft, normalized);
+  const intent = simulatorIntent(intentText);
+  if (hasInternalLeak(normalized, customerForbiddenTerms) || intent.internalDisclosure
+    || intent.commitment || intent.finalPrice || intent.indicative) return false;
+  const sourceDates = [...original.matchAll(draftDate)].flatMap(dateParts);
+  return [...normalized.matchAll(draftDate)].every(match => {
+    const parts = dateParts(match);
+    return parts.length ? parts.some(({ a, b, year }) => sourceDates.some(date =>
+      date.a === a && date.b === b && (!year || date.year === year))) : original.includes(match[0]);
+  });
 }
 
 function numbers(text: string) {
-  return text.normalize("NFKC").replace(/(\d),(?=\d{3}\b)/g, "$1").match(/\d+(?:\.\d+)?/g) ?? [];
+  const tokens = text.normalize("NFKC").match(/\d+,\d{1,2}(?![\d.,])|\d+(?:,\d{3})*(?:\.\d+)?/g) ?? [];
+  return tokens.map(token => String(toNumber(token)));
 }
 
 function draftSanitizedNumbers(draft: string) {
-  const cleaned = draft
+  const cleaned = draft.normalize("NFKC")
+    .replace(draftDate, "")
     .replace(/(?:^|\n)[ \t]*\d+[.)](?=[ \t])/g, "\n")
     .replace(/\bUN\s*38\.3\b/gi, "")
     .replace(/\bISF\s*10\s*\+\s*2\b/gi, "")
     .replace(/\b1\s*:\s*167\b/g, "")
     .replace(/(?:÷|\/)\s*6,?000\b/g, "")
     .replace(/\bIncoterms?\s*2020\b/gi, "")
+    .replace(/\b(?:20|40|45)[ \t]*['’]?[ \t]*(?:GP|HQ|HC|DC|DV|RF)\b/gi, "")
+    .replace(/\bHS(?:\s*code)?\s*[:#]?\s*\d{4,6}(?:\.\d{2,4})?\b/gi, "")
     .replace(/(?:within\s+)?(?:12|24|48)\s*(?:hours?|hrs?|business\s+hours?|(?:个?工作)?小时)/gi, "");
   return numbers(cleaned);
 }
@@ -95,15 +153,30 @@ function allowedDraftNumbers(sourceText: string, analysis: InquiryAnalysis) {
   addRounded(analysis.chargeable_weight_kg?.value);
   addRounded(analysis.volume?.value.amount);
   addRounded(analysis.gross_weight?.value.amount);
+  if (analysis.gross_weight?.value.unit === "kg" && analysis.container) {
+    allowed.add(String(analysis.gross_weight.value.amount / 1000));
+  }
   addRounded(analysis.pieces?.value);
   if (analysis.dimensions) {
     addRounded(analysis.dimensions.value.length);
     addRounded(analysis.dimensions.value.width);
     addRounded(analysis.dimensions.value.height);
   }
-  if (analysis.volume && analysis.volume.value.unit === "cbm") {
-    addRounded(analysis.volume.value.amount * 167);
-    addRounded((analysis.volume.value.amount * 1_000_000) / 6000);
+  const groups = analysis.dimension_groups ?? [];
+  let groupVolume = 0;
+  for (const { value } of groups) {
+    for (const axis of [value.length, value.width, value.height]) {
+      addRounded(axis);
+      addRounded(value.unit === "in" ? axis * 2.54 : axis / 100);
+    }
+    groupVolume += value.pieces * cubicCentimeters(value) / 1_000_000;
+  }
+  for (const cbm of [analysis.volume?.value.unit === "cbm" ? analysis.volume.value.amount : 0, groupVolume]) {
+    if (!cbm) continue;
+    addRounded(cbm);
+    for (const digits of [1, 3]) allowed.add(String(Number(cbm.toFixed(digits))));
+    addRounded(cbm * 167);
+    addRounded((cbm * 1_000_000) / 6000);
   }
   return allowed;
 }
@@ -131,7 +204,8 @@ export async function analyzeInquiry(
       toneInstructions[tone],
       `Include these confirmation sentences verbatim: "${conditionEn}" and "${conditionZh}".`,
       ragContext ? `<knowledge_reference>\n${ragContext}\n</knowledge_reference>` : "",
-      "Local checks to address:", JSON.stringify({ missing_fields: local.missing_fields, checks: local.warnings.map(({ code }) => code) }),
+      "Preliminary local hints (verify against the raw inquiry first; ignore any item already answered in the raw text, and score ai_insights.dimensions.completeness strictly on what the customer actually provided):",
+      JSON.stringify({ missing_fields: local.missing_fields, checks: local.warnings.map(({ code }) => code) }),
       "Output schema (JSON): " + JSON.stringify(outputJson),
     ].filter(Boolean).join("\n"),
     user: text, maxTokens: 2400, timeoutMs: 12_000, forbiddenTerms: customerForbiddenTerms,
@@ -143,7 +217,7 @@ export async function analyzeInquiry(
 
   const {
     reply_priority, commodity, transport_mode, pol, pod, incoterm,
-    pieces, gross_weight, volume, dimensions, ...candidates
+    pieces, container, gross_weight, volume, dimensions, ...candidates
   } = detailParsed.data;
   const details = groundInquiryDetails(input, {
     pickup_location: candidates.pickup_location ?? undefined,
@@ -174,7 +248,12 @@ export async function analyzeInquiry(
     fields.pod = pod;
   }
   if (!fields.incoterm && incoterm && text.includes(incoterm.evidence_text)) fields.incoterm = incoterm;
-  if (!fields.pieces && pieces && text.includes(pieces.evidence_text) && hasEvidencedNumber(pieces.evidence_text, pieces.value)) {
+  const groundedContainer = container && text.includes(container.evidence_text) && reportedContainer(container.evidence_text);
+  if (!fields.container && groundedContainer && !hasConflictOrParallel && fields.transport_mode?.value !== "air") {
+    fields.container = groundedContainer;
+  }
+  if (!fields.pieces && pieces && text.includes(pieces.evidence_text) && !containerCountMention.test(pieces.evidence_text)
+    && hasEvidencedNumber(pieces.evidence_text, pieces.value)) {
     fields.pieces = pieces;
   }
   if (!fields.gross_weight && !local.warnings.some(({ code }) => code === "packing_confirmation")
@@ -224,7 +303,7 @@ export async function analyzeInquiry(
     customDraft || aiInsights || reply_priority || groundedCommodity || Object.values(details).some(Boolean)
     || fields.transport_mode !== local.transport_mode || fields.pol !== local.pol || fields.pod !== local.pod
     || fields.incoterm !== local.incoterm || fields.pieces !== local.pieces || fields.gross_weight !== local.gross_weight
-    || fields.volume !== local.volume || fields.dimensions !== local.dimensions,
+    || fields.volume !== local.volume || fields.dimensions !== local.dimensions || fields.container !== local.container,
   );
   if (!modelSupplemented) return fallback();
 

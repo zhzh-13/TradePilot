@@ -48,7 +48,7 @@ function referenceFacts(text: string, isAir: boolean, isOcean: boolean) {
       : matcher(text, airport.iata, true);
     const named = any([airport.name_en, airport.name_zh, ...airport.aliases ?? []]);
     if (!routeCode && !named && (isOcean && !isAir || !any([airport.city]))) continue;
-    const confirm = airport.multi_airport_city ? "同城或同服务区多场，按指定机场和货站核对" : undefined;
+    const confirm = airport.multi_airport_city ? "同城或同服务区多场，按指定机场和货站核对" : airport.iata === "ALA" ? airport.note : undefined;
     add("Airport", `${airport.iata} ${airport.name_en} / ${airport.name_zh}`, confirm, `${airport.iata} ${airport.name_zh}`);
   }
   for (const port of reference.seaports) {

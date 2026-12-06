@@ -93,7 +93,7 @@ const packageType = "(?:(?:cartons?|ctns?|pieces?|pcs|crates?|packages?|pallets?
 const packageCount = new RegExp("\\b(" + countPattern + ")\\s*" + packageType, "gi");
 const countBeforeSize = new RegExp("\\b(" + countPattern + ")[ \\t]*[×x*][ \\t]*$", "i");
 const groupCount = new RegExp(packageCount.source + String.raw`[ \t]*(?:(?:at|measuring)[ \t]+|[:=][ \t]*)?$`, "i");
-const sizeAxis = '(\\d[\\d,]*(?:\\.\\d+)?)(?:[ \\t]*(mm|millimeters?|cms?|centimeters?|m(?:eters?)?|in(?:ches)?|"))?';
+const sizeAxis = '(\\d(?:[\\d,]*\\d)?(?:\\.\\d+)?)(?:[ \\t]*(mm|millimeters?|cms?|centimeters?|m(?:eters?)?|in(?:ches)?|"))?';
 const sizePattern = new RegExp("\\b" + [sizeAxis, sizeAxis, sizeAxis].join("\\s*[×x*]\\s*")
   + "(?=\\s|\\.(?!\\d)|[,;()，；（）]|$)", "gi");
 const monthPattern = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
@@ -103,20 +103,38 @@ const readyDatePattern = new RegExp(
   + String.raw`(?:early|mid|late)[ -]+${monthPattern}\.?(?:,?\s+\d{4})?|${monthPattern}\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?|`
   + String.raw`\d{1,2}\s+${monthPattern}\.?(?:\s+\d{4})?)\b`, "i",
 );
-const toNumber = (raw: string) => Number(raw.replaceAll(",", ""));
+export const toNumber = (raw: string) => Number(/^\d+,\d{1,2}$/.test(raw)
+  ? raw.replace(",", ".") : raw.replace(/,(?=\d{3}(?:\D|$))/g, ""));
 const toCount = (raw: string) => countWords.indexOf(raw.toLowerCase()) > 0 ? countWords.indexOf(raw.toLowerCase()) : toNumber(raw);
 const todayInChina = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
 const airRequest = /\b(?:a\/f(?:[\s-]+(?:freight|rates?|quote|cargo|shipment))?|air[\s-]*(?:freight|quote|cargo|shipment|rates?)|air\s+to|by air|(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+)?flight)\b|空运/i;
 const oceanRequest = /\b(?:ocean\s+(?:freight|FCL|LCL)|sea\s*(?:freight|quote|shipment)|by sea|(?:by|on)\s+(?:a |the )?vessel|FCL|LCL)\b|海运/i;
 const courierRequest = /\b(?:courier(?:\s+service)?|express\s+(?:delivery|shipping|service))\b|快递/i;
-const containerType = /\b(?:20|40|45)\s*['’]?\s*(?:HQ|HC|GP|DC|DV|RF|RH|OT|FR)\b/i;
+const containerSize = "(?:20|40|45)\\s*['’]?\\s*(?:HQ|HC|GP|DC|DV|RF|RH|OT|FR)\\b";
+const containerType = new RegExp("\\b" + containerSize, "i");
+const boxCount = "\\b(" + countPattern + ")[ \\t]*";
+const explicitBox = new RegExp(boxCount + "(?:[*×x/][ \\t]*)?(" + containerSize + ")", "i");
+const bareBox = new RegExp(boxCount + "[*×x/][ \\t]*(20|40|45)\\b(?:['’]|[ \\t]*ft\\b)?"
+  + "(?![.,]\\d|[ \\t]*(?:[*×x/]\\s*\\d|mm\\b|cm\\b|m\\b|in\\b))", "gi");
+export const containerCountMention = /\b\d+[ \t]*[*×x/][ \t]*(?:20|40|45)(?=\b|HQ|HC|GP|DC|DV|RF|RH|OT|FR)|\b(?:cntr|container)/i;
+
+export function reportedContainer(text: string) {
+  const explicit = text.match(explicitBox);
+  if (explicit) return evidence({
+    quantity: toCount(explicit[1]),
+    unit_type: explicit[2].replace(/[\s'’]/g, "").toUpperCase().replace(/HC$/, "HQ").replace(/(?:DV|DC)$/, "GP"),
+  }, explicit[0]);
+  const bare = [...text.matchAll(bareBox)].find(match => !match[0].includes("/")
+    || !/\b(?:ready|cut[- ]?off|date|ET[AD]|on|by)[ \t:=]*$/i.test(text.slice(0, match.index)));
+  return bare ? evidence({ quantity: toCount(bare[1]), unit_type: bare[2] + "'（GP/HQ 待确认）" }, bare[0]) : null;
+}
 const pickupLabel = /\b(?:collection|pick[- ]?up)(?:[ \t]+(?:address|location|place|point))?\b|(?:提货|揽收)(?:地址|地|点)/i;
 const destinationLabel = /\b(?:AOD|destination(?: city| address)?)\b|目的(?:地|城市|地址)/i;
 const pickupAction = /\b(?:collect(?:ed|ion)?|pick(?:ed)?[ -]?up|pick\b[^.;\r\n]{0,35}?\bup)\b[^.;\r\n]{0,60}?\b(?:from|at)\b|上门提货/i;
 const destinationAction = /\b(?:deliver(?:ed|y)?|ship(?:ped|ment)?|send|arriv(?:e|al))\b[^.;\r\n]{0,70}?\b(?:to|in|at)\b|送达/i;
 const deliveryLabel = /\b(?:delivery[ \t]+(?:address|location|place)|destination address)\b|派送地址/i;
 const destinationStop = /[;.!?\r\n]|[,，][ \t]*(?=\d[\d,]*(?:\.\d+)?[ \t]*(?:cartons?|ctns?|pieces?|pcs|crates?|packages?|pallets?|box(?:es)?|colli|kg|lb|cbm)\b)|\s+(?:via|for|from|by|with|on|using|as|and please)\b/i;
-const exwRoute = /\bEXW[ \t]+(?!for\b|quote\b)[^;.!?\r\n→]{1,120}?(?:(?:→|->)[ \t]*|[ \t]+to[ \t]+)/i;
+const exwRoute = /\bEXW[ \t]+(?!for\b|quote\b)[^;.!?\r\n→]{1,120}?(?:(?:→|->)[ \t]*|[ \t]+(?:to|[-–—])[ \t]+)/i;
 const serviceDestination = /\b(?:air|ocean|sea)(?:[ \t-]+(?:freight|rates?|shipment|LCL|FCL))?[ \t]+to[ \t]+/i;
 const incompleteAddress = /\b(?:detailed|full|street) (?:pickup )?address (?:omitted|withheld|to follow)\b|(?:详细地址|详细门牌|门牌号?)[^）)]{0,8}(?:略|待确认)|\[[^\]\r\n]*\bredacted\b[^\]\r\n]*\]/i;
 const doorToDoor = /\bdoor[ -]+to[ -]+door\b|门到门/i;
@@ -228,6 +246,8 @@ function isLocation(value: string) {
 
 const addressLineHint = /\b(?:building|bldg|floor|fl|room|rm|no\.?|road|rd|street|st|avenue|ave|lane|park|zone|district|city|province|zip|post(?:code)?|china)\b|\d{4,6}|省|市|区|路|街|号|园/i;
 const companyTitleLine = /\b(?:LLC|Ltd\.?|Limited|Inc\.?|Corp\.?|Corporation|Co\.?,?[ \t]*Ltd\.?|GmbH|PLC)\b|公司$/i;
+const physicalAddress = /\b(?:No\.?[ \t]*\d+[A-Z-]*\b[^\r\n]*\b(?:road|rd|street|st|lane|avenue|ave|town|district)\b|\d+[A-Z-]*[ \t]+[^\r\n]*\b(?:road|rd|street|st|lane|avenue|ave)\b)|(?:路|街|道)[^\r\n]{0,18}\d+号/i;
+const packageAddress = /^[ \t]*(?:packages?|pkgs?)[ \t]*#[ \t]*\d+(?:[ \t]*[~～–-][ \t]*\d+)?(?::[ \t]*|[ \t]+)([^\r\n]+)$/gim;
 
 function labeledLocation(text: string, label: RegExp, multiline = false) {
   const heading = text.match(new RegExp("^[ \\t]*(?:\\*\\*)?(?:" + label.source
@@ -284,8 +304,12 @@ function stackability(text: string) {
 }
 
 function pickupLocation(text: string) {
-  return labeledLocation(text, pickupLabel, true)
-    ?? placeAfter(text, /\b(?:collect(?:ed)?|pick(?:ed)?[ -]?up)[ \t]+(?:from|at)[ \t]+/i, 160);
+  const stops = [...text.matchAll(packageAddress)].filter(([, address]) => isLocation(address) && physicalAddress.test(address));
+  const value = stops.map(([, address]) => address.trim()).join("\n");
+  return stops.length && value.length <= 500
+    ? evidence(value, text.slice(stops[0].index, stops.at(-1)!.index + stops.at(-1)![0].length).trim())
+    : labeledLocation(text, pickupLabel, true)
+      ?? placeAfter(text, /\b(?:collect(?:ed)?|pick(?:ed)?[ -]?up)[ \t]+(?:from|at)[ \t]+/i, 160);
 }
 
 function destinationLocation(text: string) {
@@ -300,9 +324,10 @@ function inquiryDetails(sources: ReturnType<typeof inquirySources>, text: string
   const pickup_location = pickupLocation(sources.shipment) ?? sources.inheritedPickup ?? pickupLocation(sources.subject);
   const destination_location = destinationLocation(sources.shipment) ?? sources.inheritedDestination ?? destinationLocation(sources.subject);
   const service_options = matchingOptions(request, servicePatterns);
-  const full = request.match(/\b(?:FCL|full container load)\b/i) ?? request.match(containerType);
+  const full = request.match(/\b(?:FCL|full container load)\b/i)?.[0]
+    ?? request.match(containerType)?.[0] ?? reportedContainer(request)?.evidence_text;
   const part = request.match(/\b(?:LCL|less[- ]than[- ]container[- ]load|groupage)\b/i);
-  const ocean_load = full && !part ? evidence("fcl" as const, full[0]) : part && !full ? evidence("lcl" as const, part[0]) : null;
+  const ocean_load = full && !part ? evidence("fcl" as const, full) : part && !full ? evidence("lcl" as const, part[0]) : null;
   return { pickup_location, destination_location, stackable, service_options, ocean_load,
     quote_requests: matchingOptions(request, quoteRequestPatterns), stackConflict: conflict };
 }
@@ -320,14 +345,18 @@ export function groundInquiryDetails(input: InquiryInput, candidates: ModelDetai
     const end = text.indexOf("\n", start + field.evidence_text.length);
     return text.slice(text.lastIndexOf("\n", start - 1) + 1, end === -1 ? text.length : end);
   };
-  const place = (field: ModelDetails["pickup_location"], label: RegExp, action: RegExp) => {
+  const place = (field: ModelDetails["pickup_location"], label: RegExp, action: RegExp, pickup = false) => {
     const line = source(field);
     if (!field || !line || !isLocation(field.value) || !field.evidence_text.includes(field.value)) return null;
     const start = line.indexOf(field.value);
     const before = line.slice(0, start).split(/[;.!?]/).at(-1) ?? "";
     const after = line.slice(start + field.value.length);
     if (/[\p{L}\d]$/u.test(before) || /^[\p{L}\d]/u.test(after) || /\b(?:not|wrong|instead of|rather than|unknown)\b/i.test(before)) return null;
-    return label.test(before) || action.test(before) ? field : null;
+    const physicalPickup = pickup && physicalAddress.test(field.value)
+      && !/\b(?:delivery|destination|consignee|ship[ -]?to)\b|目的|收货|派送/i.test(line.slice(0, start))
+      && ([...line.matchAll(packageAddress)].length > 0 || line.trim() === field.value);
+    const exwDestination = !pickup && placeAfter(line, exwRoute, 160)?.value === field.value;
+    return label.test(before) || action.test(before) || physicalPickup || exwDestination ? field : null;
   };
   const options = <T extends string>(field: { value: T[]; evidence_text: string } | null | undefined, patterns: Record<T, RegExp>) => {
     if (!field || !request.includes(field.evidence_text)) return null;
@@ -338,7 +367,7 @@ export function groundInquiryDetails(input: InquiryInput, candidates: ModelDetai
   const stackEvidence = source(stackable);
   const confirmedStack = stackEvidence && stackability(stackEvidence).field;
   return {
-    pickup_location: place(candidates.pickup_location, pickupLabel, pickupAction),
+    pickup_location: place(candidates.pickup_location, pickupLabel, pickupAction, true),
     destination_location: place(candidates.destination_location, destinationLabel, destinationAction),
     stackable: stackable && confirmedStack && confirmedStack.value === stackable.value
       && stackable.evidence_text.includes(confirmedStack.evidence_text) ? stackable : null,
@@ -413,11 +442,12 @@ function quotedAirOrigins(text: string) {
   return { first, options: null };
 }
 
-const perItemSuffix = /^[ \t]*(?:gross[ \t]+)?(?:each\b|per[- ](?:package|carton|pallet|piece)\b)/i;
+const perContainerSuffix = /^[ \t]*(?:\/|per[ \t-]+)[ \t]*(?:(?:cntrs?|containers?|ctrs?)\b\.?|柜)/i;
+const perItemSuffix = /^[ \t]*(?:gross[ \t]+)?(?:each\b|per[- ](?:package|carton|pallet|piece|cntrs?|containers?|ctrs?)\b|per[- ]柜)/i;
 const totalSuffix = /^[ \t]*(?:(?:in[ \t]+)?total|gross)\b(?![ \t]+(?:gross[ \t]+)?(?:weight|volume)\b)/i;
 const netWeightLabel = /(?:\b(?:n\.?[ \t]*w\.?|net[ \t]+weight)|净重)[ \t]*[:=：]?[ \t]*$/i;
 const grossWeightLabel = /(?:\bg\.?[ \t]*w\.?|毛重)[ \t]*[:=：]?[ \t]*$/i;
-const packageQualifier = /^[ \t]*(?:\/|per\b)[ \t]*(?:cartons?|ctns?|box(?:es)?|cases?|pallets?|crates?|packages?)\b/i;
+const packageQualifier = /^[ \t]*(?:\/|per\b)[ \t]*(?:(?:cartons?|ctns?|box(?:es)?|cases?|pallets?|crates?|packages?|cntrs?|containers?|ctrs?)\b\.?|柜)/i;
 const measureSuffix = (text: string, match: RegExpExecArray) => text.slice(match.index + match[0].length);
 
 function shipmentPackageCounts(text: string) {
@@ -444,7 +474,7 @@ function shipmentTotal(text: string, kind: "weight" | "volume") {
   const pairedMeasure = new RegExp(String.raw`^[ \t]*(?:and\b|[/,])[ \t]*(?:` + otherUnit.source + ")", "i");
   const label = kind === "weight" ? "(?:(?:total|combined)\\s+(?:gross\\s+)?weight|gross\\s+weight|GW)" : "(?:total|combined)\\s+volume";
   const totalPrefix = new RegExp("\\b" + label + "(?:\\s+(?:is|of|was))?\\s*[:=]?\\s*$", "i");
-  const totalLine = /^[ \t]*(?:grand[ \t]+)?total\b[^:\r\n]{0,25}[:=]/i;
+  const totalLine = /^[ \t]*(?:in[ \t]+)?(?:grand[ \t]+)?total\b/i;
   const matches = [...text.matchAll(expression)].map((match) => ({
     match,
     before: text.slice(0, match.index).split(/[;!?\r\n]/).at(-1) ?? "",
@@ -459,9 +489,25 @@ function shipmentTotal(text: string, kind: "weight" | "volume") {
   return explicit?.match ?? (matches.length === 1 && !hasPackageMeasure(text) ? matches[0].match : null);
 }
 
-function reportedWeight(text: string) {
+export function reportedContainerWeight(text: string, container: InquiryAnalysis["container"]) {
+  if (!container || !text.includes(container.evidence_text)) return null;
+  const rows = [...text.matchAll(weightPattern)].flatMap(match => {
+    const before = text.slice(0, match.index).split(/[\r\n;!?]/).at(-1) ?? "";
+    const suffix = measureSuffix(text, match).match(perContainerSuffix);
+    if (!suffix || netWeightLabel.test(before)) return [];
+    return [evidence({ amount: toNumber(match[1]), unit: /^k/i.test(match[2]) ? "kg" as const : "lb" as const }, match[0] + suffix[0])];
+  });
+  const first = rows[0];
+  return first && rows.every(({ value }) => value.amount === first.value.amount && value.unit === first.value.unit) ? first : null;
+}
+
+function reportedWeight(text: string, container: InquiryAnalysis["container"], original = text) {
   const match = shipmentTotal(text, "weight");
-  if (!match) return null;
+  if (!match) {
+    const single = reportedContainerWeight(text, container);
+    return container && single ? evidence({ ...single.value, amount: single.value.amount * container.value.quantity },
+      evidenceSpan(original, [container.evidence_text, single.evidence_text])) : null;
+  }
   const grossLabel = text.slice(0, match.index).match(grossWeightLabel)?.[0] ?? "";
   return evidence({ amount: toNumber(match[1]), unit: /^k/i.test(match[2]) ? "kg" as const : "lb" as const },
     grossLabel + match[0]);
@@ -540,14 +586,19 @@ function packingTable(text: string) {
 }
 
 const numberedSizePrefix = /\b(pallet|plt|carton|ctn|crate|box|package|pkg)[ \t]*#?\d+[ \t]*[:=-][ \t]*$/i;
+const blockUnits = /(?:\b(?:sizes?|dimensions?|measurements?)[ \t]+in|размеры[ \t]+в|单位[ \t]*[:：]|包装尺寸[ \t]*[（(])[ \t]*(mm|cms?|m|in(?:ches)?)\b/gi;
 
 function packageSizes(text: string) {
   const table = packingTable(text);
   if (table.groups.length) return { single: null, ...table, inferredPieces: null, needsConfirmation: false, groupedByPallet: false };
+  const unitHeadings = [...text.matchAll(blockUnits)];
   const sizes = [...text.matchAll(sizePattern)].map((match) => {
     const before = text.slice(Math.max(0, match.index - 65), match.index);
     const heading = before.match(/(?:^|\n)([ \t]*(?:package[ \t]+)?(?:sizes?|dimensions?|measurements?)[ \t]*[（(](mm|cms?|m|in(?:ches)?)[)）][ \t]*[:：]?[ \t]*)$/i);
-    return { match, dimensions: dimensionsFromMatch(match, heading?.[2]), source: (heading?.[1].trimStart() ?? "") + match[0] };
+    const block = unitHeadings.findLast(({ index }) => index < match.index && match.index - index <= 450);
+    const hasInlineUnit = match[2] || match[4] || match[6];
+    const units = heading?.[2] ?? (hasInlineUnit ? undefined : block?.[1]);
+    return { match, dimensions: dimensionsFromMatch(match, units), source: (heading?.[1].trimStart() ?? "") + match[0] };
   });
   const first = sizes[0];
   // shortcut: groups need an inline package count; ask for a breakdown when the counts are listed separately.
@@ -573,7 +624,7 @@ function packageSizes(text: string) {
   return { single, groups, commodity: table.commodity, inferredPieces, needsConfirmation: sizes.length > 0 && !single && !groups.length, groupedByPallet };
 }
 
-const cubicCentimeters = ({ length, width, height, unit }: NonNullable<InquiryAnalysis["dimensions"]>["value"]) =>
+export const cubicCentimeters = ({ length, width, height, unit }: NonNullable<InquiryAnalysis["dimensions"]>["value"]) =>
   length * width * height * (unit === "in" ? 2.54 ** 3 : 1);
 
 function airChargeableWeight(
@@ -651,7 +702,8 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const packing = packageSizes(packingSource);
   const commodity = result.commodity ?? packing.commodity;
   const checkTotals = !!conflict || hasPackageMeasure(packingSource);
-  const gross_weight = checkTotals || packing.groups.length ? reportedWeight(packingSource) : result.gross_weight;
+  const containerWeight = conflict || transport_mode?.value !== "ocean" ? null : container;
+  const gross_weight = checkTotals || packing.groups.length ? reportedWeight(packingSource, containerWeight, evidenceSource) : result.gross_weight;
   const declaredVolume = checkTotals ? reportedVolume(packingSource) : result.volume;
   const dimension_groups = packing.groups.length ? packing.groups.map(({ field }) => field) : undefined;
   const groupedPieces = dimension_groups?.reduce((sum, group) => sum + group.value.pieces, 0);
@@ -723,12 +775,12 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
     [!courierOnly && !doorDelivery && !exwRouteWithoutMode && (parallel ? laneTerminals.some((lane) => !lane.destination) : !pod || requiresAirport), "目的港／机场"],
     [(courier || doorDelivery) && !conflict && (!deliveryAddress || incompleteAddress.test(deliveryAddress.value)), "派送地址"],
     [!commodity, "品名"],
-    [!pieces, "件数"], [!gross_weight, "总毛重及单位"],
+    [!pieces && !(container && ocean && ocean_load?.value === "fcl"), "件数"], [!gross_weight, "总毛重及单位"],
     [(air || parallel || courierOnly || !!conflict || packing.needsConfirmation || ocean_load?.value === "lcl"
       || (!!dimension_groups && !groupedVolume))
       && !dimensions && !groupedVolume && !(packing.groupedByPallet && !!declaredVolume), "单件尺寸及单位"],
     [ocean && ocean_load?.value === "fcl" && !volume && !packing.needsConfirmation && !dimensions && !dimension_groups, "体积"],
-    [ocean && !ocean_load, "整柜或拼箱"], [ocean && ocean_load?.value === "fcl" && !container, "箱型与箱量"],
+    [ocean && !ocean_load, "整柜或拼箱"], [ocean && ocean_load?.value === "fcl" && (!container || container.value.unit_type.includes("待确认")), "箱型与箱量"],
     [!cargo_ready_date || ambiguousDate || !!hasPastSchedule, "明确的货好日"], [!incoterm, "贸易条款及交接地点"],
     [(incoterm?.value === "EXW" || courierOnly || doorDelivery)
       && (!pickup_location || incompleteAddress.test(pickup_location.value) || inheritedAreaOnly), "提货地址"],
@@ -799,14 +851,14 @@ export function analyzeLocally(input: InquiryInput): InquiryAnalysis {
   const { current, subject, shipment, amended } = sources;
   const text = [subject, current].filter(Boolean).join("\n");
   const packingSource = amended ? shipment : [subject, shipment].filter(Boolean).join("\n");
-  const box = (amended ? current : text).match(new RegExp("\\b(" + countPattern + ")\\s*(?:(?:x|×|/)\\s*)?((?:20|40|45)\\s*['’]?\\s*(?:HQ|HC|GP|DC|DV|RF|RH|OT|FR))\\b", "i"));
+  const container = reportedContainer(amended ? current : text);
   const modeText = requestText(sources);
   const explicitAir = modeText.match(airRequest);
-  const explicitOcean = modeText.match(oceanRequest) ?? (!explicitAir ? box : null);
+  const explicitOcean = modeText.match(oceanRequest)?.[0] ?? (!explicitAir ? container?.evidence_text : null);
   const air = explicitAir ?? (explicitOcean ? null : modeText.match(/\b(?:fly|LAX|SZX|HKG|JFK|PVG|ATL|DFW|MIA)\b/));
-  const ocean = explicitOcean ?? (explicitAir ? null : modeText.match(/\b(?:ocean|Yantian|Savannah|Nansha)\b/i));
-  const isAir = !!air && (!ocean || (air.index ?? 0) < (ocean.index ?? 0));
-  const transport_mode = isAir ? evidence("air" as const, air[0]) : ocean ? evidence("ocean" as const, ocean[0]) : null;
+  const ocean = explicitOcean ?? (explicitAir ? null : modeText.match(/\b(?:ocean|Yantian|Savannah|Nansha)\b/i)?.[0]);
+  const isAir = !!air && (!ocean || (air.index ?? 0) < modeText.indexOf(ocean));
+  const transport_mode = isAir ? evidence("air" as const, air[0]) : ocean ? evidence("ocean" as const, ocean) : null;
   const pol = origin(text, isAir ? airOrigins : oceanOrigins);
   const pod = destinations(text, isAir ? airDestinations : oceanDestinations);
   const commodity = textEvidence(packingSource.match(genericCommodityPattern)) ?? fromMatch(
@@ -821,19 +873,16 @@ export function analyzeLocally(input: InquiryInput): InquiryAnalysis {
       evidence(["851762"], commodity.evidence_text) : null;
   const pieces = /\b(?:the )?(?:two|three|four|several) groups\b/i.test(packingSource) ? null
     : fromMatch(preferredPackageCount(packingSource, shipmentPackageCounts(packingSource)), (m) => toCount(m[1]));
-  const gross_weight = reportedWeight(packingSource);
+  const gross_weight = reportedWeight(packingSource, transport_mode?.value === "ocean" ? container : null);
   const volume = reportedVolume(packingSource);
-  const container = fromMatch(box, (m) => ({
-    quantity: toCount(m[1]),
-    unit_type: m[2].replace(/[\s'’]/g, "").toUpperCase().replace(/HC$/, "HQ").replace(/(?:DV|DC)$/, "GP"),
-  }));
   const incoterm = fromMatch(text.match(/\b(?:EXW|FCA|FAS|FOB|CFR|CIF|CPT|CIP|DAP|DPU|DDP)\b/i), (m) => m[0].toUpperCase());
   const specifiedService = current.match(/\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+(?:flight|sailing)\b/i);
   const urgency = textEvidence(specifiedService
     ?? text.match(/\b(?:ASAP|as soon as possible|urgent|time-sensitive|next available (?:flight|sailing)|(?:deliver|arrive|arrival) by [^,\n;.]{2,45})\b/i));
   const isf_filer = textEvidence(text.match(/\b(?:our (?:US )?(?:customs )?broker|(?:the )?importer|we)\s+(?:will\s+)?(?:file|handle|submit|take care of)\s+(?:the\s+)?ISF(?:\s*10\s*\+\s*2)?/i));
   const additional_requirements = textEvidence(text.match(/\b(?:all[- ]in(?: rate| quote)?|(?:other|another|competing)\s+(?:forwarder|broker)\b[^.\r\n;]{0,110}|target(?:\s+(?:rate|budget))?\s+(?:is\s+)?(?:USD\s*|\$)[\d.,]+|please\s+beat\b[^.\r\n;]{0,70}|BCO arrangement)\b/i)
-    ?? (ocean && !box ? text.match(containerType) : null));
+    ?? text.match(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?[ \t]+[a-z][a-z0-9-]{0,15}[ \t]+cut[ -]?off\b/i)
+    ?? (ocean && !container ? text.match(containerType) : null));
   const customer = input.from ? evidence(input.from, input.from) : textEvidence(current.match(/^From:[ \t]*(.+)$/im));
 
   return completeInquiry(input, {

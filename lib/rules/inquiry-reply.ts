@@ -1,5 +1,6 @@
 import type { InquiryAnalysis } from "../../shared/schema";
 import { cargoMentions } from "./inquiry-cargo";
+import { reportedContainerWeight } from "./inquiry-check";
 
 const questions = {
   "运输方式": ["Would you prefer ocean freight or air freight?", "请问您希望采用海运还是空运？"],
@@ -26,8 +27,20 @@ export type InquiryMissingField = keyof typeof questions;
 export const replyPriorities = ["shipment", "compliance"] as const;
 
 const monthAndDay = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+const inlandAlmaty = /^(?:Almaty|阿拉木图)$/i;
 
-function packingAcknowledgement({ pieces, gross_weight: gross, dimensions, dimension_groups: groups, volume, chargeable_weight_kg: cw, transport_mode: mode }: InquiryAnalysis) {
+function packingAcknowledgement({ pieces, gross_weight: gross, dimensions, dimension_groups: groups, volume, chargeable_weight_kg: cw, transport_mode: mode, container, destination_location }: InquiryAnalysis) {
+  if (!pieces && container && mode?.value === "ocean") {
+    const { quantity, unit_type } = container.value;
+    const size = unit_type.replace("（GP/HQ 待确认）", "");
+    const total = gross && `${gross.value.amount} ${gross.value.unit}`;
+    const single = reportedContainerWeight(gross?.evidence_text ?? "", container);
+    const each = single && `${single.value.amount} ${single.value.unit}`;
+    return {
+      en: `We've noted ${quantity} × ${size} containers${each ? `, ${each} gross per container` : ""}${total ? `, ${total} total gross` : ""}.`,
+      zh: `已记录 ${quantity} × ${size} 整柜${each ? `，单柜毛重 ${each}` : ""}${total ? `，整票总毛重 ${total}` : ""}。`,
+    };
+  }
   if (!pieces || !gross) return null;
   const count = pieces.value;
   const kind = pieces.evidence_text.match(/\b(box|carton|pallet|plt|crate)(?:es|s)?\b/i)?.[1].toLowerCase().replace(/^plt$/, "pallet") ?? "package";
@@ -59,8 +72,9 @@ function packingAcknowledgement({ pieces, gross_weight: gross, dimensions, dimen
     notesZh.push(`按 1:167 预估空运计费重 ${cw.value} kg`);
   } else if (!mode && volume && gross.value.unit === "kg" && volume.value.unit === "cbm") {
     const estAirCw = Math.ceil(Math.max(gross.value.amount, (volume.value.amount * 1_000_000) / 6000) * 100) / 100;
-    notesEn.push(`approx. ${estAirCw} kg chargeable by air at 1:167, or ${volume.value.amount} cbm W/M by ocean LCL`);
-    notesZh.push(`空运预估计费重约 ${estAirCw} kg，海运拼箱按 ${volume.value.amount} cbm W/M 计`);
+    const inland = inlandAlmaty.test(destination_location?.value ?? "");
+    notesEn.push(`approx. ${estAirCw} kg chargeable by air at 1:167${inland ? "" : `, or ${volume.value.amount} cbm W/M by ocean LCL`}`);
+    notesZh.push(`空运预估计费重约 ${estAirCw} kg${inland ? "" : `，海运拼箱按 ${volume.value.amount} cbm W/M 计`}`);
   }
 
   return {
@@ -86,12 +100,29 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
   const options = analysis.service_options?.value ?? [];
   const destination = analysis.destination_location?.value;
   const city = destination && /^[\p{L}][\p{L} '-]{1,47}$/u.test(destination) ? destination : null;
+  const inland = inlandAlmaty.test(city ?? "");
   const airOrCourier = options.includes("air") && options.includes("courier");
   const parallelModes = !transportConflict && !analysis.transport_mode && options.includes("air") && options.includes("ocean")
     && !analysis.missing_fields.includes("运输方式");
   const air = analysis.transport_mode?.value === "air";
   const reportedBox = analysis.additional_requirements?.value
     .match(/^(?:20|40|45)\s*['’]?\s*(?:HQ|HC|GP|DC|DV|RF|RH|OT|FR)$/i)?.[0];
+  const sizePending = analysis.container?.value.unit_type.match(/^(20|40|45)'（GP\/HQ 待确认）$/)?.[1];
+  const single = reportedContainerWeight(analysis.gross_weight?.evidence_text ?? "", analysis.container);
+  if (single && single.value.amount * (single.value.unit === "lb" ? 0.45359237 : 1) >= 24_000) {
+    compliance.push([
+      "Please verify the payload limit for the selected container and the verified gross mass (VGM) before booking.",
+      "请在订舱前核对所选箱型的载重上限，并确认核实的集装箱总重（VGM）。",
+    ]);
+  }
+  const cutoff = analysis.additional_requirements?.value.match(/^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s+([a-z][a-z0-9-]{0,15})\s+cut[ -]?off$/i);
+  if (cutoff) {
+    const [, date, name] = cutoff;
+    followUps.push([
+      `For ${date}, is this the CY cut-off or the ETD, and which carrier or service does “${name}” refer to?`,
+      `请确认 ${date} 指进港截关（CY cut-off）还是预计开船（ETD），以及“${name}”指哪家船司或哪条航线？`,
+    ]);
+  }
 
   for (const [field, question] of Object.entries(questions)) {
     if (!analysis.missing_fields.includes(field)) continue;
@@ -104,6 +135,11 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
       ] : [
         "Your inquiry mentions both ocean freight and a flight. Could you confirm which mode we should check and the required departure date?",
         "原文同时提到海运和航班。请确认希望核查的运输方式和计划发运日期。",
+      ]);
+    } else if (field === "运输方式" && inland) {
+      followUps.push([
+        `For ${city}, we can check air freight, road freight, or rail. Which options would you like us to compare?`,
+        `运往 ${city} 可核查空运、卡航陆运或铁运（中欧班列），请确认希望比较哪些方案。`,
       ]);
     } else if (field === "运输方式" && quoteRequests.includes("vessel")) {
       followUps.push([
@@ -163,6 +199,11 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
       followUps.push([
         `Could you confirm the exact cargo-ready date for “${reportedPeriod}”, including the year (YYYY-MM-DD)?`,
         `请将原文中的“${reportedPeriod}”确认到具体日期（YYYY-MM-DD，含年份）。`,
+      ]);
+    } else if (field === "箱型与箱量" && sizePending) {
+      followUps.push([
+        `Please confirm whether the ${sizePending}' containers are ${sizePending}'GP or ${sizePending}'HQ.`,
+        `请确认所需 ${sizePending} 英尺柜为 ${sizePending}GP 还是 ${sizePending}HQ。`,
       ]);
     } else if (field === "箱型与箱量" && reportedBox) {
       followUps.push(["How many " + reportedBox + " containers are required?", "请确认需要多少个 " + reportedBox + " 柜。"]);
@@ -243,6 +284,10 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
   const schedule = analysis.transport_mode?.value === "air" ? "flight schedule" : analysis.transport_mode?.value === "ocean" ? "sailing schedule" : "schedule";
   const scheduleZh = analysis.transport_mode?.value === "air" ? "航班" : analysis.transport_mode?.value === "ocean" ? "船期" : "运输班期";
   const requests: [string, string][] = [];
+  if (cutoff) requests.push([
+    "We'll check space and the applicable cut-off with the carrier once we have those details.",
+    "确认对应航线和日期口径后，我们会向承运人核查舱位与截关时间。",
+  ]);
   if (parallelModes) requests.push([
     "We'll check the requested service options separately.", "我们会分别核查您询问的运输方案。",
   ]);
