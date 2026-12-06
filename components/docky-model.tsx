@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 
 const frontOrbit = "0deg 80deg auto";
 
-export default function DockyModel({ paused, interactive }: { paused: boolean; interactive: boolean }) {
+export default function DockyModel({ paused, interactive, tourOrbit }: { paused: boolean; interactive: boolean; tourOrbit?: string }) {
   const viewer = useRef<ModelViewerElement>(null);
   useEffect(() => {
     if (interactive && viewer.current) viewer.current.cameraOrbit = frontOrbit;
@@ -25,7 +25,7 @@ export default function DockyModel({ paused, interactive }: { paused: boolean; i
   }, [paused]);
 
   return <model-viewer ref={viewer} src="/assets/mascot/docky.glb" poster="/assets/mascot/docky-3d.png"
-    alt="Docky" camera-controls={interactive ? "" : undefined} disable-zoom="" disable-pan="" camera-orbit={frontOrbit}
+    alt="Docky" camera-controls={interactive ? "" : undefined} disable-zoom="" disable-pan="" camera-orbit={tourOrbit ?? frontOrbit}
     environment-image="neutral" exposure={1.18} interaction-prompt="none"
     touch-action="pan-y" autoplay={!paused} tabIndex={-1} />;
 }

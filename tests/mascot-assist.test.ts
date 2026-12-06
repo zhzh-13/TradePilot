@@ -9,7 +9,8 @@ const jiti = createJiti(import.meta.url, {
   alias: { "server-only": createRequire(import.meta.url).resolve("server-only") },
 });
 const { POST } = await jiti.import<typeof import("../app/api/ai/assist/route")>("../app/api/ai/assist/route");
-const { readDockyContext } = await jiti.import<typeof import("../components/docky-context")>("../components/docky-context");
+const { computeTourDockOffset, fitDockOffset, readDockyContext } =
+  await jiti.import<typeof import("../components/docky-context")>("../components/docky-context");
 const { safeDockySummary } = await jiti.import<typeof import("../lib/docky-privacy")>("../lib/docky-privacy");
 
 const settings = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"] as const;
@@ -40,6 +41,50 @@ function mockProvider(t: TestContext, response: (init: RequestInit) => Response)
 }
 
 const model = (data: object) => Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] });
+
+test("tour Docky prefers the left, then the right, then above the card", () => {
+  const viewport = { width: 1440, height: 900 };
+  const pet = { width: 140, height: 140 };
+  const base = { left: 1280, top: 740 };
+  const card = { left: 480, top: 380, width: 360, height: 200 };
+  const target = { left: 0, top: 76, width: 468, height: 808 };
+  const left = computeTourDockOffset(viewport, card, null, base, pet);
+  assert.deepEqual(left, { x: -952, y: -330 });
+  const right = computeTourDockOffset(viewport, card, target, base, pet);
+  assert.deepEqual(right, { x: -428, y: -330 });
+  const wideCard = { ...card, left: 20, width: 1400 };
+  const above = computeTourDockOffset(viewport, wideCard, null, base, pet);
+  assert.deepEqual(above, { x: -630, y: -512 });
+});
+
+test("tour Docky stays inside the mobile safe area and clears the card even when the target spans the viewport", () => {
+  const viewport = { width: 360, height: 780 };
+  const pet = { width: 48, height: 48 };
+  const base = { left: 292, top: 712 };
+  const centeredCard = { left: 14, top: 310, width: 332, height: 180 };
+  const nearHeaderCard = { ...centeredCard, top: 85 };
+  const target = { left: 0, top: 76, width: 360, height: 688 };
+  for (const card of [centeredCard, nearHeaderCard]) {
+    const offset = computeTourDockOffset(viewport, card, target, base, pet);
+    assert.ok(offset);
+    const left = base.left + offset.x;
+    const top = base.top + offset.y;
+    assert.ok(left >= 16 && left + pet.width <= viewport.width - 16);
+    assert.ok(top >= 76 && top + pet.height <= viewport.height - 16);
+    assert.ok(top + pet.height + 12 <= card.top || top >= card.top + card.height + 12);
+  }
+});
+
+test("tour placement keeps the saved Docky offset separate and restores it within the normal viewport bounds", () => {
+  const base = { left: 1280, top: 740 };
+  const saved = { x: -300, y: -150 };
+  const offset = computeTourDockOffset({ width: 1440, height: 900 },
+    { left: 480, top: 380, width: 360, height: 200 }, null, base, { width: 140, height: 140 });
+  assert.notDeepEqual(offset, saved);
+  assert.deepEqual(fitDockOffset(base, saved), { x: -300, y: -150 });
+  assert.deepEqual(fitDockOffset(base, { x: 0, y: 0 }), { x: 0, y: 0 });
+  assert.deepEqual(fitDockOffset({ left: 292, top: 712 }, saved), { x: -272, y: -150 });
+});
 
 test("mascot_help rejects invalid route, blank/long questions, oversized context and unknown fields", async () => {
   for (const body of [
