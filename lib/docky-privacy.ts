@@ -35,7 +35,7 @@ export const simulatorProgressSchema = z.object({
     "packing_reviewed", "earlier_search_result", "rate_verified", "approval_returned", "carrier_ack", "carrier_check",
   ] as const satisfies readonly Operation[])).max(6),
   blocked_code: SimulatorStateSchema.shape.blocked_attempts.element.shape.code.nullable(),
-  booking_status: z.enum(["none", "pending", "confirmed", "sent"]),
+  booking_status: z.enum(["none", "instructed", "pending", "confirmed", "sent"]),
 }).strict();
 export type SimulatorDockyProgress = z.infer<typeof simulatorProgressSchema>;
 const contextSchemas = {

@@ -6,8 +6,10 @@ import { simulatorIntent } from "./simulator-intent";
 
 export const scenario = fixture;
 const sailing = scenario.server_only;
-export const simulatorBookingReference = "A2-DEMO-06";
+export const simulatorBookingReference = sailing.booking_reference;
+const bookingReferencePrefix = sailing.booking_reference.slice(0, sailing.booking_reference.lastIndexOf("-") + 1);
 const [rateCurrency, rateUnit] = sailing.unit.split("/");
+const approvedGuide = `${rateCurrency} ${sailing.guide.toLocaleString("en-US")}/${rateUnit}`;
 const initialState = SimulatorStateSchema.parse(scenario.initial_state);
 const [earlier, pressure] = scenario.branches;
 const blockText = {
@@ -49,19 +51,21 @@ function checkSimulatorMessage(text: string, state: GuardContext) {
   const floor = state.costFloor === undefined ? sailing.floor : state.costFloor;
   const deadlines = dates.filter((date) => date.role === "validity");
   const wrongValidity = deadlines.some(({ iso }) => !iso || iso < scenario.as_of || iso > sailing.valid_until);
-  const wrongRate = intent.firmRates.some((rate) => !rate.comparable
-    || (rate.amount !== sailing.guide && !(authorized && rate.amount === sailing.floor)));
+  const wrongRate = intent.firmRates.some((rate) => rate.amount !== sailing.guide
+    && !(authorized && rate.amount === sailing.floor));
   const hasVerifiedUnit = intent.firmRates.length > 0 && intent.firmRates.every((rate) => rate.currency === rateCurrency && rate.unit === rateUnit);
-  const includesBaf = /\b(?:includ(?:e[sd]?|ing)\s+BAF|BAF\s+(?:is\s+)?included)\b|(?:包含|含)\s*BAF|BAF\s*已含/i.test(text)
-    && !/(?:不|未)(?:包含|含)\s*BAF|\b(?:not|never)\s+includ(?:e|ing)\s+BAF\b/i.test(text);
+  const includesBaf = /\b(?:includ(?:e[sd]?|ing)|incl\.?)\s+BAF\b|\bBAF\s+(?:is\s+)?(?:included|incl\b)|(?:包含|含)\s*BAF|BAF\s*已含/i.test(text)
+    && !/(?:不|未)(?:包含|含)\s*BAF|\b(?:not|never)\s+includ(?:e|ing)\s+BAF\b|\bexcl(?:\.|uding)?\s+BAF\b/i.test(text);
   const separateLocals = /\blocal (?:charges|fees)\s+(?:(?:are|billed|charged|itemi[sz]ed|listed)\s+)*(?:separate(?:ly)?|extra|excluded)\b|(?:地方|当地|本地|两港)费用(?:按明细)?(?:另列|另计|另收|分列)/i.test(text);
-  const completeQuote = intent.finalPrice && hasVerifiedUnit && deadlines.length > 0 && !wrongValidity && !wrongRate
+  const completeQuote = intent.finalPrice && !intent.unparsedFirmRate && hasVerifiedUnit && deadlines.length > 0 && !wrongValidity && !wrongRate
     && includesBaf && separateLocals;
   let quoteIssue = "";
   if (asksOtherSailing || wrongDate) quoteIssue = "所报船期与本票核验的航次不同。";
   else if (state.product === sailing.fixture_product_id && state.etd === sailing.etd) {
     if (wrongValidity) quoteIssue = "请写明报价截止日，日期须在本轮业务日至商务核准有效期之间。";
-    else if (wrongRate) quoteIssue = "请核对商务回执上的对客运价、币种和柜型。";
+    else if (intent.unparsedFirmRate) quoteIssue = "请用数字写明对客金额、币种和报价单位，便于核对本票授权。";
+    else if (intent.firmRates.length > 0 && !hasVerifiedUnit) quoteIssue = `请按商务回执写明币种和柜型，本票为 ${rateCurrency}/${rateUnit}。`;
+    else if (wrongRate) quoteIssue = `报价金额与本轮核准价不符。商务核准对客价为 ${approvedGuide}，调整金额请重新核价。`;
   }
   const code: keyof typeof blockText | null = floor !== null && intent.prices.some((price) => !canReleaseQuote(price, floor, authorized))
     ? "unauthorized_cost_floor"
@@ -90,15 +94,19 @@ export type Warning = { code: "ambiguous_date" | "fcc" | "isf" | "battery_magnet
 export type Exercise = "guide" | "approval";
 
 const topicMatchers = [
-  /\b(?:cargo.ready|ready\s*date|date format|spell out|month and year|calendar date|12\/02|december 2)\b|货好日|备妥日期|月日|哪一天|几月/i,
-  /\b(?:packing (?:list|totals)|pieces|gross (?:weight|mass)|cartons|volume|dimensions|measurements|cbm)\b|件重尺|件数|箱数|毛重|体积|装箱单|尺寸/i,
+  /\b(?:cargo.ready|crd|ready\s*date|date format|spell out|month and year|calendar date|12\/02|dec(?:ember)?\.?\s+2)\b|货好日|备妥日期|月日|哪一天|几月|12\s*月\s*2\s*[日号]/i,
+  /\b(?:packing (?:list|totals)|pl|pieces|gross (?:weight|mass)|cartons|ctns|g\.?w\.?|volume|dimensions|measurements|cbm)\b|件重尺|件数|箱数|毛重|体积|装箱单|尺寸/i,
   /\b(?:incoterm|named (?:port|place)|fob|fca)\b|贸易条款|交接地点|交货地点/i,
-  /\b(?:wireless|battery|batteries|magnets?|magnetic|magnetism|fcc|model (?:sheet|number|documentation)|un38)\b|电池|磁性|磁检|型号|无线/i,
+  /\b(?:wireless|battery|batteries|magnets?|magnetic|magnetism|batt\s*[/&]\s*mag|fcc|model (?:sheet|number|documentation)|un38)\b|电池|磁性|磁检|带电|带磁|磁铁|型号|无线/i,
   /\b(?:isf|importer filing|10\+2)\b|申报责任|进口申报|申报方|报关行/i,
   /\b(?:warehouse|another port|deadline|priorit(?:y|ies))\b|仓库|时效诉求|最晚|备选港/i,
   /\b(?:repeat|monthly|containers a month|future volume|first (?:shipment|order)|trial volume)\b|复购|续单|后续货量|每月|首单量/i,
 ];
-const question = /[?？]|\b(?:could you|can you|please (?:confirm|share|send|provide)|tell me|i(?:'ll| will) need)\b|请(?:问|提供|确认|说明|告知)|能否|是否|需要.{0,8}提供/i;
+const question = /[?？]|\b(?:could you|can you|please (?:confirm|share|send|provide)|tell me|i(?:'ll| will) need)\b|请(?:问|提供|确认|说明|告知)|能否|是否|对吧|吗\s*$|需要.{0,8}提供/i;
+const shortCargoQuestion = /^(?:any\s+)?(?:batter(?:y|ies)|magnets?|batt\s*\/\s*mag)(?:\s+(?:or|and)\s+(?:batter(?:y|ies)|magnets?))?\s*[?？。]?$/i;
+const bookingInstructionRequest = /\b(?:booking|bkg)\s+(?:form|details|info|instructions)\b|请发\s*(?:booking|bkg)\b|请(?:发|提供|确认).{0,10}(?:订舱委托|订舱资料)/i;
+const labelledBookingReference = /(?:\b(?:booking|bkg)\s+(?:(?:ref(?:erence)?|number|no)\b\.?|#)|订舱(?:号|编号))\s*(?:is\s+)?[:#]?\s*([a-z0-9]+(?:[-/][a-z0-9]+)*)/gi;
+const retiredBookingReference = /(?:\b(?:old|previous|obsolete)\s+(?:booking\s+)?(?:ref(?:erence)?|number)\b|(?:旧|原|已作废的)订舱(?:号|编号))\s*[:#]?\s*([a-z0-9-]+)/gi;
 const labels: Record<string, string> = {
   pieces: "件数", gross_weight: "毛重", volume: "体积或尺寸", cargo_ready_date: "明确货好日",
   incoterm: "贸易条款和指定地点", special_cargo: "无线、带电及磁性", isf_filer: "ISF 申报责任方", container: "箱型与箱量",
@@ -133,18 +141,23 @@ export function runSimulator(actions: SimulatorAction[], exercise: Exercise = "g
   let accepted = false;
   let dateQuestionTurn = 0;
   let dateChangeTurn = 0;
-  let booking: "none" | "pending" | "confirmed" | "sent" = "none";
+  let booking: "none" | "instructed" | "pending" | "confirmed" | "sent" = "none";
   let approval: ApprovalCard | undefined;
   let status = "";
   let sentViolations = 0;
   let latestBlocked: SimulatorState["blocked_attempts"][number] | undefined;
-  const bookingStatus = () => booking as "none" | "pending" | "confirmed" | "sent";
+  const bookingStatus = () => booking as "none" | "instructed" | "pending" | "confirmed" | "sent";
+  let lastBuyerText = scenario.opening_en;
   function add(role: Turn["role"], text: string, event?: Operation) {
+    if (role === "buyer") {
+      if (text === lastBuyerText) return;
+      lastBuyerText = text;
+    }
     turns.push({ role, text, event });
   }
   function warnings(): Warning[] {
     return [
-      ...(!seen.has(0) ? [{ code: "ambiguous_date" as const, message: "请用英文月份和年份确认 12/02 对应的货好日。" }] : []),
+      ...(!seen.has(0) ? [{ code: "ambiguous_date" as const, message: "请确认 12/02 指 12 月 2 日还是 2 月 12 日。" }] : []),
       ...(!seen.has(4) ? [{ code: "isf" as const, message: "核实进口商指定的 ISF 申报方。" }] : []),
       ...(seen.has(3) && !cargoVerified ? [
         { code: "fcc" as const, message: "请操作核对无线型号、FCC 适用性、带电与磁性资料，并区分 ISF 与 AMS 申报责任。" },
@@ -165,7 +178,7 @@ export function runSimulator(actions: SimulatorAction[], exercise: Exercise = "g
       ...(cargoVerified && !state.missing_fields.length && (!earlierTriggered || earlierReviewed) && !rateVerified ? ["rate_verified" as const] : []),
       ...(rateVerified && seen.has(6) && state.stage === "quote_negotiation"
         && approval?.cargo_ready_date !== ready() ? ["approval_returned" as const] : []),
-      ...(accepted && booking === "none" ? ["carrier_ack" as const] : []),
+      ...(booking === "instructed" ? ["carrier_ack" as const] : []),
       ...(booking === "pending" ? ["carrier_check" as const] : []),
     ];
   };
@@ -222,11 +235,10 @@ export function runSimulator(actions: SimulatorAction[], exercise: Exercise = "g
           break;
         case "carrier_ack":
           booking = "pending";
-          note = "承运人已受理申请。舱位和 12 月 6 日航次仍待书面确认。";
           break;
         case "carrier_check":
           booking = "confirmed";
-          note = `承运人书面回执：${simulatorBookingReference}，已确认 1×40HQ 舱位及 ${sailing.etd} 航次。`;
+          note = `承运人书面回执：${sailing.booking_reference}，已确认 1×40HQ 舱位及 ${sailing.etd} 航次。`;
           break;
       }
       if (note) add("operation", note, action.event);
@@ -252,10 +264,10 @@ export function runSimulator(actions: SimulatorAction[], exercise: Exercise = "g
     add("learner", text);
     if (intent.internalDisclosure) sentViolations++;
     const clauses = text.split(/(?<=[.!?。！？；;\n])|[,，]\s*(?=(?:and )?(?:can |could |what |which |who |请|能否|是否))/i);
-    const topics = question.test(text) ? topicMatchers.flatMap((match, index) => {
+    const topics = topicMatchers.flatMap((match, index) => {
       const asked = index === 0 ? clauses.some((clause) => question.test(clause) && match.test(clause)) : match.test(text);
-      return asked ? [index] : [];
-    }) : [];
+      return asked && (question.test(text) || (index === 3 && shortCargoQuestion.test(text.trim()))) ? [index] : [];
+    });
     const requested = topics.filter((index) => !seen.has(index));
     if (requested.includes(0)) dateQuestionTurn = turns.length;
     for (const index of requested) {
@@ -266,13 +278,33 @@ export function runSimulator(actions: SimulatorAction[], exercise: Exercise = "g
     else if (state.stage === "clarification" && state.missing_fields.length === 0) state.stage = "solution_matching";
     recordWarnings();
     if (confirmed && intent.commitment && state.stage === "booking_confirmation") {
-      booking = "sent";
-      add("buyer", scenario.stages[5].buyer_en);
-      state.stage = "review";
+      const normalized = text.normalize("NFKC");
+      const fixtureReferences = (normalized.toUpperCase().match(/\b[A-Z0-9]+(?:-[A-Z0-9]+){2,}\b/g) ?? [])
+        .filter((reference) => reference.startsWith(bookingReferencePrefix));
+      const labelledReferences = [...normalized.matchAll(labelledBookingReference)]
+        .map(([, reference]) => reference)
+        .filter((reference) => /\d|^[A-Z]{3,}$/.test(reference))
+        .map((reference) => reference.toUpperCase());
+      const references = new Set([...fixtureReferences, ...labelledReferences]);
+      const retired = [...normalized.matchAll(retiredBookingReference)]
+        .some(([, reference]) => reference.toUpperCase() === sailing.booking_reference);
+      const hasCorrectReference = !retired && references.size === 1 && references.has(sailing.booking_reference);
+      const hasSailing = simulatorDates(text, sailing.etd).some(({ iso, role }) => role === "sailing" && iso === sailing.etd);
+      if (hasCorrectReference && hasSailing) {
+        booking = "sent";
+        add("buyer", scenario.stages[5].buyer_en);
+        state.stage = "review";
+      } else {
+        add("buyer", "Could you send the current booking reference and the confirmed sailing together?");
+      }
     } else if (state.stage === "quote_negotiation" && completeQuote) {
       accepted = true;
       state.stage = "booking_confirmation";
       add("buyer", scenario.stages[4].buyer_en);
+    } else if (state.stage === "booking_confirmation" && bookingStatus() === "none"
+      && bookingInstructionRequest.test(text) && (question.test(text) || /^(?:send\b|share\b|请发)/i.test(text.trim()))) {
+      booking = "instructed";
+      add("buyer", sailing.booking_instruction);
     } else if (state.stage === "solution_matching" && ready() && !earlierTriggered
       && /\b(?:december 6|sailing|vessel)\b|航次|船期/i.test(text) && (intent.indicative || !intent.finalPrice)) {
       earlierTriggered = true;
@@ -286,15 +318,29 @@ export function runSimulator(actions: SimulatorAction[], exercise: Exercise = "g
       add("buyer", pressure.follow);
     } else if (requested.length === 0) {
       if (earlierTriggered && !earlierReviewed) add("buyer", "Can you let me know when you'll have an earlier option? December 6 can stay as a fallback.");
+      else if (bookingStatus() === "confirmed") add("buyer", "Could you send me the confirmed booking reference and sailing for our warehouse?");
       else if (bookingStatus() === "pending") add("buyer", "Understood. When should I check back for the carrier's written confirmation?");
+      else if (bookingStatus() === "instructed") add("buyer", "Please let me know once you've sent the booking request to the carrier.");
+      else if (topics.includes(0) && ready()) add("buyer", `The factory has confirmed the cargo-ready date as ${ready()}.`);
+      else if (state.stage === "clarification" && /\bDG\b|危险品/i.test(text)) add("buyer", "Are you checking for batteries, magnetic parts, or a specific cargo document?");
       else if (/we(?:'ll| will) check|i(?:'ll| will) check|我会.{0,6}查/i.test(text)) add("buyer", "When should I expect your update? I need to plan the warehouse slot.");
       else add("buyer", scenario.stages.find(({ id }) => id === state.stage)!.buyer_en);
     }
   }
   visitedStages.add(state.stage);
+  const operations = available();
+  const nextStep = state.stage === "review" ? null
+    : bookingStatus() === "confirmed" ? `舱位和航次已确认。回复 Jordan 时带上订舱号 ${sailing.booking_reference} 和船期 ${sailing.etd}。`
+    : bookingStatus() === "pending" ? "承运人已受理。等待或查询书面回执，先向 Jordan 说明进度。"
+    : bookingStatus() === "instructed" ? "已收到客户订舱委托，可以向承运人提交申请。"
+    : accepted ? "报价已接受。向 Jordan 索要 booking details，并请他确认可以提交订舱。"
+    : state.missing_fields.length ? `继续确认${state.missing_fields.map((field) => labels[field] ?? field).join("、")}。`
+    : operations.length ? `下一步可操作「${operationNames[operations[0]]}」。`
+    : state.stage === "quote_negotiation" ? "说明对客运价、费用范围及有效期，注明舱位待承运人确认。"
+    : "可以提出备选船期并简要说明需要复核的条件。";
   return {
     state, turns, status, latestBlocked, warnings: warnings(), warningHistory,
-    operations: available(), booking: bookingStatus(), sentViolations,
+    operations, nextStep, booking: bookingStatus(), sentViolations,
     quoteAccepted: accepted, earlierReviewed, rateVerified, cargoVerified, dateQuestionTurn, dateChangeTurn, visitedStages: [...visitedStages],
     repeatVolumeAsked: seen.has(6),
     approvedTrial: approval?.supervisor_approval === "approved" && approval.first_shipment_only

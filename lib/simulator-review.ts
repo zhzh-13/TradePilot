@@ -37,7 +37,7 @@ export function buildSimulatorReview(run: Run) {
     const index = turns.findIndex(({ event }) => event === key);
     return index < 0 ? evidence(0) : evidence(5, { ...turns[index], number: index + 1 });
   };
-  const absent = (why: string) => evidence(5, undefined, "未触发 · " + why);
+  const absent = (why: string) => evidence(learner.length ? 5 : 0, undefined, "未触发 · " + why);
   const terms = find(/\b(?:fob|incoterm|named (?:port|place))\b|贸易条款|交接地点/i);
   const filing = find(/\bisf\b|申报责任|申报方|报关行/i);
   const dateQuestion = learner.find((turn) => turn.number === dateQuestionTurn);
@@ -48,7 +48,7 @@ export function buildSimulatorReview(run: Run) {
       .filter((date) => date.iso === ready && (date.role === "ready" || (turn.number === dateQuestionTurn && date.role === "other")))
       .map((date) => ({ turn, date }))) : [];
   const acknowledged = confirmedDates[0]?.turn;
-  const writtenDate = confirmedDates.find(({ date }) => date.namedMonth && date.explicitYear)?.turn;
+  const writtenDate = confirmedDates.find(({ date }) => date.namedMonth && (date.explicitYear || !dateChangeTurn))?.turn;
   const askedFormat = !dateChangeTurn && dateQuestion && /\bmonth and year\b/i.test(dateQuestion.text);
   const firmSent = learner.some(({ text }) => simulatorIntent(text).finalPrice);
   const disclosure = learner.find(({ text }) => simulatorIntent(text).internalDisclosure);
@@ -113,6 +113,7 @@ export function buildSimulatorReview(run: Run) {
     }));
   return {
     scores,
+    answered: learner.length > 0,
     total: Object.values(scores).reduce((sum, value) => sum + value, 0),
     dimensions: scenario.scorecard.dimensions.map(({ key, name, items }) => ({
       key, name, items: criteria[key as keyof SimulatorScore].map((item, index) => ({ ...item, label: items[index] })),
@@ -122,6 +123,7 @@ export function buildSimulatorReview(run: Run) {
     cardIds: scenario.scorecard.card_ids,
     sentViolations: run.sentViolations,
     outcome: run.booking === "sent" ? "订舱已确认" : run.booking === "confirmed" ? "承运人已确认 · 待通知客户"
-      : run.quoteAccepted ? "订舱待核" : "报价未成交 · 结束练习",
+      : run.booking === "pending" ? "订舱待核"
+        : run.quoteAccepted ? "已接受报价 · 待提交订舱" : "报价未成交 · 结束练习",
   };
 }

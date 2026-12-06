@@ -106,13 +106,20 @@ function guide(run: Run, exercise: Exercise): Guidance {
       ] };
     }
     case "booking_confirmation":
-      if (has("carrier_ack")) return operation("carrier_ack", "买家已接受报价，可以向承运人提交订舱申请。", "报价已接受，点我看订舱提示");
+      if (has("carrier_ack")) return operation("carrier_ack", "已收到订舱委托，可以向承运人提交订舱申请。", "收到委托，点我看订舱提示");
       if (has("carrier_check")) return operation("carrier_check", "承运人已受理，等到同航次书面回执才可确认。", "书面回执待核，点我看参考邮件", waitForCarrier);
       if (run.booking === "confirmed") return {
         summary: "已收到承运人书面回执，发送本票订舱确认后即可复盘。", steps: ["向买家确认航次、舱位和订舱号。"],
         bubble: "回执已到，点我看订舱确认", sample: [
           `Booking ${simulatorBookingReference} is confirmed for the ${date(sailing.etd)} sailing from Yantian to Los Angeles, with space for one 40HQ.`,
           `订舱 ${simulatorBookingReference} 已确认。盐田至洛杉矶 ${sailing.etd} 航次已确认一个 40HQ 的舱位。`,
+        ],
+      };
+      if (run.booking === "none") return {
+        summary: "买家已接受报价，先索要订舱资料并确认提交订舱。", steps: ["请买家发送订舱资料（booking details），并确认按 12 月 6 日航次订舱。"],
+        bubble: "先要订舱资料，点我看参考邮件", sample: [
+          "Can you send over the booking details and confirm we can go ahead for the December 6 sailing?",
+          "请发送订舱资料（booking details），并确认我们可以按 12 月 6 日航次向承运人提交订舱。",
         ],
       };
       return { summary: "核对承运人书面回执后，再发送订舱确认。", steps: ["先回报待确认进度。"], bubble: "点我看待回执回复", sample: waitForCarrier };

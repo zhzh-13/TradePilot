@@ -2,6 +2,7 @@ import { z } from "zod";
 import { callAiJson, hasInternalLeak } from "@/lib/ai-client";
 import { customerForbiddenTerms, isLlmConfigured, safeCustomerText } from "@/lib/llm";
 import { buildSimulatorReview } from "@/lib/simulator-review";
+import { simulatorIntent } from "@/lib/simulator-intent";
 import { operationNames, runSimulator, type Exercise, type Operation } from "@/lib/state-machine";
 import { SimulatorStateSchema } from "@/shared/schema";
 import { buildSimulatorHint, buildSimulatorProgress } from "@/lib/simulator-guide";
@@ -22,6 +23,13 @@ const english = z.string().trim().min(1).max(500).refine((text) => /[a-z]{2}/i.t
 const forbiddenTerms = [...customerForbiddenTerms, "supplier", "supervisor", "成本价", "A2-DEMO-"];
 const safeRewrite = (text: string) => safeCustomerText(text, "")
   && !/[\d$€£¥]|https?:/i.test(text);
+const preservesSailingStatus = (rewrite: string, original: string) => {
+  const earlier = /\b(?:earlier|sooner)\b/i;
+  const available = /\b(?:(?:sailings?|space|slots?)\s+(?:is|are)\s+(?:now\s+)?available|(?:have|has)\s+(?:(?:an?|some)\s+)?(?:(?:sailings?|space|slots?)\s+(?:now\s+)?available|(?:available|open)\s+(?:sailings?|space|slots?)))\b/i;
+  return (!earlier.test(rewrite) || earlier.test(original))
+    && (!available.test(rewrite) || available.test(original))
+    && (!simulatorIntent(rewrite).commitment || simulatorIntent(original).commitment);
+};
 const rewriteSchema = z.object({ rewrite: english, rewriteZh: z.unknown().optional() });
 const chinese = z.string().trim().min(1).max(180).refine(text => /\p{Script=Han}/u.test(text));
 function safeChineseRewrite(value: unknown) {
@@ -77,7 +85,7 @@ async function coachSimulator(request: Request, run: Run, coach: "rewrite" | "re
     });
     if (!result.ok) return fail(result.error);
     const parsed = rewriteSchema.safeParse(result.data).data;
-    return parsed && safeRewrite(parsed.rewrite)
+    return parsed && safeRewrite(parsed.rewrite) && !simulatorIntent(parsed.rewrite).commitment
       ? Response.json({ ok: true, rewrite: parsed.rewrite, rewriteZh: safeChineseRewrite(parsed.rewriteZh) })
       : fail("AI 改写未通过内容校验。");
   }
@@ -93,21 +101,21 @@ async function coachSimulator(request: Request, run: Run, coach: "rewrite" | "re
   const review = buildSimulatorReview(run);
   const result = await callAiJson({
     request, maxTokens: 1500, forbiddenTerms, discardLeakingField: { array: "examples", field: "rewriteZh" },
-    system: 'Output JSON with highlights (exactly 3 concise Chinese observations covering strengths and weaknesses), checklist (Chinese checks the learner missed), and examples (1 or 2 objects with ref, rewrite and optional rewriteZh). Use only evidence from this supplied exercise. Cite T refs for sent learner turns or B refs for blocked attempts. Label blocked attempts as unsent. Leave the given objective scores unchanged. Write short English rewrites and concise Simplified Chinese translations. Omit figures, dates, currency, internal terms, supplier identifiers and assurances of price and space in both languages.',
+    system: 'Output JSON with highlights (exactly 3 concise Chinese observations covering strengths and weaknesses), checklist (Chinese checks the learner missed), and examples (1 or 2 objects with ref, rewrite and optional rewriteZh). Use only evidence from this supplied exercise. Cite T refs for sent learner turns or B refs for blocked attempts. Label blocked attempts as unsent. Leave the given objective scores unchanged. Preserve the sailing and its status: an option or a fallback is not an earlier or available sailing. Write short English rewrites and concise Simplified Chinese translations. Omit figures, dates, currency, internal terms, supplier identifiers and assurances of price and space in both languages.',
     user: JSON.stringify({ turns, blocked: blocks, missing: run.state.missing_fields, outcome: review.outcome }),
   });
   if (!result.ok) return fail(result.error);
   const coaching = coachingSchema.safeParse(result.data).data;
   if (!coaching) return fail("AI 点评格式不完整。");
+  const references = new Set<string>();
   const examples = coaching.examples.flatMap(({ ref, rewrite, rewriteZh }) => {
     const original = candidates.find((candidate) => candidate.ref === ref);
-    if (!original || !safeRewrite(rewrite)) return [];
+    if (!original || references.has(ref) || !safeRewrite(rewrite) || !preservesSailingStatus(rewrite, original.text)
+      || (original.role === "blocked" && simulatorIntent(rewrite).commitment)) return [];
+    references.add(ref);
     return [{ ref, label: `${original.role === "blocked" ? "拦截记录" : "对话记录"} ${ref.slice(1)}`, original: original.text, rewrite,
       rewriteZh: safeChineseRewrite(rewriteZh) }];
   });
-  if (examples.length !== coaching.examples.length || new Set(examples.map(({ ref }) => ref)).size !== examples.length) {
-    return fail("AI 点评的原话或改写未通过校验。");
-  }
   return Response.json({ ok: true, coaching: { ...coaching, examples } satisfies SimulatorCoaching });
 }
 
@@ -117,7 +125,7 @@ function result(run: Run, exercise: Exercise, buyerReply: string | null = null) 
     state: SimulatorStateSchema.parse({ ...run.state, scores: review?.scores ?? null }),
     turns: run.turns, status: run.status, blocked: run.latestBlocked ?? null,
     warnings: run.state.stage === "review" ? run.warningHistory : run.warnings,
-    operations: run.operations, visitedStages: run.visitedStages, review, buyerReply,
+    operations: run.operations, nextStep: run.nextStep, visitedStages: run.visitedStages, review, buyerReply,
     hint: buildSimulatorHint(run, exercise), progress: buildSimulatorProgress(run, exercise),
   };
 }

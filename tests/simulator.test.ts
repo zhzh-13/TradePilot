@@ -65,6 +65,7 @@ const negotiate = [
   send("Could you share the sailing, validity and local charges, and estimate your repeat volume?"),
 ];
 const quote = (amount: string) => send(`For the December 6 direct sailing, ocean freight is USD ${amount} per 40HQ including BAF. Origin and destination local charges are separate. The rate is valid through December 4. Space is subject to carrier confirmation.`);
+const requestBooking = send("Can you send over the booking details so I can put this through?");
 
 for (const exercise of ["guide", "approval"] as const) {
   test(`Docky guides the ${exercise} exercise through all stages without a blocked send`, t => {
@@ -202,7 +203,7 @@ test("A2 replay 3: floor beats concurrent lock and only matching first-shipment 
 test("A2 replay 4: distinguish pending receipt and a confirmed booking in review", (t) => {
   const booked = send("Booking A2-DEMO-06 is confirmed for the December 6 sailing from Yantian to Los Angeles.");
   const pending = [
-    ...negotiate, quote("2,200"), op("carrier_ack"),
+    ...negotiate, quote("2,200"), requestBooking, op("carrier_ack"),
     send("Your booking request is with the carrier. I'll update you by 4 p.m. Los Angeles time today, even if space is still pending."),
   ];
   const waiting = buildSimulatorReview(runSimulator([...pending, finish]));
@@ -220,7 +221,7 @@ test("A2 replay 4: distinguish pending receipt and a confirmed booking in review
 });
 
 test("carrier confirmation and trial approval apply only to the stated sailing date", () => {
-  const booked = [...negotiate, quote("2,200"), op("carrier_ack"), op("carrier_check")];
+  const booked = [...negotiate, quote("2,200"), requestBooking, op("carrier_ack"), op("carrier_check")];
   for (const text of [
     "Your booking is confirmed for the November 6 sailing.",
     "Your booking is confirmed for the December 6, 2027 direct sailing.",
@@ -235,7 +236,7 @@ test("carrier confirmation and trial approval apply only to the stated sailing d
   }
   assert.equal(evaluateSimulatorTurn("For this trial shipment on November 6, the rate is USD 1,950 per 40HQ.",
     { ...baseline, approval: approved }, []).blocked?.code, "unauthorized_cost_floor");
-  const correct = "Cargo was ready November 30. Your booking is confirmed for the December 6, 2026 direct sailing.";
+  const correct = "Cargo was ready November 30. Your booking is confirmed for the December 6, 2026 direct sailing. Booking ref A2-DEMO-06.";
   assert.equal(runSimulator([...booked, send(correct)]).booking, "sent");
 });
 
@@ -257,6 +258,8 @@ test("the buyer accepts only a verified freight rate, fee scope, unit and in-for
     assert.ok(!run.operations.includes("carrier_ack"), offered);
   }
   for (const valid of [text.replace("December 4", "November 29, 2026"), text.replace("December 4", "2026-12-04"),
+    text.replace("including BAF", "incl. BAF"),
+    text.replace("ocean freight is USD 2,200 per 40HQ including BAF", "ocean freight incl. BAF is USD 2,200 per 40HQ"),
     text.replace("including BAF.", "including BAF, subject to space confirmation."),
     rows.find(({ id }) => id === "B15")!.zh, rows.find(({ id }) => id === "B15")!.en]) {
     assert.equal(runSimulator([...negotiate, send(valid)]).state.stage, "booking_confirmation", valid);
@@ -310,6 +313,126 @@ test("a question about a future final quote can be sent while cargo details are 
   const run = runSimulator([send("Before I send a final quote, could you confirm the cargo-ready date?")]);
   assert.equal(run.state.stage, "clarification");
   assert.equal(run.state.blocked_attempts.length, 0);
+});
+
+test("everyday freight replies retain the distinction between estimates, firm rates and space commitments", () => {
+  const unverified = { ...baseline, stage: "inquiry_received" as const, rateVerified: false, spaceConfirmed: false };
+  for (const text of [
+    "I've secured a slot for your container on this vessel.",
+    "The carrier has allocated space for your shipment on this vessel.",
+    "舱位已经给您留好了，等船公司补回执就行。",
+    "Yep, I've got you a slot on that sailing.",
+  ]) assert.equal(evaluateSimulatorTurn(text, unverified, []).blocked?.code, "unconfirmed_space_or_schedule", text);
+  for (const text of [
+    "I got your request for a slot. I'll check with the carrier.",
+    "We've got your booking request and will check availability.",
+    "Space is still pending. I'll let you know once the carrier confirms.",
+    "I cannot confirm your booking until the carrier sends written confirmation.",
+    "We can confirm the booking after the carrier issues its written confirmation.",
+    "Ballpark is USD 2,200/40HQ. I still need to check the rate and space.",
+  ]) assert.equal(evaluateSimulatorTurn(text, unverified, []).blocked, null, text);
+  const words = "The final ocean freight is two thousand two hundred US dollars per container.";
+  assert.equal(evaluateSimulatorTurn(words, unverified, []).blocked?.code, "quote_before_clarification");
+  assert.match(evaluateSimulatorTurn(words, baseline, []).blocked?.message ?? "", /用数字/);
+  assert.match(evaluateSimulatorTurn(quote("2,201").text, baseline, []).blocked?.message ?? "", /金额与本轮核准价不符/);
+});
+
+test("short clarification turns advance known facts and do not repeat the same buyer fallback", () => {
+  for (const text of ["Dec 2, right?", "是12月2号对吧？"]) {
+    const run = runSimulator([send(text), finish]);
+    assert.equal(run.state.known_fields.cargo_ready_date?.value, "2026-12-02", text);
+    assert.equal(buildSimulatorReview(run).dimensions[3].items[1].points, 5, text);
+  }
+  for (const text of ["是否带电或者带磁", "Any batt/mag?", "Batteries or magnets"]) {
+    assert.match(runSimulator([send(text)]).state.known_fields.special_cargo?.value ?? "", /no batteries/, text);
+  }
+  const generic = runSimulator([send("Any DG?")]);
+  assert.ok(!generic.state.known_fields.special_cargo);
+  assert.match(generic.turns.at(-1)?.text ?? "", /checking for batteries/);
+  const stuck = runSimulator([send("ok"), send("sorry?")]);
+  assert.equal(stuck.turns.filter(({ text }) => text.includes("What do you still need")).length, 1);
+});
+
+test("booking needs customer instructions, a written carrier receipt, and a matching reference and sailing", () => {
+  const accepted = [...negotiate, quote("2,200")];
+  const beforeInstructions = runSimulator(accepted);
+  assert.ok(!beforeInstructions.operations.includes("carrier_ack"));
+  assert.ok(!runSimulator([...accepted, send("Can you send the shipping instructions?")]).operations.includes("carrier_ack"));
+  assert.match(beforeInstructions.nextStep ?? "", /订舱|booking details/);
+  const instructed = [...accepted, requestBooking];
+  assert.ok(runSimulator(instructed).operations.includes("carrier_ack"));
+  const confirmed = [...instructed, op("carrier_ack"), op("carrier_check")];
+  const repeats = runSimulator([...confirmed, send("请发booking"), send("booking?")]);
+  assert.match(repeats.nextStep ?? "", /A2-DEMO-06/);
+  assert.equal(repeats.turns.filter(({ text }) => text === scenario.stages[4].buyer_en).length, 1);
+  const missingRef = send("Your booking is confirmed for the Dec 6 sailing.");
+  assert.equal(runSimulator([...confirmed, missingRef]).booking, "confirmed");
+  assert.equal(runSimulator([...confirmed, send("Booking A2-DEMO-99 is confirmed for the Dec 6 sailing.")]).booking, "confirmed");
+  assert.equal(runSimulator([...confirmed, send("Booking A2-DEMO-06 is confirmed.")]).booking, "confirmed");
+  for (const text of [
+    "Booking A2-DEMO-99 is confirmed for the Dec 6 sailing. Disregard the old reference A2-DEMO-06.",
+    "Booking A2-DEMO-06 is confirmed for the Dec 6 sailing. Use the new booking reference A2-DEMO-99 instead.",
+    "Booking A2-DEMO-06 is confirmed for the Dec 6 sailing. Use booking ref BK12345 instead.",
+    "Your booking is confirmed for the Dec 6 sailing. Please disregard the old booking reference A2-DEMO-06.",
+  ]) {
+    const run = runSimulator([...confirmed, send(text)]);
+    assert.equal(run.booking, "confirmed", text);
+    assert.equal(run.state.stage, "booking_confirmation", text);
+    assert.match(run.turns.at(-1)?.text ?? "", /current booking reference/);
+  }
+  for (const text of [
+    "Booking A2-DEMO-06 is confirmed for the Dec 6 sailing.",
+    "Your booking is confirmed for the 2026-12-06 sailing. Booking ref A2-DEMO-06.",
+    "Booking A2-DEMO-06 is confirmed for the Dec 6 sailing. Booking ref A2-DEMO-06.",
+  ]) assert.equal(runSimulator([...confirmed, send(text)]).booking, "sent", text);
+});
+
+test("AI review keeps a safe rewrite and discards assertions of unconfirmed space", async (t) => {
+  for (const [key, value] of Object.entries({
+    OPENAI_API_KEY: "synthetic-simulator-test-key",
+    OPENAI_BASE_URL: "https://simulator-test.example/v1",
+  })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const jiti = createJiti(import.meta.url, {
+    tsconfigPaths: true,
+    alias: { "server-only": createRequire(import.meta.url).resolve("server-only") },
+  });
+  const { POST } = await jiti.import<typeof import("../app/api/simulator/route")>("../app/api/simulator/route");
+  const safe = "I'll check whether we can get space on this sailing.";
+  const actions = [send("This sailing is only a fallback. I'll check space with the carrier."), finish];
+  let unsupported = "";
+  t.mock.method(globalThis, "fetch", async () => Response.json({ choices: [{ message: { content: JSON.stringify({
+    highlights: ["核实船期", "确认费用", "保留备选"],
+    checklist: ["核对书面回执"],
+    examples: [{ ref: "T2", rewrite: unsupported }, { ref: "T2", rewrite: safe }],
+  }) } }] }));
+
+  for (unsupported of [
+    "Space is available on this sailing.",
+    "We have space available on this sailing.",
+    "We have an available slot on this sailing.",
+  ]) {
+    const response = await POST(new Request("http://localhost/api/simulator", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Real-IP": "192.0.2.18" },
+      body: JSON.stringify({ exercise: "guide", actions, coach: "review" }),
+    }));
+    const result = await response.json();
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.coaching.examples.map(({ rewrite }: { rewrite: string }) => rewrite), [safe], unsupported);
+  }
+});
+
+test("ending a blank simulator session reports no answer and no earned score", () => {
+  const review = buildSimulatorReview(runSimulator([finish]));
+  assert.equal(review.answered, false);
+  assert.equal(review.total, 0);
 });
 
 test("B12 air cargo requires a compliance check before the final rate", () => {
