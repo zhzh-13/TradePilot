@@ -1,5 +1,6 @@
 import { readDeskSession } from "@/lib/desk-draft";
-import { dockyIncoterm, dockyMissingFields, dockyNodeKeys, dockyReadyDate, redactDockyText, type DockyRoute } from "@/lib/docky-privacy";
+import { dockyIncoterm, dockyMissingFields, dockyNodeKeys, dockyReadyDate, redactDockyText, simulatorProgressSchema, type DockyRoute, type SimulatorDockyProgress } from "@/lib/docky-privacy";
+import type { SimulatorHint } from "@/lib/simulator-guide";
 import { milestoneParts } from "@/lib/fulfillment";
 import type { useLocalAssets } from "@/lib/local-store";
 import { InquiryWarningCodeSchema } from "@/shared/schema";
@@ -8,7 +9,21 @@ const missingFields = new Set<string>(dockyMissingFields);
 const dimensions = (size?: { length: number; width: number; height: number; unit: "cm" | "in" }) =>
   size && [size.length, size.width, size.height, size.unit];
 
-export function readDockyContext(route: DockyRoute, { externalRoutes, knowledgeCards, orders }: ReturnType<typeof useLocalAssets>) {
+export const simulatorDockyKey = "tradepilot:simulator-hint";
+export const simulatorFillEvent = "tradepilot:simulator-fill";
+export type SimulatorDockyUpdate = { hint: SimulatorHint; progress: SimulatorDockyProgress; canFill: boolean; reminder?: string };
+
+export function readSimulatorDocky(): SimulatorDockyUpdate | null {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(simulatorDockyKey) ?? "null");
+    if (value && typeof value.hint?.summary === "string" && Array.isArray(value.hint.nextSteps)
+      && simulatorProgressSchema.safeParse(value.progress).success) return value;
+  } catch {}
+  return null;
+}
+
+export function readDockyContext(route: DockyRoute, { externalRoutes, knowledgeCards, orders }: ReturnType<typeof useLocalAssets>,
+  simulatorProgress?: SimulatorDockyProgress) {
   switch (route) {
     case "desk": {
       const result = readDeskSession()?.result;
@@ -52,8 +67,11 @@ export function readDockyContext(route: DockyRoute, { externalRoutes, knowledgeC
         }),
       });
     }
+    case "simulator": {
+      const progress = simulatorProgressSchema.safeParse(simulatorProgress ?? readSimulatorDocky()?.progress);
+      return progress.success ? JSON.stringify(progress.data) : undefined;
+    }
     case "home":
-    case "simulator":
       return undefined;
   }
 }

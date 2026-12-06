@@ -5,12 +5,15 @@ import { BookOpen, ClipboardList, FilePenLine, MessageCircle, Send, ShieldAlert,
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Badge, Button, Textarea } from "@/components/ui";
 import { MascotBadge } from "@/components/mascot-badge";
+import { simulatorDockyKey, simulatorFillEvent, type SimulatorDockyUpdate } from "@/components/docky-context";
 import { ReviewCardForm, ReviewCards } from "@/components/review-card";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { matchingReviews } from "@/lib/fulfillment";
 import { useLocalAssets } from "@/lib/local-store";
 import type { SimulatorCoaching, SimulatorResult } from "@/app/api/simulator/route";
 import type { Exercise, Operation, SimulatorAction } from "@/lib/state-machine";
+import type { SimulatorHint } from "@/lib/simulator-guide";
+import type { SimulatorDockyProgress } from "@/lib/docky-privacy";
 import type { KnowledgeCard } from "@/shared/schema";
 import styles from "./workspace.module.css";
 
@@ -20,6 +23,8 @@ type Props = {
   operationNames: Record<Operation, string>;
   knowledge: Record<string, string>;
   reviewTags: string[];
+  initialHint: SimulatorHint;
+  initialProgress: SimulatorDockyProgress;
 };
 const missingNames: Record<string, string> = {
   pieces: "件数", gross_weight: "毛重", volume: "体积或尺寸", cargo_ready_date: "明确货好日",
@@ -35,9 +40,10 @@ const dockyTips: Record<string, [tip: string, card: string, label: string]> = {
   review: ["写下这轮的原话、核验动作和可复用回信。", "sourcing-privacy", "同行外采与客户脱敏"],
 };
 type CoachMode = "rewrite" | "review";
-type CoachResponse = { ok: false; error: string } | { ok: true; rewrite: string } | { ok: true; coaching: SimulatorCoaching };
+type Rewrite = { rewrite: string; rewriteZh?: string | null };
+type CoachResponse = { ok: false; error: string } | ({ ok: true } & Rewrite) | { ok: true; coaching: SimulatorCoaching };
 
-export function SimulatorWorkspace({ opening, stages, operationNames, knowledge, reviewTags }: Props) {
+export function SimulatorWorkspace({ opening, stages, operationNames, knowledge, reviewTags, initialHint, initialProgress }: Props) {
   const [exercise, setExercise] = useState<Exercise>("guide");
   const [actions, setActions] = useState<SimulatorAction[]>([]);
   const [session, setSession] = useState<SimulatorResult | null>(null);
@@ -47,11 +53,13 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
   const [busy, setBusy] = useState(false);
   const [coachMode, setCoachMode] = useState<CoachMode | null>(null);
   const [coachError, setCoachError] = useState("");
-  const [suggestion, setSuggestion] = useState("");
+  const [suggestion, setSuggestion] = useState<Rewrite | null>(null);
+  const [fillNotice, setFillNotice] = useState("");
   const [coaching, setCoaching] = useState<SimulatorCoaching | null>(null);
   const [cardExample, setCardExample] = useState<KnowledgeCard>();
   const { knowledgeCards } = useLocalAssets();
   const pending = useRef(false);
+  const reminder = useRef("");
   const log = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const track = useRef<HTMLOListElement>(null);
@@ -61,6 +69,36 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
   const done = stage === "review";
   const atLimit = actions.length >= 59;
   const processing = busy || coachMode !== null;
+  const hint = session?.hint ?? initialHint;
+  const canFill = !processing && !atLimit && !done && Boolean(hint.sampleEn);
+
+  useEffect(() => {
+    const update: SimulatorDockyUpdate = {
+      hint, progress: session?.progress ?? { ...initialProgress, exercise }, canFill,
+    };
+    try { sessionStorage.setItem(simulatorDockyKey, JSON.stringify(update)); } catch {}
+    window.dispatchEvent(new CustomEvent<SimulatorDockyUpdate>(simulatorDockyKey, {
+      detail: { ...update, reminder: reminder.current || undefined },
+    }));
+    reminder.current = "";
+  }, [hint, session, initialProgress, exercise, canFill]);
+
+  useEffect(() => {
+    const fill = () => {
+      if (!pending.current && canFill && hint.sampleEn) {
+        setDraft(hint.sampleEn);
+        setFillNotice("已填入英文参考邮件，核对后可发送。");
+        editor.current?.focus();
+      }
+    };
+    window.addEventListener(simulatorFillEvent, fill);
+    return () => window.removeEventListener(simulatorFillEvent, fill);
+  }, [hint, canFill]);
+
+  useEffect(() => () => {
+    try { sessionStorage.removeItem(simulatorDockyKey); } catch {}
+    window.dispatchEvent(new CustomEvent(simulatorDockyKey, { detail: null }));
+  }, []);
 
   useEffect(() => {
     if (log.current && session && !session.status) log.current.scrollTop = log.current.scrollHeight;
@@ -92,9 +130,14 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
     setBusy(true);
     setError("");
     setCoachError("");
-    setSuggestion("");
+    setSuggestion(null);
+    setFillNotice("");
     try {
       const result: SimulatorResult = await requestSimulation(next);
+      if (action.kind === "send" && (result.blocked || result.state.stage === stage)) {
+        reminder.current = result.blocked ? "回复被拦，点我看提示与参考邮件"
+          : "还在本关，点我看提示与参考邮件";
+      }
       setActions(next);
       setSession(result);
       if (result.buyerReply) setRewritten((current) => ({ ...current, [result.turns.length - 1]: result.buyerReply! }));
@@ -115,7 +158,7 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
     try {
       const result: CoachResponse = await requestSimulation(actions, mode);
       if (!result.ok) setCoachError(result.error);
-      else if ("rewrite" in result) setSuggestion(result.rewrite);
+      else if ("rewrite" in result) setSuggestion(result);
       else setCoaching(result.coaching);
     } catch {
       setCoachError("AI 带教暂不可用，请稍后重试。");
@@ -174,7 +217,8 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
       {!done && <form className={styles.composer} onSubmit={(event) => { event.preventDefault(); void submit({ kind: "send", text: draft }); }}>
         <label htmlFor="learner-message">给 Jordan 的回复</label>
         <Textarea id="learner-message" ref={editor} rows={4} maxLength={1600} value={draft} disabled={busy || atLimit} data-tour-target="simulator-composer"
-          onChange={(event) => setDraft(event.target.value)} placeholder="可用中文或英文练习" />
+          onChange={(event) => { setDraft(event.target.value); setFillNotice(""); }} placeholder="可用中文或英文练习" />
+        {fillNotice && <p className="muted" role="status">{fillNotice}</p>}
         {session?.status && <div className={styles.feedback} role="alert">
           <strong><ShieldAlert size={17} aria-hidden="true" />{session.blocked ? "发送已拦截" : "操作暂不可用"}</strong>
           <p>{session.status}</p>
@@ -188,12 +232,14 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
             </Button>
           </div>
           {suggestion && <div className={styles.suggestion}>
-            <p lang="en">{suggestion}</p>
+            <strong>英文回复（回填发送用）</strong>
+            <p lang="en">{suggestion.rewrite}</p>
+            {suggestion.rewriteZh && <><strong>中文对照</strong><p lang="zh-CN">{suggestion.rewriteZh}</p></>}
             <Button size="sm" variant="secondary" disabled={processing} onClick={() => {
-              setDraft(suggestion);
-              setSuggestion("");
+              setDraft(suggestion.rewrite);
+              setFillNotice("已回填英文，核对后可发送。");
               editor.current?.focus();
-            }}><FilePenLine size={15} aria-hidden="true" />回填输入框</Button>
+            }}><FilePenLine size={15} aria-hidden="true" />回填英文到输入框</Button>
           </div>}
           {coachError && <p className="muted" role="status">{coachError} 草稿已保留。</p>}
         </div>}
@@ -209,6 +255,7 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
     {!done && <aside className="panel" aria-label="操作与待核项">
       <div className="panel-heading"><h2><ClipboardList size={18} aria-hidden="true" /> 操作与待核项</h2></div>
       <div className={styles.operations} data-tour-target="simulator-operations">
+        <p className="muted">卡关可点右下角 Docky，查看本关提示与双语参考邮件。</p>
         {help}
         {actions.length === 0 && <label>
           <span>演练方式</span>
@@ -222,8 +269,10 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
         </div></div> : null}
         {session?.warnings.map((warning) => <p className="muted" key={warning.code}>{warning.message}</p>)}
         {session?.operations.length ? <div className={styles.actions}>
-          {session.operations.map((event) => <Button variant="secondary" size="sm" key={event} disabled={processing || atLimit}
+          {session.operations.map((event) => <Button variant={hint.recommendedOperation === event ? "primary" : "secondary"} size="sm" key={event}
+            aria-describedby={hint.recommendedOperation === event ? "recommended-operation" : undefined} disabled={processing || atLimit}
             onClick={() => void submit({ kind: "operation", event })}>{operationNames[event]}</Button>)}
+          {hint.recommendedOperationLabel && <p id="recommended-operation" className="muted">建议先完成「{hint.recommendedOperationLabel}」。</p>}
         </div> : <p className="muted">操作入口随货况和对话进度开放。</p>}
       </div>
     </aside>}
@@ -258,9 +307,10 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
               <div><h4>优缺点总结</h4><ol>{coaching.highlights.map((text, index) => <li key={index}>{text}</li>)}</ol></div>
               <div><h4>查漏补缺清单</h4><ul>{coaching.checklist.map((text, index) => <li key={index}>{text}</li>)}</ul></div>
             </div>
-            <div><h4>学员原话与英文改写</h4>
-              {coaching.examples.map(({ ref, label, original, rewrite }) => <article key={ref} className={styles.reviewLine}>
+            <div><h4>学员原话与改写对照</h4>
+              {coaching.examples.map(({ ref, label, original, rewrite, rewriteZh }) => <article key={ref} className={styles.reviewLine}>
                 <blockquote>{label} · {original}</blockquote><p lang="en">{rewrite}</p>
+                {rewriteZh && <p lang="zh-CN">中文对照 · {rewriteZh}</p>}
               </article>)}
             </div>
           </>}
@@ -307,7 +357,7 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
         </section>
         <Button variant="secondary" disabled={processing} onClick={() => {
           setActions([]); setSession(null); setRewritten({}); setDraft(""); setError("");
-          setSuggestion(""); setCoaching(null); setCoachError(""); setCardExample(undefined);
+          setSuggestion(null); setFillNotice(""); setCoaching(null); setCoachError(""); setCardExample(undefined);
         }}>再练一轮</Button>
       </div>
     </section>}

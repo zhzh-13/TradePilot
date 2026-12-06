@@ -10,6 +10,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const { POST } = await jiti.import<typeof import("../app/api/ai/assist/route")>("../app/api/ai/assist/route");
 const { readDockyContext } = await jiti.import<typeof import("../components/docky-context")>("../components/docky-context");
+const { safeDockySummary } = await jiti.import<typeof import("../lib/docky-privacy")>("../lib/docky-privacy");
 
 const settings = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"] as const;
 const previous = settings.map((name) => process.env[name]);
@@ -76,6 +77,39 @@ test("mascot_help blocks internal fields in questions and summaries before conta
     }
   }
   assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("simulator progress reaches Docky only through the six-field allowlist", async (t) => {
+  const progress = {
+    stage: "quote_negotiation", exercise: "approval", missing_fields: [], available_operations: ["rate_verified"],
+    blocked_code: "quote_before_clarification", booking_status: "none",
+  } as const;
+  let captured = "";
+  const fetch = mockProvider(t, init => {
+    captured = JSON.parse(JSON.parse(String(init.body)).messages[1].content).contextSummary;
+    return model({ mood: "scan", reply: "请先核对费率。" });
+  });
+  assert.equal(safeDockySummary("simulator", ""), "沙盘合规规则：先核对货况和所缺资料，再给方案。核实费用范围和有效期后才可报价，舱位与班期须有承运人书面回执。");
+  const accept = (value: object) => ask({ route: "simulator", contextSummary: JSON.stringify(value) });
+  const valid = await accept(progress);
+  assert.equal(valid.status, 200);
+  assert.equal((await valid.json()).source, "server");
+  assert.deepEqual(JSON.parse(captured), progress);
+  for (const fields of [
+    { cost_floor_usd: 1950 }, { privateMemo: "底价" }, { bookingId: "A2-DEMO-06" },
+    { missing_fields: ["原始对话"] }, { available_operations: ["finish"] }, { example: "Private body" },
+  ]) assert.equal((await accept({ ...progress, ...fields })).status, 400);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("simulator Docky discards generated prices and confirmation references even without labels", async t => {
+  mockProvider(t, () => model({ mood: "scan", reply: "请核对书面回执。", copyText: "A2-DEMO-06" }));
+  const reference = await ask({ route: "simulator" });
+  assert.equal((await reference.json()).copyText, null);
+  t.mock.restoreAll();
+  mockProvider(t, () => model({ mood: "scan", reply: "请核对 １，９５０。", copyText: null }));
+  const price = await ask({ route: "simulator" });
+  assert.equal((await price.json()).source, "demo");
 });
 
 test("mascot_help sends only allowed context fields and redacts contact and order references on the server", async (t) => {

@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { InquiryWarningCodeSchema, RiskCheckSchema, TransportModeSchema } from "@/shared/schema";
+import { InquiryWarningCodeSchema, RiskCheckSchema, SimulatorStageSchema, SimulatorStateSchema, TransportModeSchema } from "@/shared/schema";
 import { AIR_MILESTONE_TEMPLATES, OCEAN_MILESTONE_TEMPLATES } from "@/lib/rules/ocean-milestones";
+import type { Operation } from "@/lib/state-machine";
 
 export const dockyRoutes = ["home", "desk", "simulator", "hub", "timeline"] as const;
 export type DockyRoute = typeof dockyRoutes[number];
@@ -26,6 +27,17 @@ const count = z.number().int().nonnegative();
 const measure = z.number().positive();
 const terminal = z.string().regex(/^(?:[A-Z]{3}|[A-Z]{2}[A-Z2-9]{3})$/);
 const size = z.tuple([measure, measure, measure, z.enum(["cm", "in"])]);
+export const simulatorProgressSchema = z.object({
+  stage: SimulatorStageSchema,
+  exercise: z.enum(["guide", "approval"]),
+  missing_fields: z.array(z.enum(["pieces", "gross_weight", "volume", "cargo_ready_date", "incoterm", "special_cargo", "isf_filer"])).max(7),
+  available_operations: z.array(z.enum([
+    "packing_reviewed", "earlier_search_result", "rate_verified", "approval_returned", "carrier_ack", "carrier_check",
+  ] as const satisfies readonly Operation[])).max(6),
+  blocked_code: SimulatorStateSchema.shape.blocked_attempts.element.shape.code.nullable(),
+  booking_status: z.enum(["none", "pending", "confirmed", "sent"]),
+}).strict();
+export type SimulatorDockyProgress = z.infer<typeof simulatorProgressSchema>;
 const contextSchemas = {
   desk: z.object({
     transport_mode: TransportModeSchema.optional(), ocean_load: z.enum(["fcl", "lcl"]).optional(),
@@ -49,11 +61,12 @@ const contextSchemas = {
       pending: z.array(z.enum(["isf", "ams", "pickup", "empty_return"])).optional(),
     })).optional(),
   }),
+  simulator: simulatorProgressSchema,
 };
 
 export function safeDockySummary(route: DockyRoute, value: string) {
   if (route === "home") return "";
-  if (route === "simulator") return "沙盘合规规则：先核对货况和所缺资料，再给方案。核实费用范围和有效期后才可报价，舱位与班期须有承运人书面回执。";
+  if (route === "simulator" && !value.trim()) return "沙盘合规规则：先核对货况和所缺资料，再给方案。核实费用范围和有效期后才可报价，舱位与班期须有承运人书面回执。";
   try {
     const parsed = contextSchemas[route].safeParse(JSON.parse(value));
     return parsed.success ? JSON.stringify(parsed.data) : "";
