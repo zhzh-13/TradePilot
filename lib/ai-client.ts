@@ -145,7 +145,7 @@ export async function callAiJson({
   timeoutMs?: number;
   forbiddenTerms?: readonly string[];
   internalOutput?: boolean;
-  discardLeakingField?: string;
+  discardLeakingField?: string | { array: string; field: string };
 }) {
   const started = Date.now();
   const userKey = request.headers.get("x-user-llm-key")?.trim();
@@ -187,9 +187,19 @@ export async function callAiJson({
     if (choice.finish_reason && choice.finish_reason !== "stop") return fail("AI 服务返回不完整。");
     const content = choice.message.content.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i, "$1");
     const data: unknown = JSON.parse(content);
-    if (discardLeakingField && data && typeof data === "object" && !Array.isArray(data) && Object.hasOwn(data, discardLeakingField)) {
+    if (discardLeakingField && data && typeof data === "object" && !Array.isArray(data)) {
       const record = data as Record<string, unknown>;
-      if (hasInternalLeak(JSON.stringify(record[discardLeakingField]).normalize("NFKC"), forbiddenTerms)) record[discardLeakingField] = null;
+      const clearLeak = (item: unknown, field: string) => {
+        if (!item || typeof item !== "object" || !Object.hasOwn(item, field)) return;
+        const row = item as Record<string, unknown>;
+        const value = JSON.stringify(row[field]);
+        if (value.includes(key) || hasInternalLeak(value.normalize("NFKC"), forbiddenTerms)) row[field] = null;
+      };
+      if (typeof discardLeakingField === "string") clearLeak(record, discardLeakingField);
+      else {
+        const rows = record[discardLeakingField.array];
+        if (Array.isArray(rows)) for (const row of rows) clearLeak(row, discardLeakingField.field);
+      }
     }
     const normalized = JSON.stringify(data);
     if ((!internalOutput && hasInternalLeak(normalized, forbiddenTerms)) || normalized.includes(key)) return fail("AI 返回内容包含内部字段。");

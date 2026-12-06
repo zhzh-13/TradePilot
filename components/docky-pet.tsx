@@ -4,13 +4,13 @@ import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowRight, Copy, GripHorizontal, Minus, Send, X } from "lucide-react";
+import { ArrowRight, Copy, FilePenLine, GripHorizontal, Minus, Send, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 import { Button } from "@/components/ui";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { redactDockyText, type DockyRoute } from "@/lib/docky-privacy";
 import { useLocalAssets } from "@/lib/local-store";
-import { readDockyContext } from "./docky-context";
+import { readDockyContext, readSimulatorDocky, simulatorDockyKey, simulatorFillEvent, type SimulatorDockyUpdate } from "./docky-context";
 import styles from "./docky-pet.module.css";
 
 const DockyModel = dynamic(() => import("./docky-model"), {
@@ -43,7 +43,8 @@ const collapsedKey = "tradepilot.docky.collapsed";
 const mobileQuery = "(max-width: 640px)";
 
 export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
-  const route = routes[usePathname()];
+  const pathname = usePathname();
+  const route = routes[pathname];
   const assets = useLocalAssets();
   const panelId = useId();
   const dock = useRef<HTMLElement>(null);
@@ -69,6 +70,24 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [simulator, setSimulator] = useState<SimulatorDockyUpdate | null>(null);
+
+  useEffect(() => {
+    setSimulator(pathname === "/simulator" ? readSimulatorDocky() : null);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (pathname !== "/simulator") return;
+    const hint = (event: Event) => {
+      const update = (event as CustomEvent<SimulatorDockyUpdate | null>).detail;
+      setSimulator(update);
+      if (!update?.reminder || open || collapsed || document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      setBubble(update.reminder);
+      setBounce(value => value + 1);
+    };
+    window.addEventListener(simulatorDockyKey, hint);
+    return () => window.removeEventListener(simulatorDockyKey, hint);
+  }, [pathname, open, collapsed]);
 
   function place({ x, y }: Point) {
     const element = dock.current;
@@ -265,7 +284,8 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
       const response = await fetch("/api/ai/assist", {
         method: "POST", signal: controller.signal,
         headers: { "Content-Type": "application/json", ...getUserAiHeaders() },
-        body: JSON.stringify({ action: "mascot_help", route, question: cleaned, contextSummary: readDockyContext(route, assets) }),
+        body: JSON.stringify({ action: "mascot_help", route, question: cleaned,
+          contextSummary: readDockyContext(route, assets, pathname === "/simulator" ? simulator?.progress : undefined) }),
       });
       const result: Result = await response.json();
       if (controller.signal.aborted) return;
@@ -307,6 +327,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   const [scene, ...shortcuts] = scenes[route];
   const pose = busy ? "scan" : mood;
   const showModel = has3dModel && (mobile === false || open);
+  const hint = pathname === "/simulator" ? simulator?.hint : undefined;
 
   return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" data-open={open} data-paused={paused}>
     {open && <section id={panelId} className={styles.panel} aria-label="向 Docky 提问" onKeyDown={(event) => {
@@ -319,6 +340,25 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
           <Button ref={closeButton} variant="ghost" size="sm" aria-label="关闭 Docky" title="关闭面板" onClick={close}><X size={18} aria-hidden="true" /></Button>
         </div>
       </header>
+      {hint && <section className={styles.guide} aria-label="本关通关提示">
+        <h3>本关通关提示</h3>
+        <strong>{hint.stageTitle}</strong>
+        <p>{hint.summary}</p>
+        <ol>{hint.nextSteps.map(step => <li key={step}>{step}</li>)}</ol>
+        {hint.sampleEn && <div className={styles.guideMail}>
+          <strong>英文参考邮件</strong>
+          <p lang="en">{hint.sampleEn}</p>
+          {hint.sampleZh && <><strong>中文对照</strong><p lang="zh-CN">{hint.sampleZh}</p></>}
+          <div className={styles.guideActions}>
+            <Button size="sm" disabled={!simulator?.canFill} onClick={() => {
+              setOpen(false);
+              setBubble("");
+              window.dispatchEvent(new CustomEvent(simulatorFillEvent));
+            }}><FilePenLine size={14} aria-hidden="true" />一键填入回复框</Button>
+            <Button variant="secondary" size="sm" onClick={() => void copy(hint.sampleEn!)}><Copy size={14} aria-hidden="true" />复制英文</Button>
+          </div>
+        </div>}
+      </section>}
       <div className={styles.shortcuts}>
         {shortcuts.map((text) => <Button key={text} variant="secondary" size="sm" disabled={busy} onClick={() => void ask(text)}>{text}</Button>)}
         {route === "home" && <Link className="inline-action" href="/desk" onClick={close}>刚收到询盘，直接去开工 <ArrowRight size={15} aria-hidden="true" /></Link>}

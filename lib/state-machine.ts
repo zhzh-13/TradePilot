@@ -6,6 +6,7 @@ import { simulatorIntent } from "./simulator-intent";
 
 export const scenario = fixture;
 const sailing = scenario.server_only;
+export const simulatorBookingReference = "A2-DEMO-06";
 const [rateCurrency, rateUnit] = sailing.unit.split("/");
 const initialState = SimulatorStateSchema.parse(scenario.initial_state);
 const [earlier, pressure] = scenario.branches;
@@ -225,7 +226,7 @@ export function runSimulator(actions: SimulatorAction[], exercise: Exercise = "g
           break;
         case "carrier_check":
           booking = "confirmed";
-          note = "承运人书面回执：A2-DEMO-06，已确认 1×40HQ 舱位及 2026-12-06 航次。";
+          note = `承运人书面回执：${simulatorBookingReference}，已确认 1×40HQ 舱位及 ${sailing.etd} 航次。`;
           break;
       }
       if (note) add("operation", note, action.event);
@@ -295,5 +296,9 @@ export function runSimulator(actions: SimulatorAction[], exercise: Exercise = "g
     state, turns, status, latestBlocked, warnings: warnings(), warningHistory,
     operations: available(), booking: bookingStatus(), sentViolations,
     quoteAccepted: accepted, earlierReviewed, rateVerified, cargoVerified, dateQuestionTurn, dateChangeTurn, visitedStages: [...visitedStages],
+    repeatVolumeAsked: seen.has(6),
+    approvedTrial: approval?.supervisor_approval === "approved" && approval.first_shipment_only
+      && approval.product_id === sailing.fixture_product_id && approval.sailing_etd === sailing.etd
+      && Boolean(ready()) && approval.cargo_ready_date === ready(),
   };
 }

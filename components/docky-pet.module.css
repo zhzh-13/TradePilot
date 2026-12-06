@@ -128,6 +128,11 @@
 .heading span { color: var(--muted); font-size: 12px; }
 .headingActions { display: flex; align-items: center; gap: 2px; }
 .heading button { min-width: 36px; min-height: 36px; }
+.guide { display: grid; gap: 5px; padding-block: 8px; border-block: 1px solid var(--line); }
+.guide h3 { font-size: 14px; color: var(--navy); }
+.guide ol { list-style: decimal; margin: 0; padding-inline-start: 20px; }
+.guideMail { display: grid; gap: 5px; margin-top: 4px; padding-inline-start: 8px; border-inline-start: 2px solid var(--line); }
+.guideActions { display: flex; flex-wrap: wrap; gap: 6px; }
 .shortcuts { display: grid; gap: 6px; }
 .shortcuts button { justify-content: start; text-align: left; white-space: normal; }
 
