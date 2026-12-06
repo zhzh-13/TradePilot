@@ -1,3 +1,4 @@
+import reference from "../../data/freight-reference-kb.json";
 import type { InquiryAnalysis, InquiryInput } from "../../shared/schema";
 import { cargoMentions, genericCommodityPattern } from "./inquiry-cargo";
 import type { InquiryMissingField } from "./inquiry-reply";
@@ -82,6 +83,10 @@ const airDestinations = [
   ["YVR", /\b(?:YVR|Vancouver(?: International Airport)?)\b/gi],
   ["IST", /\b(?:IST|Istanbul(?: Airport)?)\b/gi],
 ] as const;
+const extraTerminals = {
+  air: new Set(reference.airports.filter(airport => !airport.multi_airport_city).map(({ iata }) => iata)),
+  ocean: new Set(reference.seaports.flatMap(port => port.locode && !/代码状态需核验|；需核验/.test(port.note ?? "") ? [port.locode] : [])),
+};
 const countWords = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const countPattern = ["[1-9]\\d{0,2}(?:,\\d{3})+", "[1-9]\\d*", ...countWords.slice(1)].join("|");
 const packageType = "(?:(?:cartons?|ctns?|pieces?|pcs|crates?|packages?|pallets?|plts?|pkgs?|box(?:es)?|colli)\\b|箱(?!型)|件|托)";
@@ -362,6 +367,19 @@ function destinations(text: string, terminals: Terminals) {
   return distinct.length ? evidence(distinct.map(({ code }) => code), text.slice(distinct[0].start, distinct.at(-1)?.end)) : null;
 }
 
+function explicitReferenceRoute(text: string, mode: "air" | "ocean") {
+  const code = mode === "air" ? "[A-Z]{3}" : "[A-Z]{2}[A-Z2-9]{3}";
+  const pair = text.match(new RegExp(`\\b(${code})[ \\t]*(?:→|->|–|-|\\b[Tt][Oo]\\b)[ \\t]*(${code})\\b`));
+  const terminal = (label: string, side?: string) => {
+    const match = text.match(new RegExp(`${label}[ \\t]*[:=：]?[ \\t]*(${code})\\b`, "i"));
+    const value = match?.[1] ?? side;
+    return value && extraTerminals[mode].has(value) ? evidence(value, value) : null;
+  };
+  const pol = terminal("(?:\\b(?:from|pol|aol|origin)\\b|[自从])", pair?.[1]);
+  const arrival = terminal("(?:\\b(?:to|pod|aod|destination)\\b|[至到])", pair?.[2]);
+  return { pol, pod: arrival && evidence([arrival.value], arrival.evidence_text) };
+}
+
 function transportConflict({ current, rawBody, currentStart, currentEnd, packing }: ReturnType<typeof inquirySources>) {
   const asksAir = airRequest.test(current) || courierRequest.test(current);
   const asksOcean = oceanRequest.test(current);
@@ -621,10 +639,13 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const explicitAirports = areaEvidence ? destinations(text, airDestinations) : null;
   const requiresAirport = Boolean(areaEvidence && !explicitAirports?.value.some((code) => ["JFK", "EWR", "LGA"].includes(code)));
   const labeledDestination = labeledLocation(text, destinationLabel);
-  const pod = exwRouteWithoutMode || parallel ? null : areaEvidence ? explicitAirports : labeledDestination && transport_mode
-    ? destinations(labeledDestination.value, air ? airDestinations : oceanDestinations) : result.pod;
   const airports = air ? quotedAirOrigins(text) : null;
-  const pol = exwRouteWithoutMode || parallel ? null : airports?.first ?? result.pol;
+  const mode = transport_mode?.value;
+  const fallback = (mode === "air" || mode === "ocean") && !requiresAirport && !exwRouteWithoutMode
+    ? explicitReferenceRoute(request, mode) : null;
+  const pod = (exwRouteWithoutMode || parallel ? null : areaEvidence ? explicitAirports : labeledDestination && transport_mode
+    ? destinations(labeledDestination.value, air ? airDestinations : oceanDestinations) : result.pod) ?? fallback?.pod ?? null;
+  const pol = (exwRouteWithoutMode || parallel ? null : airports?.first ?? result.pol) ?? fallback?.pol ?? null;
   const originOptions = airports?.options;
   const packingSource = amended ? shipment : [subject, shipment].filter(Boolean).join("\n");
   const packing = packageSizes(packingSource);

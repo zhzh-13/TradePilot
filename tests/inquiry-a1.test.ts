@@ -4,9 +4,11 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { createJiti } from "jiti";
 import type { AnalysisResult } from "../lib/desk-draft";
+import { parseCustomKnowledgeCards, retrieveKnowledgeContext } from "../lib/knowledge-rag";
 import { analyzeLocally, completeInquiry, groundInquiryDetails, inquiryText } from "../lib/rules/inquiry-check";
 import { draftInquiryReply } from "../lib/rules/inquiry-reply";
-import { InquiryAnalysisSchema, InquiryInputSchema, InquiryRecordSchema, InquirySampleSchema } from "../shared/schema";
+import { InquiryAnalysisSchema, InquiryInputSchema, InquiryRecordSchema, InquirySampleSchema, KnowledgeCardSchema } from "../shared/schema";
+import reference from "../data/freight-reference-kb.json";
 
 const samples = InquirySampleSchema.array().parse(JSON.parse(readFileSync("data/inquiries/samples.json", "utf8")));
 const getSample = (id: string) => samples.find((sample) => sample.id === id)!;
@@ -15,6 +17,81 @@ const jiti = createJiti(import.meta.url, {
   alias: { "server-only": createRequire(import.meta.url).resolve("server-only") },
 });
 const { POST: analyze } = await jiti.import<typeof import("../app/api/analyze/route")>("../app/api/analyze/route");
+
+test("freight reference includes the source carrier lists, terms and compatibility codes", () => {
+  assert.deepEqual(reference.ocean_carriers.map(({ rank }) => rank), Array.from({ length: 20 }, (_, i) => i + 1));
+  assert.ok(reference.ocean_carriers.every(({ as_of }) => as_of === "2026-12-06"));
+  const airlineCodes = "CA CK CZ O3 CF Y8 HT GI JG YG MU KY 3U MF ZH SC FM D0 QY FX 5X 5Y CV LH CX KE KJ LD KZ CI BR EK QR TK EY ET SV AF KL SQ";
+  assert.equal(reference.airlines.map(({ iata }) => iata).join(" "), airlineCodes);
+  assert.equal(reference.airlines.find(({ iata }) => iata === "KJ")?.code_collision, true);
+  assert.equal(reference.incoterms.filter(({ nonstandard }) => !nonstandard).map(({ code }) => code).join(" "), "EXW FCA FAS FOB CPT CIP CFR CIF DAP DPU DDP");
+  assert.equal(reference.incoterms.filter(({ nonstandard }) => nonstandard).length, 6);
+  assert.equal(new Set(reference.airports.map(({ iata }) => iata)).size, reference.airports.length);
+  for (const code of "PVG SHA PEK PKX CTU TFU JFK EWR LGA LAX ONT DXB DWC LHR LGW STN NRT HND ICN GMP".split(" ")) {
+    assert.equal(reference.airports.find(({ iata }) => iata === code)?.multi_airport_city, true, code);
+  }
+  for (const [modern, legacy] of [["CNSHG", "CNSHA"], ["CNNBG", "CNNGB"], ["CNSZP", "CNSZX"], ["CNQDG", "CNTAO"], ["CNDAG", "CNDLC"], ["CNXMG", "CNXMN"]]) {
+    assert.ok(reference.seaports.find(({ locode }) => locode === modern)?.legacy_aliases?.includes(legacy), legacy);
+  }
+  assert.deepEqual(reference.seaports.filter(({ locode }) => ["VNSGN", "VNCLI", "VNTOT", "VNCMT"].includes(locode ?? "")).length, 4);
+});
+
+test("RAG prioritizes complete freight facts and keeps US-only cards out of other lanes", () => {
+  const air = retrieveKnowledgeContext("FOB Shanghai airport to MCT via 5Y or KJ. Can you check FCC and ISF 10+2 applicability?");
+  assert.ok(air.startsWith("[KB-Incoterm] FOB Airport"));
+  assert.match(air, /保留原文，不自动改写为 FCA/);
+  assert.match(air, /\[KB-Airport\] MCT .*Muscat/);
+  assert.match(air, /\[KB-Airline\] 5Y Atlas Air/);
+  assert.match(air, /\[KB-Airline\] KJ AIRZETA/);
+  assert.doesNotMatch(air, /ISF 10\+2|\bFCC\b|\[KB-Airport\] CAN/);
+  const ocean = retrieveKnowledgeContext("SEA FREIGHT from CNSHA to VNSGN / Cai Mep using MSC. No ISF 10+2.");
+  assert.match(ocean, /\[KB-Seaport\] CNSHG.*CNSHA/);
+  assert.match(ocean, /\[KB-Seaport\] VNSGN/);
+  assert.match(ocean, /\[KB-Seaport\] VNTOT .*Cai Mep/);
+  assert.match(ocean, /\[KB-Carrier\] MSC Mediterranean Shipping Company/);
+  assert.doesNotMatch(ocean, /ISF 10\+2|\bFCC\b/);
+  assert.match(retrieveKnowledgeContext("CIF Air to DUB. Check KJ* KlasJet and D0."), /^\[KB-Incoterm\] CIF Air[\s\S]*\[KB-Airline\] D0[^\n]*数字零[\s\S]*\[KB-Airline\] KJ\* KlasJet/);
+  assert.doesNotMatch(retrieveKnowledgeContext("Please quote IN or AT the airport."), /\[KB-Airline\]/);
+  assert.match(retrieveKnowledgeContext("Ocean freight to USLAX: ISF 10+2 and AMS"), /ISF 10\+2/);
+});
+
+test("RAG reserves space for exact hits before card text and accepts longer user cards", () => {
+  const cards = parseCustomKnowledgeCards([{ id: "fixture", title: "MCT terminal details", summary: "MCT handover check", content: "MCT cargo. " + "x".repeat(3500), tags: ["MCT"] }]);
+  assert.equal(cards.length, 1);
+  assert.match(retrieveKnowledgeContext("MCT", cards), /MCT terminal details/);
+  const context = retrieveKnowledgeContext("MSC 5Y KJ VNSGN Cai Mep FOB Shanghai airport MCT", cards, 980);
+  assert.ok(context.length <= 980);
+  for (const fact of ["FOB Airport", "MSC", "5Y", "KJ", "VNSGN", "Cai Mep", "MCT"]) {
+    assert.ok(context.split("\n").some(line => line.startsWith("[KB-") && line.includes(fact)), fact);
+  }
+});
+
+test("local rules supplement only explicit mode-appropriate route codes with original evidence", () => {
+  const air = analyzeLocally({ body: "Air freight from EHU to HEL. 40 kg." });
+  assert.deepEqual(air.pol, { value: "EHU", evidence_text: "EHU" });
+  assert.deepEqual(air.pod, { value: ["HEL"], evidence_text: "HEL" });
+  const ocean = analyzeLocally({ body: "Ocean freight\nPOL: CNSHG\nPOD: VNTOT" });
+  assert.deepEqual(ocean.pol, { value: "CNSHG", evidence_text: "CNSHG" });
+  assert.deepEqual(ocean.pod, { value: ["VNTOT"], evidence_text: "VNTOT" });
+  const noMode = analyzeLocally({ body: "EXW EHU to HEL, please quote." });
+  assert.equal(noMode.pol, null);
+  assert.equal(noMode.pod, null);
+  assert.equal(analyzeLocally({ body: "Air freight from TFU to HEL." }).pol, null);
+  assert.equal(analyzeLocally({ body: "Air freight from EHU to NYC. Check HEL connections." }).pol, null);
+  assert.equal(analyzeLocally({ body: "Air freight from EHU to HEL. Packing list: marked as ocean freight." }).pol, null);
+  assert.equal(analyzeLocally({ body: "Ocean freight from CNSHA to USLAX." }).pol?.value, "CNSHA");
+});
+
+test("hub has seven valid aggregate cards and unique ids", () => {
+  const cards = KnowledgeCardSchema.array().parse(JSON.parse(readFileSync("data/cards.json", "utf8")));
+  assert.equal(cards.length, 29);
+  assert.equal(new Set(cards.map(({ id }) => id)).size, 29);
+  assert.deepEqual(cards.filter(({ id }) => id.startsWith("kb-")).map(({ id }) => id), [
+    "kb-ocean-carriers-top20", "kb-airlines-cargo-40", "kb-airports-cn-us-eu", "kb-airports-asia-me-global",
+    "kb-seaports-global-clusters", "kb-incoterms-2020-matrix", "kb-incoterms-nonstandard-fees",
+  ]);
+  assert.ok(cards.filter(({ id }) => id.startsWith("kb-")).every(({ content }) => content.includes("\n\n")));
+});
 
 test("all 15 formal samples produce grounded evidence and matching draft questions", () => {
   assert.equal(new Set(samples.map(({ id }) => id)).size, 15);

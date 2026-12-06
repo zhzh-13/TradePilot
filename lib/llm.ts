@@ -123,7 +123,7 @@ export async function analyzeInquiry(
   const text = shipmentText(input);
   const conditionEn = "Any rate, schedule, and space are subject to confirmation.";
   const conditionZh = "价格、班期和舱位均以进一步确认为准。";
-  const ragContext = retrieveKnowledgeContext([input.subject, text].filter(Boolean).join("\n"), customCards, 2000);
+  const ragContext = retrieveKnowledgeContext([input.subject, text].filter(Boolean).join("\n"), customCards);
   const result = await callAiJson({
     request: request ?? new Request("http://localhost"),
     system: [
