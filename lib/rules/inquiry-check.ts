@@ -31,7 +31,7 @@ const oceanDestinations = [
   ["SGSIN", /\b(?:SGSIN|Singapore)\b/gi],
 ] as const;
 const airOrigins = [
-  ["SZX", /\b(?:SZX|Shenzhen(?: Bao['’]?an)?(?: Airport)?)\b/i],
+  ["SZX", /\b(?:SZX|Shenzhen(?: Bao['’]?an)?(?: Airport)?)\b|深圳(?:宝安(?:机场)?)?/i],
   ["HKG", /\b(?:HKG|Hong Kong(?: Airport)?)\b/i],
   ["PVG", /\b(?:PVG|Shanghai Pudong(?: Airport)?)\b/i],
   ["CAN", /\b(?:Guangzhou(?: Baiyun)?(?: Airport)?)\b|\bCAN\b/],
@@ -96,6 +96,9 @@ const groupCount = new RegExp(packageCount.source + String.raw`[ \t]*(?:(?:at|me
 const sizeAxis = '(\\d(?:[\\d,]*\\d)?(?:\\.\\d+)?)(?:[ \\t]*(mm|millimeters?|cms?|centimeters?|m(?:eters?)?|in(?:ches)?|"))?';
 const sizePattern = new RegExp("\\b" + [sizeAxis, sizeAxis, sizeAxis].join("\\s*[×x*]\\s*")
   + "(?=\\s|\\.(?!\\d)|[,;()，；（）]|$)", "gi");
+const palletSuffix = "[ \\t]*[×x*][ \\t]*(" + countPattern + ")[ \\t]*(?:pallets?|plts?)\\b";
+const spacedPalletSize = new RegExp("\\b" + [sizeAxis, sizeAxis, sizeAxis].join("[ \\t]+") + "(?=" + palletSuffix + ")", "gi");
+const afterPalletSize = new RegExp("^" + palletSuffix, "i");
 const monthPattern = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
 const readyDatePattern = new RegExp(
   String.raw`\b(?:cargo[- ]ready(?: date)?|ready|available)(?:\s+for\s+pick[- ]?up)?(?:\s+(?:on|by|is|in)|\s*[:=])?\s*`
@@ -107,7 +110,7 @@ export const toNumber = (raw: string) => Number(/^\d+,\d{1,2}$/.test(raw)
   ? raw.replace(",", ".") : raw.replace(/,(?=\d{3}(?:\D|$))/g, ""));
 const toCount = (raw: string) => countWords.indexOf(raw.toLowerCase()) > 0 ? countWords.indexOf(raw.toLowerCase()) : toNumber(raw);
 const todayInChina = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
-const airRequest = /\b(?:a\/f(?:[\s-]+(?:freight|rates?|quote|cargo|shipment))?|air[\s-]*(?:freight|quote|cargo|shipment|rates?)|air\s+to|by air|(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+)?flight)\b|空运/i;
+const airRequest = /\b(?:a\/f(?:[\s-]+(?:freight|rates?|quote|cargo|shipment))?|air[\s-]*(?:freight|quote|cargo|shipment|rates?)|air\s+to|by air|(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s+)?flight|non[- ]?stop)\b|空运|直飞(?:航班)?/i;
 const oceanRequest = /\b(?:ocean\s+(?:freight|FCL|LCL)|sea\s*(?:freight|quote|shipment)|by sea|(?:by|on)\s+(?:a |the )?vessel|FCL|LCL)\b|海运/i;
 const courierRequest = /\b(?:courier(?:\s+service)?|express\s+(?:delivery|shipping|service))\b|快递/i;
 const containerSize = "(?:20|40|45)\\s*['’]?\\s*(?:HQ|HC|GP|DC|DV|RF|RH|OT|FR)\\b";
@@ -155,10 +158,11 @@ const quoteRequestPatterns = {
   vessel: /\bvessel(?:\s+(?:name|details|information))?\b|船名/i,
   rate_match: /\b(?:match|beat)\s+(?:(?:this|that|the|their)\s+)?(?:rate|price)\b|比价/i,
   space: /\b(?:lock|hold|confirm|secure|reserve|guarantee)(?:[ \t]+(?:the|a|our|cargo))?[ \t]+(?:space|booking)\b(?:[ \t]+(?:before|by)\b[^\r\n.!?;]{1,80})?|锁舱|保舱/i,
+  direct_flight: /\b(?:direct[ \t]+flights?|non[- ]?stop(?:[ \t]+flights?)?)\b|直飞(?:航班)?/i,
 };
 const packageMeasure = /\bper[- ](?:package|carton|pallet|piece)\b/i;
 const weightPattern = /\b(\d[\d,]*(?:\.\d+)?)\s*(kg(?:s)?|kilograms?|lb(?:s)?|pounds?)\b/gi;
-const volumePattern = /\b(\d[\d,]*(?:\.\d+)?)\s*(cbm|m[³3]|cft|cu\.?\s*ft\.?|ft[³3])(?=\s|[.,;()，；（）]|$)/gi;
+const volumePattern = /\b(\d[\d,]*(?:\.\d+)?)\s*(cbm|m[³3]|cft|cu\.?\s*ft\.?|ft[³3])(?=\s|[.,;!?()，。；！？（）]|$)/gi;
 const evidence = <T>(value: T, evidence_text: string) => ({ value, evidence_text });
 const fromMatch = <T>(match: RegExpMatchArray | null, value: (match: RegExpMatchArray) => T) =>
   match ? evidence(value(match), match[0]) : null;
@@ -592,7 +596,7 @@ function packageSizes(text: string) {
   const table = packingTable(text);
   if (table.groups.length) return { single: null, ...table, inferredPieces: null, needsConfirmation: false, groupedByPallet: false };
   const unitHeadings = [...text.matchAll(blockUnits)];
-  const sizes = [...text.matchAll(sizePattern)].map((match) => {
+  const sizes = [...text.matchAll(sizePattern), ...text.matchAll(spacedPalletSize)].sort((a, b) => a.index - b.index).map((match) => {
     const before = text.slice(Math.max(0, match.index - 65), match.index);
     const heading = before.match(/(?:^|\n)([ \t]*(?:package[ \t]+)?(?:sizes?|dimensions?|measurements?)[ \t]*[（(](mm|cms?|m|in(?:ches)?)[)）][ \t]*[:：]?[ \t]*)$/i);
     const block = unitHeadings.findLast(({ index }) => index < match.index && match.index - index <= 450);
@@ -602,8 +606,12 @@ function packageSizes(text: string) {
   });
   const first = sizes[0];
   // shortcut: groups need an inline package count; ask for a breakdown when the counts are listed separately.
-  const matchedGroups = sizes.length < 2 ? [] : sizes.flatMap(({ match: size, dimensions }) => {
+  const matchedGroups = sizes.flatMap(({ match: size, dimensions }) => {
     if (!dimensions) return [];
+    const suffix = measureSuffix(text, size).match(afterPalletSize);
+    if (suffix) return [{ start: size.index, isPallet: true,
+      field: evidence({ ...dimensions, pieces: toCount(suffix[1]) }, size[0] + suffix[0]) }];
+    if (sizes.length < 2) return [];
     const before = text.slice(Math.max(0, size.index - 100), size.index);
     const prefix = before.match(groupCount) ?? before.match(countBeforeSize);
     const numbered = !prefix ? before.match(numberedSizePrefix) : null;
@@ -704,7 +712,7 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const checkTotals = !!conflict || hasPackageMeasure(packingSource);
   const containerWeight = conflict || transport_mode?.value !== "ocean" ? null : container;
   const gross_weight = checkTotals || packing.groups.length ? reportedWeight(packingSource, containerWeight, evidenceSource) : result.gross_weight;
-  const declaredVolume = checkTotals ? reportedVolume(packingSource) : result.volume;
+  const declaredVolume = checkTotals || packing.groups.length ? reportedVolume(packingSource) : result.volume;
   const dimension_groups = packing.groups.length ? packing.groups.map(({ field }) => field) : undefined;
   const groupedPieces = dimension_groups?.reduce((sum, group) => sum + group.value.pieces, 0);
   const firstGroup = packing.groups[0];
@@ -712,19 +720,26 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const groupEvidence = firstGroup && lastGroup
     ? evidenceSpan(evidenceSource, [firstGroup.field.evidence_text, lastGroup.field.evidence_text]) : "";
   const independentCount = dimension_groups && preferredPackageCount(packingSource,
-    shipmentPackageCounts(packingSource).filter((match) => packing.groups.every(({ start }) => start !== match.index)));
+    shipmentPackageCounts(packingSource).filter(({ index }) => packing.groups.every(({ start, field }) =>
+      index < start || index >= start + field.evidence_text.length)));
   const pieces = independentCount ? evidence(toCount(independentCount[1]), independentCount[0])
     : groupedPieces ? evidence(groupedPieces, groupEvidence) : result.pieces ?? packing.inferredPieces;
   const dimensions = dimension_groups || packing.needsConfirmation ? null : packing.single ?? result.dimensions;
-  const groupedVolume = dimension_groups && groupedPieces === pieces?.value
+  const detailVolume = dimension_groups
     ? evidence(dimension_groups.reduce((sum, { value }) => sum + value.pieces * cubicCentimeters(value), 0), groupEvidence)
     : null;
+  const groupedVolume = groupedPieces === pieces?.value ? detailVolume : null;
+  const nestedPallets = packing.groupedByPallet && independentCount && /(?:\b(?:cartons?|ctns?|boxes)\b|箱)/i.test(independentCount[0]);
+  const declaredCbm = declaredVolume && declaredVolume.value.amount * (declaredVolume.value.unit === "cft" ? 0.028316846592 : 1);
+  const calculatedCbm = detailVolume && detailVolume.value / 1_000_000;
+  const sizeMismatch = !nestedPallets && calculatedCbm && (independentCount && groupedPieces !== pieces?.value
+    || declaredCbm && Math.abs(calculatedCbm - declaredCbm) / Math.max(calculatedCbm, declaredCbm) > 0.03);
   const measuredVolume = groupedVolume ?? (dimensions && pieces
     ? evidence(pieces.value * cubicCentimeters(dimensions.value), evidenceSpan(evidenceSource, [pieces.evidence_text, dimensions.evidence_text])) : null);
   const volume = declaredVolume ?? (measuredVolume && Number.isFinite(measuredVolume.value)
     ? evidence({ amount: Number((measuredVolume.value / 1_000_000).toPrecision(12)), unit: "cbm" as const }, measuredVolume.evidence_text)
     : null);
-  const chargeable_weight_kg = air && (!checkTotals || gross_weight)
+  const chargeable_weight_kg = air && !sizeMismatch && (!checkTotals || gross_weight)
     ? airChargeableWeight(packingSource, evidenceSource, gross_weight, pieces, dimensions, declaredVolume, groupedVolume) : null;
   const cargo_ready_date = textEvidence(shipment.match(readyDatePattern)) ?? sources.inheritedReadyDate
     ?? (amended ? null : textEvidence(subject.match(readyDatePattern)) ?? result.cargo_ready_date);
@@ -790,6 +805,19 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const missing_fields = checks.filter(([missing]) => missing).map(([, label]) => label);
 
   const warnings: InquiryAnalysis["warnings"] = [];
+  if (sizeMismatch) {
+    const declared = [
+      independentCount && `${pieces!.value} 件`,
+      declaredCbm && `${declaredCbm.toFixed(2)} cbm`,
+    ].filter(Boolean).join(" / ");
+    const evidenceParts = [groupEvidence, independentCount?.[0], declaredVolume?.evidence_text]
+      .filter((item): item is string => Boolean(item && evidenceSource.includes(item)));
+    warnings.push({
+      code: "packing_mismatch",
+      message: `明细合计 ${groupedPieces} 件 / ${calculatedCbm.toFixed(2)} cbm 与抬头 ${declared} 不一致，请核对实际出运件数及总体积后再报价。`,
+      evidence_text: evidenceSpan(evidenceSource, evidenceParts),
+    });
+  }
   if (conflict) warnings.push({
     code: "transport_conflict", message: "邮件同时给出相互冲突的海运与空运要求。请先确认运输方式及适用班次。",
     evidence_text: conflict,
@@ -830,7 +858,7 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   });
   if (air) {
     warnings.push({
-      code: "air_chargeable_weight", message: "常规空运 1:167，泡重按 cm³ ÷ 6000。计费重取总实重与总泡重较大值，逐件尺寸与进位按航司口径确认。",
+      code: "air_chargeable_weight", message: "此处泡重按 cm³ ÷ 6000 预估。计费重取总实重与总泡重较大值，逐件尺寸与进位按航司口径确认。",
       evidence_text: chargeable_weight_kg?.evidence_text ?? transport_mode.evidence_text,
     }, {
       code: "battery_magnetism", message: "确认电池类型、Wh、装配方式及磁性。适用时提供 UN38.3 测试摘要和航司要求的磁检资料。",

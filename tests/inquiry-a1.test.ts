@@ -19,6 +19,117 @@ const jiti = createJiti(import.meta.url, {
 const { POST: analyze } = await jiti.import<typeof import("../app/api/analyze/route")>("../app/api/analyze/route");
 const { safeCustomerText } = await jiti.import<typeof import("../lib/llm")>("../lib/llm");
 
+const istPacking = [
+  "广州货好，目的地 IST。请核查运输方案。",
+  "11 Pallets / 15.92 CBM / 2020 kg",
+  "140 114 104 CM * 8 PALLETS",
+  "140 114 80 CM * 2 PALLETS",
+  "140 114 70 CM * 3 PALLETS",
+  "140 114 75 CM * 2 PALLETS",
+  "140 114 83 CM * 1 PALLET",
+].join("\n");
+const delPacking = "深圳到DEL，电子料普货，42箱，60×40×30cm，1000kgs，3CBM。请优先查询直飞航班、舱位和价格。";
+
+test("IST pallet rows retain counts and flag incompatible header figures without inferring air", () => {
+  const analysis = analyzeLocally({ body: istPacking });
+  assert.equal(analysis.transport_mode, null);
+  assert.equal(analysis.dimensions, null);
+  assert.equal(analysis.pieces?.value, 11);
+  assert.equal(analysis.volume?.value.amount, 15.92);
+  assert.deepEqual(analysis.dimension_groups?.map(({ value }) => value.pieces), [8, 2, 3, 2, 1]);
+  assert.ok(analysis.dimension_groups?.every(({ evidence_text }) => istPacking.includes(evidence_text)));
+  const warning = analysis.warnings.find(({ code }) => code === "packing_mismatch");
+  assert.match(warning?.message ?? "", /16.*22\.90.*11.*15\.92/);
+  assert.ok(warning?.evidence_text && istPacking.includes(warning.evidence_text));
+  assert.match(draftInquiryReply(analysis, "compliance").en.split("\n- ")[1], /16.*22\.90.*11.*15\.92/);
+});
+
+test("DEL direct-flight request acknowledges declared general cargo and checks special handling", () => {
+  const analysis = analyzeLocally({ body: delPacking });
+  assert.equal(analysis.transport_mode?.value, "air");
+  assert.equal(analysis.pol?.value, "SZX");
+  assert.deepEqual(analysis.pod?.value, ["DEL"]);
+  assert.ok(analysis.quote_requests?.value.includes("direct_flight"));
+  assert.match(analysis.quote_requests?.evidence_text ?? "", /直飞航班/);
+  assert.ok(analysis.missing_fields.includes("无线、锂电池及磁性属性"));
+  assert.ok(!analysis.warnings.some(({ code }) => code === "packing_mismatch"));
+  const rounded = analyzeLocally({ body: "空运深圳到 DEL，2 托，3 CBM\n120 100 125 CM * 1 PALLET\n120 100 127 CM * 1 PALLET" });
+  assert.equal(rounded.dimension_groups?.length, 2);
+  assert.ok(!rounded.warnings.some(({ code }) => code === "packing_mismatch"));
+  const draft = draftInquiryReply(analysis);
+  assert.match(draft.zh, /直飞航班与舱位.*中转备选/);
+  assert.match(draft.zh, /客户声明的普货.*电池.*磁性.*无线/);
+  assert.doesNotMatch(draft.zh, /FCC|ISF/);
+  assert.match(draft.en, /÷6000/);
+  const volumetric = analyzeLocally({ body: "EXW Guangzhou to IST. Total: 11 pallets, 2020 kg, 15.92 cbm." });
+  assert.match(draftInquiryReply(volumetric).en, /2653\.34 kg chargeable by air \(÷6000\)/);
+});
+
+test("model drafts retain reproducible IST and DEL calculations and mirror customer checks", async t => {
+  const previousKey = process.env.OPENAI_API_KEY;
+  const previousUrl = process.env.OPENAI_BASE_URL;
+  process.env.OPENAI_API_KEY = "fixture-packing-test";
+  process.env.OPENAI_BASE_URL = "https://api.deepseek.com";
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
+    if (previousUrl === undefined) delete process.env.OPENAI_BASE_URL;
+    else process.env.OPENAI_BASE_URL = previousUrl;
+  });
+  const delQuestion = "请确认货物是否含电池、磁性部件或无线功能。";
+  const fixtures = [
+    {
+      source: istPacking,
+      en: "The first group measures 1.660 cbm per pallet, with 13.279 cbm for that group. All groups add up to 16 pallets and 22.90 cbm. If shipped by air, the detail volume suggests about 3824 kg at 1:167. The density from the header is about 127 kg/m³.",
+      zh: "第一组每托约 1.660 cbm，小计 13.279 cbm。明细共 16 托、22.90 cbm。若走空运，按明细体积和 1:167 估算约 3824 kg，抬头数据的货物密度约 127 kg/m³。",
+    },
+    {
+      source: delPacking,
+      en: "We'll check nonstop flights, space and rates, with a connecting option for comparison. Each carton is 0.072 cbm, for 3.024 cbm in total, 0.024 cbm or about 0.8% above the declaration. The volumetric weight is about 505 kg at 1:167. The 1000 kg gross weight remains the estimated chargeable weight, with an average of 23.81 kg per carton. Please confirm whether the general cargo contains batteries, magnetic parts or wireless functions.",
+      zh: "优先核查直飞航班、舱位与运价，并提供中转对比。每箱 0.072 cbm，复算共 3.024 cbm，与口报相差 0.024 cbm，约 0.8%。按 1:167 估算泡重约 505 kg，预估计费重以实重 1000 kg 为准，平均每箱 23.81 kg。暂按声明的普货核查。" + delQuestion,
+    },
+  ];
+  let flatten = false;
+  const upstream = t.mock.method(globalThis, "fetch", async (_url: string, request: RequestInit) => {
+    const { messages } = JSON.parse(String(request.body));
+    const fixture = fixtures.find(({ source }) => messages[1].content.includes(source));
+    assert.ok(fixture);
+    const ist = fixture.source === istPacking;
+    if (ist) assert.match(messages[0].content, /First clarification before any quote.*16.*22\.90/);
+    const content = JSON.stringify({
+      draft_en: fixture.en + (flatten ? " The pallets are each measuring 140 × 114 × 104 cm." : ""),
+      draft_zh: fixture.zh,
+      ...(ist ? {
+        transport_mode: { value: "air", evidence_text: "IST" },
+        dimensions: { value: { length: 140, width: 114, height: 104, unit: "cm" }, evidence_text: "140 114 104 CM" },
+      } : {}),
+      ai_insights: {
+        score: 75, dimensions: { completeness: 20, timing: 15, intent: 20, compliance: 20 },
+        profile_label: "询价", strategy_tip: "核对货况", customer_questions: [delQuestion, "请提供 MSDS。"],
+      },
+    });
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
+  });
+  for (const [i, fixture] of fixtures.entries()) {
+    const response = await analyze(new Request("https://tradepilot.test/api/analyze", {
+      method: "POST", headers: { "X-Real-IP": "192.0.2." + (91 + i) }, body: JSON.stringify({ text: fixture.source }),
+    }));
+    const result: AnalysisResult = await response.json();
+    assert.equal(result.draft_source, "ai", result.draft.en);
+    assert.match(result.draft.en, new RegExp(i === 0 ? "16 pallets and 22[.]90 cbm.*3824.*127" : "0[.]072 cbm.*3[.]024 cbm.*505"));
+    assert.ok(result.draft.zh.includes(fixture.zh));
+    if (i === 0) {
+      assert.equal(result.analysis.transport_mode, null);
+      assert.equal(result.analysis.dimensions, null);
+      assert.ok(result.draft.zh.startsWith("明细合计"));
+      assert.match(result.ai_insights!.customer_questions[0], /16.*22\.90.*11.*15\.92/);
+    } else assert.deepEqual(result.ai_insights?.customer_questions, [delQuestion]);
+  }
+  flatten = true;
+  assert.equal((await postInquiry(istPacking)).draft_source, "rule_fallback");
+  assert.equal(upstream.mock.callCount(), 3);
+});
+
 const almatyInquiry = [
   "Please quote EXW China - Almaty.",
   "Invoice 9400241137, value: 5,302.84 USD.",
@@ -802,12 +913,12 @@ test("M4 model timeout, invalid output and ungrounded candidates return the same
     request.signal?.throwIfAborted();
     throw new Error("Expected the signal to time out");
   });
-  assert.deepEqual(await postInquiry(moldsInquiry), local);
+  assert.deepEqual(await postInquiry(moldsInquiry), { ...local, draft_source: "rule_fallback" });
   assert.equal(fetch.mock.callCount(), 1);
   timeout.mock.restore();
   for (const modelOutput of [" ", '{"stackable":true}', '{"destination_location":{"value":"CAI","evidence_text":"AOD: Cai"}}']) {
     fetch.mock.mockImplementation(async () => Response.json({ choices: [{ message: { content: modelOutput } }] }));
-    assert.deepEqual(await postInquiry(moldsInquiry), local);
+    assert.deepEqual(await postInquiry(moldsInquiry), { ...local, draft_source: "rule_fallback" });
   }
 });
 
@@ -827,6 +938,8 @@ test("M4 insights cannot turn a general quote request into cargo figures", async
   process.env.OPENAI_API_KEY = "fixture-deepseek-key";
   const live = await postInquiry(text);
   assert.equal(live.mode, "live");
+  assert.equal(local.draft_source, "local");
+  assert.equal(live.draft_source, "rule_fallback");
   assert.equal(live.analysis.gross_weight, null);
   assert.equal(live.analysis.chargeable_weight_kg, null);
   assert.deepEqual(live.draft, local.draft);
@@ -840,7 +953,7 @@ test("M4 rejects upstream JSON above the byte limit even with multibyte text", a
     choices: [{ message: { content: '{"reply_priority":"shipment"}' } }],
   }));
   process.env.OPENAI_API_KEY = "fixture-deepseek-key";
-  assert.deepEqual(await postInquiry(moldsInquiry), local);
+  assert.deepEqual(await postInquiry(moldsInquiry), { ...local, draft_source: "rule_fallback" });
 });
 
 test("M4 real-world inquiries extract abbreviations, split company headers, total lines and pallet groups without US leakage", async () => {

@@ -8,6 +8,7 @@ import type { AttachmentResult } from "./attachment-extract";
 export type ReplyDraft = ReturnType<typeof draftInquiryReply>;
 export type AnalysisResult = {
   mode: RunMode; analysis: InquiryAnalysis; risk: RiskCheck; draft: ReplyDraft;
+  draft_source?: "ai" | "rule_fallback" | "local";
   ai_insights?: AiInsights | null; attachment_results?: AttachmentResult[];
 };
 type DeskSession = {

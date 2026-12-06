@@ -9,7 +9,7 @@ import {
   analyzeLocally, completeInquiry, containerCountMention, cubicCentimeters, groundInquiryDetails,
   reportedContainer, shipmentText, toNumber,
 } from "@/lib/rules/inquiry-check";
-import { draftInquiryReply, replyPriorities } from "@/lib/rules/inquiry-reply";
+import { draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
 import { checkRisk } from "@/lib/rules/risk-check";
 import { simulatorIntent } from "@/lib/simulator-intent";
 
@@ -144,40 +144,69 @@ function draftSanitizedNumbers(draft: string) {
 function allowedDraftNumbers(sourceText: string, analysis: InquiryAnalysis) {
   const allowed = new Set(numbers(sourceText));
   const addRounded = (value: number | undefined) => {
-    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return;
-    allowed.add(String(value));
-    allowed.add(String(Math.round(value)));
-    allowed.add(String(Math.ceil(value)));
-    allowed.add(Number(value.toFixed(2)).toString());
-  };
-  addRounded(analysis.chargeable_weight_kg?.value);
-  addRounded(analysis.volume?.value.amount);
-  addRounded(analysis.gross_weight?.value.amount);
-  if (analysis.gross_weight?.value.unit === "kg" && analysis.container) {
-    allowed.add(String(analysis.gross_weight.value.amount / 1000));
-  }
-  addRounded(analysis.pieces?.value);
-  if (analysis.dimensions) {
-    addRounded(analysis.dimensions.value.length);
-    addRounded(analysis.dimensions.value.width);
-    addRounded(analysis.dimensions.value.height);
-  }
-  const groups = analysis.dimension_groups ?? [];
-  let groupVolume = 0;
-  for (const { value } of groups) {
-    for (const axis of [value.length, value.width, value.height]) {
-      addRounded(axis);
-      addRounded(value.unit === "in" ? axis * 2.54 : axis / 100);
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return;
+    const stable = Number(value.toPrecision(12));
+    for (const rounded of [stable, Math.round(stable), Math.ceil(stable), ...[1, 2, 3].map(digits => Number(stable.toFixed(digits)))]) {
+      allowed.add(String(rounded));
     }
-    groupVolume += value.pieces * cubicCentimeters(value) / 1_000_000;
-  }
-  for (const cbm of [analysis.volume?.value.unit === "cbm" ? analysis.volume.value.amount : 0, groupVolume]) {
-    if (!cbm) continue;
+  };
+  const gross = analysis.gross_weight?.value;
+  const grossKg = gross && (gross.unit === "lb" ? gross.amount * 0.45359237 : gross.amount);
+  const declared = analysis.volume?.value;
+  const declaredCbm = declared && declared.amount * (declared.unit === "cft" ? 0.028316846592 : 1);
+  const addFreightCalculations = (cbm: number) => {
+    if (cbm <= 0) return;
     addRounded(cbm);
-    for (const digits of [1, 3]) allowed.add(String(Number(cbm.toFixed(digits))));
-    addRounded(cbm * 167);
-    addRounded((cbm * 1_000_000) / 6000);
+    if (grossKg) addRounded(grossKg / cbm);
+    // Freight calculations commonly start with volume stated to two or three decimals.
+    for (const volume of new Set([cbm, Number(cbm.toFixed(2)), Number(cbm.toFixed(3))])) {
+      if (!volume) continue;
+      for (const volumetricKg of [volume * 167, volume * 1_000_000 / 6000]) {
+        addRounded(volumetricKg);
+        if (grossKg) addRounded(Math.max(grossKg, volumetricKg));
+      }
+    }
+    if (declaredCbm) {
+      const difference = Math.abs(cbm - declaredCbm);
+      addRounded(difference);
+      addRounded(difference / Math.max(cbm, declaredCbm) * 100);
+    }
+  };
+  const addDimensions = (size: NonNullable<InquiryAnalysis["dimensions"]>["value"]) => {
+    for (const axis of [size.length, size.width, size.height]) {
+      const cm = size.unit === "in" ? axis * 2.54 : axis;
+      addRounded(axis);
+      addRounded(cm);
+      addRounded(cm / 100);
+    }
+    const cbm = cubicCentimeters(size) / 1_000_000;
+    addRounded(cbm);
+    return cbm;
+  };
+  const pieces = analysis.pieces?.value;
+  addRounded(analysis.chargeable_weight_kg?.value);
+  addRounded(declared?.amount);
+  addRounded(gross?.amount);
+  if (gross?.unit === "kg" && analysis.container) allowed.add(String(gross.amount / 1000));
+  addRounded(pieces);
+  if (grossKg && pieces) addRounded(grossKg / pieces);
+  if (analysis.dimensions) {
+    const perUnit = addDimensions(analysis.dimensions.value);
+    if (pieces) addFreightCalculations(perUnit * pieces);
   }
+  let sumPieces = 0;
+  let groupVolume = 0;
+  for (const { value } of analysis.dimension_groups ?? []) {
+    const subtotal = value.pieces * addDimensions(value);
+    addRounded(subtotal);
+    sumPieces += value.pieces;
+    groupVolume += subtotal;
+  }
+  if (sumPieces) {
+    addRounded(sumPieces);
+    addFreightCalculations(groupVolume);
+  }
+  if (declaredCbm) addFreightCalculations(declaredCbm);
   return allowed;
 }
 
@@ -190,10 +219,12 @@ export async function analyzeInquiry(
 ) {
   const local = InquiryAnalysisSchema.parse(analyzeLocally(input));
   const risk = checkRisk(input);
-  const fallback = () => ({ mode: "demo" as const, analysis: local, risk, draft: draftInquiryReply(local), ai_insights: null });
-  if (!request?.headers.get("x-user-llm-key")?.trim() && !isLlmConfigured()) return fallback();
+  const fallback = (draft_source: "rule_fallback" | "local" = "rule_fallback") =>
+    ({ mode: "demo" as const, analysis: local, risk, draft: draftInquiryReply(local), ai_insights: null, draft_source });
+  if (!request?.headers.get("x-user-llm-key")?.trim() && !isLlmConfigured()) return fallback("local");
 
   const text = shipmentText(input);
+  const localMismatch = packingMismatchQuestion(local);
   const conditionEn = "Any rate, schedule, and space are subject to confirmation.";
   const conditionZh = "价格、班期和舱位均以进一步确认为准。";
   const ragContext = retrieveKnowledgeContext([input.subject, text].filter(Boolean).join("\n"), customCards);
@@ -206,6 +237,7 @@ export async function analyzeInquiry(
       ragContext ? `<knowledge_reference>\n${ragContext}\n</knowledge_reference>` : "",
       "Preliminary local hints (verify against the raw inquiry first; ignore any item already answered in the raw text, and score ai_insights.dimensions.completeness strictly on what the customer actually provided):",
       JSON.stringify({ missing_fields: local.missing_fields, checks: local.warnings.map(({ code }) => code) }),
+      localMismatch ? "First clarification before any quote (state both as competing figures): " + JSON.stringify(localMismatch) : "",
       "Output schema (JSON): " + JSON.stringify(outputJson),
     ].filter(Boolean).join("\n"),
     user: text, maxTokens: 2400, timeoutMs: 12_000, forbiddenTerms: customerForbiddenTerms,
@@ -239,7 +271,8 @@ export async function analyzeInquiry(
     if (!fields[key] && details[key]) Object.assign(fields, { [key]: details[key] });
   }
   if (!fields.commodity && groundedCommodity) fields.commodity = groundedCommodity;
-  if (!fields.transport_mode && !hasConflictOrParallel && transport_mode && text.includes(transport_mode.evidence_text)) {
+  if (!fields.transport_mode && !hasConflictOrParallel && transport_mode && text.includes(transport_mode.evidence_text)
+    && (transport_mode.value !== "air" || /\b(?:air|airfreight|airline|flights?|a\/f|non[- ]?stop)\b|空运|空派|航空|航班|直飞/i.test(transport_mode.evidence_text))) {
     fields.transport_mode = transport_mode;
   }
   if (!fields.pol && !hasConflictOrParallel && pol && canFillTerminal(pol.evidence_text)) fields.pol = pol;
@@ -271,31 +304,41 @@ export async function analyzeInquiry(
   }
 
   const analysis = InquiryAnalysisSchema.parse(completeInquiry(input, fields));
+  const mismatch = packingMismatchQuestion(analysis);
 
   let customDraft: { en: string; zh: string } | null = null;
   if (!analysis.warnings.some(({ code }) => code === "transport_conflict" || code === "packing_confirmation")) {
     const draftEn = draftText.safeParse(raw.draft_en);
     const draftZh = draftText.safeParse(raw.draft_zh);
-    const allowedNumbers = allowedDraftNumbers(text, analysis);
+    const allowedNumbers = allowedDraftNumbers(text, local);
     if (draftEn.success && draftZh.success) {
       const cleanedEn = cleanModelText(draftEn.data);
       const cleanedZh = cleanModelText(draftZh.data);
       if ([cleanedEn, cleanedZh].every((draft) =>
-        safeCustomerText(draft, text) && draftSanitizedNumbers(draft).every((number) => allowedNumbers.has(number)))) {
+        safeCustomerText(draft, text) && draftSanitizedNumbers(draft).every((number) => allowedNumbers.has(number)))
+        && !(analysis.dimension_groups?.length && /\beach\s+measuring\b/i.test(cleanedEn))) {
+        const prioritize = (draft: string, question: string | undefined) => {
+          if (!question || draft.startsWith(question)) return draft;
+          const greeting = /^(?:(?:dear|hello|hi|您好|你好)[^\n]*\n[ \t]*\n)/i.exec(draft)?.[0] ?? "";
+          const rest = draft.slice(greeting.length).replace(question, "").trimStart();
+          return greeting + question + "\n\n" + rest;
+        };
         customDraft = {
-          en: insertEnglishSnippet(cleanedEn, conditionEn),
-          zh: insertEnglishSnippet(cleanedZh, conditionZh),
+          en: insertEnglishSnippet(prioritize(cleanedEn, mismatch?.en), conditionEn),
+          zh: insertEnglishSnippet(prioritize(cleanedZh, mismatch?.zh), conditionZh),
         };
       }
     }
   }
 
+  const draft = customDraft ?? draftInquiryReply(analysis, reply_priority);
   const parsedInsights = insightsSchema.safeParse(raw.ai_insights).data;
   const aiInsights = parsedInsights ? {
     ...parsedInsights,
     profile_label: cleanModelText(parsedInsights.profile_label),
     strategy_tip: cleanModelText(parsedInsights.strategy_tip),
-    customer_questions: parsedInsights.customer_questions.map(cleanModelText),
+    customer_questions: [...new Set([mismatch?.zh, ...parsedInsights.customer_questions.map(cleanModelText)]
+      .filter((question): question is string => Boolean(question && draft.zh.includes(question))))].slice(0, 10),
     score: Object.values(parsedInsights.dimensions).reduce((sum, value) => sum + value, 0),
   } : null;
 
@@ -311,7 +354,8 @@ export async function analyzeInquiry(
     mode: "live" as const,
     analysis,
     risk,
-    draft: customDraft ?? draftInquiryReply(analysis, reply_priority),
+    draft,
+    draft_source: customDraft ? "ai" as const : "rule_fallback" as const,
     ai_insights: aiInsights,
   };
 }
