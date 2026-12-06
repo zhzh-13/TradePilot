@@ -214,6 +214,7 @@ test("LLM-first keeps the safe language and falls back only for missing text or 
 test("structured fields require matching units or terminal evidence before merging", async t => {
   const source = "12 cartons";
   const ask = mockDeskDraft(t, () => ({
+    transport_mode: { value: "ocean", evidence_text: source },
     pieces: { value: 12, evidence_text: source },
     gross_weight: { value: { amount: 12, unit: "kg" }, evidence_text: source },
     volume: { value: { amount: 12, unit: "cbm" }, evidence_text: source },
@@ -222,6 +223,7 @@ test("structured fields require matching units or terminal evidence before mergi
     pod: { value: ["LAX"], evidence_text: source },
   }));
   const { analysis } = await ask(source);
+  assert.equal(analysis.transport_mode, null);
   assert.equal(analysis.pieces?.value, 12);
   assert.equal(analysis.gross_weight, null);
   assert.equal(analysis.volume, null);
@@ -251,6 +253,22 @@ test("per-language draft cargo check rejects 999 kg in English while preserving 
   assert.equal(result.draft.en, fallback.en);
   assert.doesNotMatch(result.draft.en, /999\s*kg/);
   assert.ok(result.draft.zh.includes(zh));
+});
+
+test("model draft cargo numbers stay in the units that the evidence supports", async t => {
+  let draft_en = "";
+  let draft_zh = "";
+  const ask = mockDeskDraft(t, () => ({ draft_en, draft_zh }));
+  for (const [source, badEn, badZh] of [
+    ["12 cartons.", "We noted 12 kg gross.", "已记录 12 公斤毛重。"],
+    ["12 cartons, 50 kg.", "We noted 50 lb gross.", "已记录 999 公斤毛重。"],
+    ["12 cartons, 50 kg.", "We noted 12 cbm.", "已记录 50 方。"],
+  ]) {
+    draft_en = badEn;
+    draft_zh = badZh;
+    const result = await ask("Please quote air freight from SZX to LAX. " + source);
+    assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "rule_fallback" });
+  }
 });
 
 const almatyInquiry = [

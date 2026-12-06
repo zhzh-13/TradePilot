@@ -228,51 +228,50 @@ function matchesIncotermEvidence(value: string, ev: string) {
 }
 
 function allowedCargoNumbers(sourceText: string, analysis: InquiryAnalysis) {
-  const allowed = new Set<number>();
-  const add = (value: number | undefined) => {
-    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return;
-    allowed.add(value);
-    allowed.add(Math.round(value));
-    allowed.add(Math.ceil(value));
-    allowed.add(Math.floor(value));
-    for (const digits of [1, 2, 3]) allowed.add(Number(value.toFixed(digits)));
+  const allowed = new Map<CargoUnit, Set<number>>();
+  const add = (unit: CargoUnit, value: number) => {
+    if (!Number.isFinite(value) || value <= 0) return;
+    const values = allowed.get(unit) ?? new Set<number>();
+    values.add(value);
+    allowed.set(unit, values);
   };
-  for (const token of numbers(sourceText)) add(Number(token));
+  const addWeight = (kg: number) => {
+    add("kg", kg);
+    add("lb", kg / 0.45359237);
+    add("tonne", kg / 1000);
+    add("gram", kg * 1000);
+  };
+  for (const { unit, value } of extractDraftCargoNumbers(sourceText)) add(unit, value);
 
   let gwKg = 0;
   if (analysis.gross_weight) {
     const { amount, unit } = analysis.gross_weight.value;
     gwKg = unit === "kg" ? amount : amount * 0.45359237;
-    const gwLb = unit === "lb" ? amount : amount * 2.2046226218;
-    add(amount);
-    add(gwKg);
-    add(gwLb);
-    add(gwKg / 1000);
+    addWeight(gwKg);
   }
   const singleContainer = reportedContainerWeight(analysis.gross_weight?.evidence_text ?? "", analysis.container);
   if (singleContainer) {
     const sKg = singleContainer.value.unit === "kg" ? singleContainer.value.amount : singleContainer.value.amount * 0.45359237;
-    add(singleContainer.value.amount);
-    add(sKg);
-    add(sKg / 1000);
+    addWeight(sKg);
   }
-  if (analysis.container) add(analysis.container.value.quantity);
+  if (analysis.container) add("count", analysis.container.value.quantity);
   if (analysis.pieces) {
-    add(analysis.pieces.value);
-    if (gwKg > 0) add(gwKg / analysis.pieces.value);
+    add("count", analysis.pieces.value);
+    if (gwKg > 0) addWeight(gwKg / analysis.pieces.value);
   }
   const addCbmVariants = (cbm: number) => {
     if (!Number.isFinite(cbm) || cbm <= 0) return;
-    add(cbm);
-    add(cbm * 35.31466672);
+    add("cbm", cbm);
+    add("cft", cbm * 35.31466672);
+    add("cc", cbm * 1_000_000);
     for (const base of new Set([cbm, Number(cbm.toFixed(2)), Number(cbm.toFixed(3))])) {
       const vw167 = base * 167;
       const vw6000 = (base * 1_000_000) / 6000;
-      add(vw167);
-      add(vw6000);
+      addWeight(vw167);
+      addWeight(vw6000);
       if (gwKg > 0) {
-        add(Math.max(gwKg, vw167));
-        add(Math.max(gwKg, vw6000));
+        addWeight(Math.max(gwKg, vw167));
+        addWeight(Math.max(gwKg, vw6000));
       }
     }
   };
@@ -280,21 +279,17 @@ function allowedCargoNumbers(sourceText: string, analysis: InquiryAnalysis) {
     const { amount, unit } = analysis.volume.value;
     if (unit === "cbm") addCbmVariants(amount);
     else {
-      add(amount);
+      add("cft", amount);
       addCbmVariants(amount / 35.31466672);
     }
   }
   const addAxisConversions = (axis: number, unit: "cm" | "in") => {
-    add(axis);
-    if (unit === "cm") {
-      add(axis * 10);
-      add(axis / 100);
-      add(axis / 2.54);
-    } else {
-      add(axis * 2.54);
-      add(axis * 25.4);
-      add(axis * 0.0254);
-    }
+    const cm = unit === "cm" ? axis : axis * 2.54;
+    add("cm", cm);
+    add("mm", cm * 10);
+    add("m", cm / 100);
+    add("in", cm / 2.54);
+    add("ft", cm / 30.48);
   };
   if (analysis.dimensions) {
     const d = analysis.dimensions.value;
@@ -304,7 +299,7 @@ function allowedCargoNumbers(sourceText: string, analysis: InquiryAnalysis) {
     if (analysis.pieces) {
       const totalCalc = perUnit * analysis.pieces.value;
       addCbmVariants(totalCalc);
-      if (analysis.volume?.value.unit === "cbm") add(Math.abs(totalCalc - analysis.volume.value.amount));
+      if (analysis.volume?.value.unit === "cbm") add("cbm", Math.abs(totalCalc - analysis.volume.value.amount));
     }
   }
   if (analysis.dimension_groups?.length) {
@@ -316,29 +311,46 @@ function allowedCargoNumbers(sourceText: string, analysis: InquiryAnalysis) {
       const subCbm = value.pieces * perUnit;
       sumPieces += value.pieces;
       sumCbm += subCbm;
-      add(value.pieces);
-      add(sumPieces);
+      add("count", value.pieces);
+      add("count", sumPieces);
       addCbmVariants(perUnit);
       addCbmVariants(subCbm);
       addCbmVariants(sumCbm);
     }
-    if (analysis.pieces) add(Math.abs(sumPieces - analysis.pieces.value));
-    if (gwKg > 0 && sumPieces > 0) add(gwKg / sumPieces);
-    if (analysis.volume?.value.unit === "cbm") add(Math.abs(sumCbm - analysis.volume.value.amount));
+    if (analysis.pieces) add("count", Math.abs(sumPieces - analysis.pieces.value));
+    if (gwKg > 0 && sumPieces > 0) addWeight(gwKg / sumPieces);
+    if (analysis.volume?.value.unit === "cbm") add("cbm", Math.abs(sumCbm - analysis.volume.value.amount));
   }
-  if (analysis.chargeable_weight_kg) add(analysis.chargeable_weight_kg.value);
-  return [...allowed];
+  if (analysis.chargeable_weight_kg) addWeight(analysis.chargeable_weight_kg.value);
+  return allowed;
 }
 
+const dimensionUnits = {
+  cm: "cms?|厘米", mm: "mm|毫米", m: "m|meters?|metres?|米", in: "in(?:ches)?|英寸", ft: "ft|feet|英尺",
+};
+const cargoNumberUnits = {
+  kg: "kgs?|kilograms?|公斤|千克", lb: "lbs?|pounds?|磅",
+  tonne: "tonnes?|tons?|mt|吨", gram: "grams?|克",
+  cft: "cft|ft3|cu\\.?[ \\t]+ft|cubic[ \\t]+(?:feet|foot)|立方英尺",
+  cc: "cm3|立方厘米",
+  cbm: "cbm|m3|cu\\.?[ \\t]+m|cubic[ \\t]+met(?:er|re)s?|立方(?:米)?|方",
+  count: packageUnit + "|containers?|cntrs?|柜",
+  ...dimensionUnits,
+};
+type CargoUnit = keyof typeof cargoNumberUnits;
+const captureUnit = (units: Partial<Record<CargoUnit, string>>) =>
+  Object.entries(units).map(([unit, pattern]) => "(?<" + unit + ">" + pattern + ")").join("|");
 const cargoNumberUnit = new RegExp(
-  String.raw`(?<![a-z\d.])(${numSource})[ \t]*(?:kg(?:s)?|kilograms?|lbs?|pounds?|tonnes?|tons?|mt|cbm|cft|m3|m³|ft3|ft³|cm3|cu\.?[ \t]+(?:m|ft)|cubic[ \t]+(?:met(?:er|re)s?|f(?:ee|oo)t)|${packageUnit}|containers?|cntrs?|柜)(?![a-z])`,
+  String.raw`(?<![a-z\d.])(${numSource})[ \t]*(?:${captureUnit(cargoNumberUnits)})(?![a-z\d])`,
   "gi",
 );
 const dimensionChain = new RegExp(
-  String.raw`(${numSource}(?:[ \t]*[×x*][ \t]*${numSource}){1,2})[ \t]*(?:cm|mm|meters?|metres?|in(?:ches)?|m(?![a-z.])|厘米|毫米|米|英寸)`,
+  String.raw`(${numSource}(?:[ \t]*[×x*][ \t]*${numSource}){1,2})[ \t]*(?:${captureUnit(dimensionUnits)})(?![a-z\d])`,
   "gi",
 );
-const containerSpec = /\b(?:20|40|45)[ \t]*(?:['’]?[ \t]*(?:GP|HQ|HC|DC|DV|RF|RH|OT|FR)|-?(?:foot|ft)\b|[ \t]*英尺)/gi;
+const containerSpec = /\b(?:20|40|45)[ \t]*(?:['’]?[ \t]*(?:GP|HQ|HC|DC|DV|RF|RH|OT|FR)|-?(?:foot|ft)\b|[ \t]*英尺|['’](?=[ \t]*(?:containers?|cntrs?)\b))/gi;
+const matchedUnit = (groups: Record<string, string | undefined>) =>
+  Object.keys(groups).find(unit => groups[unit] !== undefined) as CargoUnit;
 
 function extractDraftCargoNumbers(draft: string) {
   const cleaned = draft.normalize("NFKC")
@@ -355,18 +367,23 @@ function extractDraftCargoNumbers(draft: string) {
     .replace(containerSpec, " ")
     .replace(/(?<![a-z\d.])\d+(?:[.,-]\d+)?[ \t]*(?:hours?|hrs?|business[ \t]+days?|days?|(?:个?工作)?小时|(?:个工作)?天|%|％)/gi, " ")
     .replace(/(\d+)[ \t]*[×x*][ \t]*(?=(?:containers?|cntrs?|柜)\b|柜)/gi, "$1 ");
-  const found: number[] = [];
-  const withoutDims = cleaned.replace(dimensionChain, (match, chain: string) => {
-    for (const token of numbers(chain)) found.push(Number(token));
+  const found: { unit: CargoUnit; value: number }[] = [];
+  const withoutDims = cleaned.replace(dimensionChain, (_match, chain: string, ...args) => {
+    const unit = matchedUnit(args.at(-1));
+    for (const token of numbers(chain)) found.push({ unit, value: Number(token) });
     return " ";
   });
-  for (const match of withoutDims.matchAll(cargoNumberUnit)) found.push(toNumber(match[1]));
+  for (const match of withoutDims.matchAll(cargoNumberUnit)) {
+    found.push({ unit: matchedUnit(match.groups!), value: toNumber(match[1]) });
+  }
   return found;
 }
 
-const cargoNumbersGrounded = (draft: string, allowed: number[]) =>
-  extractDraftCargoNumbers(draft).every(num => allowed.some(ref => Math.abs(num - ref) <= Math.max(0.005, ref * 0.001)
-    || num === Math.round(ref) || num === Math.ceil(ref) || num === Math.floor(ref)));
+const cargoNumbersGrounded = (draft: string, allowed: ReturnType<typeof allowedCargoNumbers>) =>
+  extractDraftCargoNumbers(draft).every(({ unit, value }) => Array.from(allowed.get(unit) ?? []).some(ref =>
+    unit === "count" ? value === ref
+      : Math.abs(value - ref) <= Math.max(unit === "tonne" ? 0.0005 : 0.005, ref * 0.001)
+        || (unit === "kg" && value === Math.round(ref) && Math.abs(value - ref) <= ref * 0.01)));
 
 const multiAirportCities = /\b(?:Shanghai|Dubai|New York|NYC|Beijing|London|Tokyo|Seoul)\b/i;
 const explicitAirportTerminal = /\b[A-Z]{3}(?:[A-Z2-9]{2})?\b|\b(?:Pudong|Hongqiao|Daxing|Capital|Al Maktoum|Heathrow|Gatwick|Narita|Haneda|Incheon|Gimpo)\b/;
@@ -450,8 +467,11 @@ export async function analyzeInquiry(
     if (!fields[key] && details[key]) Object.assign(fields, { [key]: details[key] });
   }
   if (!fields.commodity && groundedCommodity) fields.commodity = groundedCommodity;
+  const modeEvidence = transport_mode?.value === "air"
+    ? /\b(?:air|airfreight|airline|flights?|a\/f|non[- ]?stop)\b|空运|空派|航空|航班|直飞/i
+    : /\b(?:ocean|sea[ \t]+freight|o\/f|fcl|lcl)\b|海运|海派|整柜|拼箱/i;
   if (!fields.transport_mode && !hasConflictOrParallel && transport_mode && text.includes(transport_mode.evidence_text)
-    && (transport_mode.value !== "air" || /\b(?:air|airfreight|airline|flights?|a\/f|non[- ]?stop)\b|空运|空派|航空|航班|直飞/i.test(transport_mode.evidence_text))) {
+    && modeEvidence.test(transport_mode.evidence_text)) {
     fields.transport_mode = transport_mode;
   }
   if (!fields.pol && !hasConflictOrParallel && pol && matchesTerminalEvidence(pol.value, pol.evidence_text)) fields.pol = pol;
@@ -487,7 +507,7 @@ export async function analyzeInquiry(
 
   const hasSourceCargo = Boolean(analysis.pieces || analysis.gross_weight || analysis.volume || analysis.dimensions
     || analysis.dimension_groups?.length || analysis.container || hasCargoQuantity([input.subject, text].filter(Boolean).join("\n"), true));
-  const allowedCargo = hasSourceCargo ? allowedCargoNumbers(text, analysis) : [];
+  const allowedCargo = allowedCargoNumbers(text, analysis);
   const acceptedDraft = (field: "draft_en" | "draft_zh", question: string | undefined, condition: string) => {
     if (result.discardedFields.includes(field)) return { reason: "AI 草稿可能泄露内部信息。" };
     const parsed = draftText.safeParse(raw[field]);
