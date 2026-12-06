@@ -13,6 +13,57 @@ export type UserAiConfig = {
 export const emptyUserAiConfig: UserAiConfig = {
   baseUrl: "", model: "", apiKey: "", visionModel: "", visionBaseUrl: "", visionApiKey: "",
 };
+export const ZHIPU_VISION_PRESET = {
+  visionModel: "glm-4v-flash",
+  visionBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
+} as const;
+
+export function visionOrigin(url?: string) {
+  const trimmed = url?.trim();
+  if (!trimmed) return "";
+  try {
+    return new URL(trimmed).origin.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+export function effectiveVisionOrigin(config: Pick<UserAiConfig, "baseUrl" | "visionBaseUrl">) {
+  return visionOrigin(config.visionBaseUrl) || visionOrigin(config.baseUrl);
+}
+
+export function updateVisionBaseUrlConfig(
+  config: UserAiConfig,
+  nextVisionBaseUrl: string,
+  boundOrigin = config.visionApiKey?.trim() ? effectiveVisionOrigin(config) : "",
+) {
+  const nextOrigin = visionOrigin(nextVisionBaseUrl);
+  const targetOrigin = nextOrigin || (!nextVisionBaseUrl.trim() ? visionOrigin(config.baseUrl) : "");
+  const clearedKey = Boolean(config.visionApiKey?.trim()) && Boolean(boundOrigin) && Boolean(targetOrigin) && targetOrigin !== boundOrigin;
+  return {
+    config: {
+      ...config,
+      visionBaseUrl: nextVisionBaseUrl,
+      ...(clearedKey && { visionApiKey: "" }),
+    },
+    boundOrigin: nextOrigin ? nextOrigin : (!nextVisionBaseUrl.trim() ? "" : boundOrigin),
+    clearedKey,
+  };
+}
+
+export function applyZhipuVisionPresetConfig(
+  config: UserAiConfig,
+  boundOrigin = config.visionApiKey?.trim() ? effectiveVisionOrigin(config) : "",
+) {
+  const updated = updateVisionBaseUrlConfig(config, ZHIPU_VISION_PRESET.visionBaseUrl, boundOrigin);
+  return {
+    ...updated,
+    config: {
+      ...updated.config,
+      visionModel: ZHIPU_VISION_PRESET.visionModel,
+    },
+  };
+}
 
 export function getUserAiConfig(): UserAiConfig {
   if (typeof window === "undefined") return emptyUserAiConfig;

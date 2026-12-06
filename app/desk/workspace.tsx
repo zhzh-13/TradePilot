@@ -9,7 +9,7 @@ import { ReviewCards } from "@/components/review-card";
 import { ZhihuResults } from "@/components/zhihu-results";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { customerCopyIssue, deskStrategies, matchingApproval, routeOptions, type FirstShipmentApproval } from "@/lib/desk-business";
-import { insertEnglishSnippet, readDeskSession, writeDeskSession, type AnalysisResult, type ReplyDraft } from "@/lib/desk-draft";
+import { insertEnglishSnippet, readDeskSession, writeDeskSession, type AnalysisResult, type DraftSource, type ReplyDraft } from "@/lib/desk-draft";
 import { createOrder, inquiryScenes, matchingReviews } from "@/lib/fulfillment";
 import { addOrder, listExternalRoutes, listOrders, useLocalAssets } from "@/lib/local-store";
 import type { AiInsights, ReplyTone } from "@/lib/llm";
@@ -61,6 +61,17 @@ const attachmentStatusLabels: Record<AttachmentStatus, string> = {
   selected: "待解析", parsed: "已解析", partial: "部分解析", needs_manual_text: "待补读", rejected: "未通过",
 };
 const scoreLabels = { completeness: "货况完整度", timing: "时效可行性", intent: "客户意向", compliance: "合规准备度" };
+
+function DraftLanguageBadge({ source, reason }: { source?: DraftSource; reason?: string }) {
+  if (source === "ai") return <Badge tone="accent">AI 生成</Badge>;
+  if (source === "rule_fallback") {
+    return <>
+      <Badge tone="warning" title={reason}>规则回退</Badge>
+      {reason && <span className={styles.draftReason}>回退原因：{reason}</span>}
+    </>;
+  }
+  return <Badge tone="neutral">本地规则</Badge>;
+}
 
 function Diagnosis({ insights }: { insights: AiInsights }) {
   return <section className={styles.diagnosis} aria-label="AI 询盘成单诊断卡">
@@ -352,7 +363,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
                 onChange={(event) => { addAttachments([...event.target.files ?? []]); event.currentTarget.value = ""; }} />
               <Button type="button" variant="secondary" size="sm" disabled={analyzing || attachments.length >= 3}
                 onClick={() => attachmentInput.current?.click()}><Paperclip size={14} aria-hidden="true" />选择附件</Button>
-              <small className="muted">也可拖入 PDF、PNG、JPEG、WebP、TXT 或 EML。文本每份 2 MB，其余每份 5 MB。</small>
+              <small className="muted">也可拖入 PDF（文字型直接提取，纯扫描件显示「待补读」并保留手工补录）、PNG、JPEG、WebP（可配视觉模型转写）、TXT 或 EML。文本每份 2 MB，其余每份 5 MB。</small>
               {attachments.map(({ id, file, result: attachment, manualText }) => {
                 const status = attachment?.status ?? "selected";
                 const canSupplement = status === "needs_manual_text" || status === "partial" || attachment?.source === "manual";
@@ -392,19 +403,34 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
         <Card>
           <div className={`panel-heading ${styles.draftHeading}`} data-tour-target="desk-reply">
             <h2 ref={draftHeading} tabIndex={-1}><Send size={17} />双语回复草稿</h2>
-            {result?.draft_source === "ai" && <Badge tone="accent">AI 生成草稿</Badge>}
-            {result?.draft_source === "rule_fallback" && <Badge tone="warning" title={result.draft_fallback_reason}>规则模板兜底（校验回退）</Badge>}
-            {result?.draft_source === "local" && <Badge tone="neutral">本地规则草稿</Badge>}
+            {result && (() => {
+              const enSource = result.draft_sources?.en ?? result.draft_source;
+              const zhSource = result.draft_sources?.zh ?? result.draft_source;
+              if (enSource === "ai" && zhSource === "ai") return <Badge tone="accent">AI 生成草稿</Badge>;
+              if (enSource === "ai" || zhSource === "ai") {
+                return <Badge tone="warning" title={result.draft_fallback_reasons?.en ?? result.draft_fallback_reasons?.zh}>部分规则兜底</Badge>;
+              }
+              if (enSource === "rule_fallback" || result.draft_source === "rule_fallback") {
+                return <Badge tone="warning" title={result.draft_fallback_reason}>规则模板兜底（校验回退）</Badge>;
+              }
+              return <Badge tone="neutral">本地规则草稿</Badge>;
+            })()}
           </div>
           {draft ? <div className={styles.editor}>
-            <label htmlFor="reply-en">英文回复</label>
+            <div className={styles.draftLangRow}>
+              <label htmlFor="reply-en">英文回复</label>
+              {result && <DraftLanguageBadge source={result.draft_sources?.en ?? result.draft_source} reason={result.draft_fallback_reasons?.en} />}
+            </div>
             <Textarea id="reply-en" lang="en" rows={10} value={draft.en} ref={englishDraft} disabled={analyzing} onCopy={guardManualCopy}
               onChange={(event) => { draftVersion.current++; setDraft({ ...draft, en: event.target.value }); setCopyStatus(""); }} />
             <Button variant="secondary" size="sm" onClick={copyEnglish} disabled={analyzing || !draft.en.trim()}>
               <Copy size={14} />复制英文回复
             </Button>
             {copyStatus && <p className="muted" role="status">{copyStatus}</p>}
-            <label htmlFor="reply-zh">中文回复</label>
+            <div className={styles.draftLangRow}>
+              <label htmlFor="reply-zh">中文回复</label>
+              {result && <DraftLanguageBadge source={result.draft_sources?.zh ?? result.draft_source} reason={result.draft_fallback_reasons?.zh} />}
+            </div>
             <Textarea id="reply-zh" lang="zh-CN" rows={8} value={draft.zh} disabled={analyzing} onCopy={guardManualCopy}
               onChange={(event) => { draftVersion.current++; setDraft({ ...draft, zh: event.target.value }); }} />
           </div> : <p className="section-body muted">解析询盘后生成回复。</p>}

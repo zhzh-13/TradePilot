@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PlugZap, Save, Settings2, Trash2 } from "lucide-react";
-import { emptyUserAiConfig, getUserAiConfig, getUserAiHeaders, saveUserAiConfig, subscribeUserAiConfig, type UserAiConfig } from "@/lib/client-ai";
+import {
+  applyZhipuVisionPresetConfig, effectiveVisionOrigin, emptyUserAiConfig, getUserAiConfig, getUserAiHeaders,
+  saveUserAiConfig, subscribeUserAiConfig, updateVisionBaseUrlConfig, visionOrigin, type UserAiConfig,
+} from "@/lib/client-ai";
 import { Button, Dialog, Input } from "@/components/ui";
 import { MascotBadge } from "@/components/mascot-badge";
 
@@ -22,6 +25,7 @@ export function ApiSettings() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [provider, setProvider] = useState("自定义");
+  const visionKeyOrigin = useRef("");
 
   useEffect(() => {
     const sync = () => setHasKey(Boolean(getUserAiConfig().apiKey.trim()));
@@ -32,14 +36,44 @@ export function ApiSettings() {
   function openSettings() {
     const saved = getUserAiConfig();
     setConfig(saved);
+    visionKeyOrigin.current = saved.visionApiKey?.trim() ? effectiveVisionOrigin(saved) : "";
     setProvider(PROVIDERS.find(([, baseUrl, model]) => baseUrl === saved.baseUrl && model === saved.model)?.[0] ?? "自定义");
     setStatus("");
     setOpen(true);
   }
 
   function update(field: keyof UserAiConfig, value: string) {
-    setConfig((current) => ({ ...current, [field]: value }));
-    if (field !== "apiKey") setProvider("自定义");
+    if (field === "visionBaseUrl") {
+      const updated = updateVisionBaseUrlConfig(config, value, visionKeyOrigin.current);
+      visionKeyOrigin.current = updated.boundOrigin;
+      setConfig(updated.config);
+      if (updated.clearedKey) setStatus("视觉服务地址已切换域名，已清除旧视觉 API Key，请重新填写并保存。");
+      return;
+    }
+    if (field === "visionApiKey") {
+      if (value.trim()) {
+        const origin = visionOrigin(config.visionBaseUrl);
+        if (origin) visionKeyOrigin.current = origin;
+      } else {
+        visionKeyOrigin.current = "";
+      }
+      setConfig({ ...config, visionApiKey: value });
+      return;
+    }
+    if (field === "baseUrl") {
+      setProvider("自定义");
+      const nextOrigin = visionOrigin(value);
+      const clearVisionKey = !config.visionBaseUrl?.trim() && Boolean(config.visionApiKey?.trim())
+        && Boolean(visionKeyOrigin.current) && Boolean(nextOrigin) && nextOrigin !== visionKeyOrigin.current;
+      if (clearVisionKey) {
+        visionKeyOrigin.current = nextOrigin;
+        setStatus("服务商域名已切换，已清除旧视觉 API Key。");
+      }
+      setConfig({ ...config, baseUrl: value, ...(clearVisionKey && { visionApiKey: "" }) });
+      return;
+    }
+    setConfig({ ...config, [field]: value });
+    if (field !== "apiKey" && field !== "visionModel") setProvider("自定义");
   }
 
   function selectProvider(name: string) {
@@ -47,7 +81,11 @@ export function ApiSettings() {
     if (!selected) return;
     const [, baseUrl, model] = selected;
     setProvider(name);
-    setConfig((current) => ({ ...current, baseUrl, model, visionModel: "" }));
+    const nextOrigin = visionOrigin(baseUrl);
+    const clearVisionKey = !config.visionBaseUrl?.trim() && Boolean(config.visionApiKey?.trim())
+      && Boolean(visionKeyOrigin.current) && Boolean(nextOrigin) && nextOrigin !== visionKeyOrigin.current;
+    if (clearVisionKey) visionKeyOrigin.current = "";
+    setConfig({ ...config, baseUrl, model, visionModel: "", ...(clearVisionKey && { visionApiKey: "" }) });
   }
 
   async function testConnection() {
@@ -81,6 +119,10 @@ export function ApiSettings() {
       visionBaseUrl: config.visionBaseUrl?.trim() ?? "",
       visionApiKey: config.visionApiKey?.trim() ?? "",
     };
+    const nextEffective = effectiveVisionOrigin(next);
+    const originChanged = Boolean(next.visionApiKey) && Boolean(visionKeyOrigin.current)
+      && nextEffective !== visionKeyOrigin.current;
+    if (originChanged) next.visionApiKey = "";
     if (!next.baseUrl || !next.model || !next.apiKey) {
       setStatus(`请填写${!next.baseUrl ? " Base URL" : !next.model ? " Model" : " API Key"}。`);
       return;
@@ -88,25 +130,29 @@ export function ApiSettings() {
     try {
       saveUserAiConfig(next);
       setConfig(next);
-      setStatus("已保存自带配置。");
+      visionKeyOrigin.current = next.visionApiKey ? nextEffective : "";
+      setStatus(originChanged
+        ? "已保存配置；检测到视觉服务商域名已切换，已自动清除旧视觉 Key。"
+        : "已保存自带配置。");
     } catch {
       setStatus("浏览器未允许保存 API 设置。");
     }
   }
 
   function applyZhipuVisionPreset() {
-    setConfig((current) => ({
-      ...current,
-      visionModel: "glm-4v-flash",
-      visionBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
-    }));
-    setStatus("已填入智谱免费视觉预设（glm-4v-flash），再粘贴智谱 API Key 并点保存生效即可解析图片。");
+    const updated = applyZhipuVisionPresetConfig(config, visionKeyOrigin.current);
+    visionKeyOrigin.current = updated.boundOrigin;
+    setConfig(updated.config);
+    setStatus(updated.clearedKey
+      ? "已填入智谱免费视觉预设（glm-4v-flash）并清除原服务商视觉 Key，请粘贴智谱 API Key 后保存生效。"
+      : "已填入智谱免费视觉预设（glm-4v-flash），再粘贴智谱 API Key 并点保存生效即可解析图片。");
   }
 
   function clear() {
     try {
       saveUserAiConfig(null);
       setConfig(emptyUserAiConfig);
+      visionKeyOrigin.current = "";
       setProvider("自定义");
       setStatus("已清除，恢复默认服务端配置。");
     } catch {
@@ -138,14 +184,14 @@ export function ApiSettings() {
         <Input id="api-base-url" value={config.baseUrl} onChange={(event) => update("baseUrl", event.target.value)} placeholder="https://api.example.com/v1" autoComplete="url" />
         <label htmlFor="api-model">Model</label>
         <Input id="api-model" value={config.model} onChange={(event) => update("model", event.target.value)} placeholder="model-name" />
-        <label htmlFor="api-vision-model">视觉模型（可选，用于图片/扫描件）</label>
-        <Input id="api-vision-model" value={config.visionModel ?? ""} onChange={(event) => update("visionModel", event.target.value)} placeholder="如 qwen-vl-plus / glm-4v-flash / gpt-4o-mini（DeepSeek 为纯文本模型）" />
+        <label htmlFor="api-vision-model">视觉模型（可选，用于图片附件）</label>
+        <Input id="api-vision-model" value={config.visionModel ?? ""} onChange={(event) => update("visionModel", event.target.value)} placeholder="如 qwen-vl-plus / glm-4v-flash / gpt-4o-mini（纯扫描 PDF 请手工补录）" />
         <label htmlFor="api-key">API Key</label>
         <Input id="api-key" type="password" value={config.apiKey} onChange={(event) => update("apiKey", event.target.value)} placeholder="sk-..." autoComplete="off" />
         <label htmlFor="api-vision-base-url">独立视觉 Base URL（主模型为 DeepSeek 等纯文本时可选）</label>
-        <Input id="api-vision-base-url" value={config.visionBaseUrl ?? ""} onChange={(event) => setConfig((current) => ({ ...current, visionBaseUrl: event.target.value }))} placeholder="留空复用主服务商；如 https://open.bigmodel.cn/api/paas/v4" autoComplete="url" />
+        <Input id="api-vision-base-url" value={config.visionBaseUrl ?? ""} onChange={(event) => update("visionBaseUrl", event.target.value)} placeholder="留空复用主服务商；如 https://open.bigmodel.cn/api/paas/v4" autoComplete="url" />
         <label htmlFor="api-vision-key">独立视觉 API Key（跨服务商时填写）</label>
-        <Input id="api-vision-key" type="password" value={config.visionApiKey ?? ""} onChange={(event) => setConfig((current) => ({ ...current, visionApiKey: event.target.value }))} placeholder="留空复用主 Key；填对应视觉服务商 Key" autoComplete="off" />
+        <Input id="api-vision-key" type="password" value={config.visionApiKey ?? ""} onChange={(event) => update("visionApiKey", event.target.value)} placeholder="留空复用主 Key；填对应视觉服务商 Key" autoComplete="off" />
       </div>
       <div className="api-settings-actions">
         <Button variant="secondary" size="sm" disabled={busy} onClick={testConnection}><PlugZap size={14} />测试连接</Button>

@@ -5,11 +5,14 @@ import type { FirstShipmentApproval } from "./desk-business";
 import type { AiInsights, ReplyTone } from "./llm";
 import type { AttachmentResult } from "./attachment-extract";
 
+export type DraftSource = "ai" | "rule_fallback" | "local";
 export type ReplyDraft = ReturnType<typeof draftInquiryReply>;
 export type AnalysisResult = {
   mode: RunMode; analysis: InquiryAnalysis; risk: RiskCheck; draft: ReplyDraft;
-  draft_source?: "ai" | "rule_fallback" | "local";
+  draft_source?: DraftSource;
+  draft_sources?: { en: DraftSource; zh: DraftSource };
   draft_fallback_reason?: string;
+  draft_fallback_reasons?: { en?: string; zh?: string };
   ai_insights?: AiInsights | null; attachment_results?: AttachmentResult[];
 };
 type DeskSession = {

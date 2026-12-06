@@ -133,18 +133,36 @@ test("model drafts retain reproducible IST and DEL calculations and mirror custo
 });
 
 test("LLM-first retains both drafts for packing and transport warnings and allows reasoning and date proposals", async t => {
-  const texts = [
-    [istPacking, "packing_mismatch"],
-    ["Please quote air freight from SZX to DXB.\nPacking List:\nOcean freight shipment. 20 cartons, 150 kg.", "transport_conflict"],
-    ["Please quote ocean freight from Shanghai to Los Angeles. Total: 1 carton, 20 kg, 20 CBM.", "packing_confirmation"],
+  const cases = [
+    [
+      istPacking,
+      "packing_mismatch",
+      "The difference is 5 pallets, or 44%. The first two lines total 10 pallets and 15.83 cbm. I suggest checking December 10 as a possible option and allowing 3-5 days for booking.",
+      "相差 5 托，约 44%。前两行合计 10 托、15.83 cbm。建议提前 3-5 天准备订舱，预留 2-3 个工作日，可参考 HS 8504 并核实归类。",
+    ],
+    [
+      "Please quote air freight from SZX to DXB.\nPacking List:\nOcean freight shipment. 20 cartons, 150 kg.",
+      "transport_conflict",
+      "Please confirm whether to ship the 20 cartons (150 kg gross, averaging 7.5 kg per carton) by air or ocean. I suggest checking December 10 and allowing 3-5 days.",
+      "请确认这批 20 箱、总毛重 150 kg（平均每箱 7.5 kg）货物走空运还是海运。建议预留 2-3 个工作日准备。",
+    ],
+    [
+      "Please quote ocean freight from Shanghai to Los Angeles. Total: 1 carton, 20 kg, 20 CBM.",
+      "packing_confirmation",
+      "Please double-check the packing totals of 1 carton, 20 kg, and 20 cbm (about 3340 kg if estimated at 1:167). Allow 3-5 days for confirmation.",
+      "请复核 1 箱、20 kg 却有 20 cbm 的货况数据（按 1:167 折算约 3340 kg），建议参考 HS 8504 并预留 2-3 个工作日。",
+    ],
   ] as const;
-  const en = "The difference is 5 pallets, or 44%. The first two lines total 10 pallets and 15.83 cbm. I suggest checking December 10 as a possible option and allowing 3-5 days for booking.";
-  const zh = "相差 5 托，约 44%。前两行合计 10 托、15.83 cbm。建议提前 3-5 天准备订舱，预留 2-3 个工作日，可参考 HS 8504 并核实归类。";
-  const ask = mockDeskDraft(t, () => ({ draft_en: en, draft_zh: zh, pieces: "invalid structured field" }));
-  for (const [text, warning] of texts) {
+  const ask = mockDeskDraft(t, text => {
+    const normalized = text.replace(/\s+/g, " ");
+    const item = cases.find(([source]) => normalized.includes(source.replace(/\s+/g, " ")));
+    return item ? { draft_en: item[2], draft_zh: item[3], pieces: "invalid structured field" } : {};
+  });
+  for (const [text, warning, en, zh] of cases) {
     const result = await ask(text);
     assert.ok(result.analysis.warnings.some(({ code }) => code === warning), warning);
     assert.equal(result.draft_source, "ai", warning);
+    assert.deepEqual(result.draft_sources, { en: "ai", zh: "ai" }, warning);
     assert.ok(result.draft.en.includes(en), result.draft.en);
     assert.ok(result.draft.zh.includes(zh), result.draft.zh);
   }
@@ -163,12 +181,17 @@ test("LLM-first keeps the safe language and falls back only for missing text or 
     drafts = { draft_en: unsafe, draft_zh: safeZh };
     const result = await ask(text);
     assert.equal(result.draft_source, "ai", unsafe);
+    assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "ai" }, unsafe);
+    assert.ok(result.draft_fallback_reasons?.en, unsafe);
+    assert.equal(result.draft_fallback_reasons?.zh, undefined, unsafe);
     assert.equal(result.draft_fallback_reason, undefined, unsafe);
     assert.equal(result.draft.en, fallback.en, unsafe);
     assert.ok(result.draft.zh.includes(safeZh), unsafe);
   }
   drafts = { draft_en: safeEn, draft_zh: "审批内码 APP-66。", ai_insights: { cost_floor: "123" }, unknown: "supplier_code" };
   const reversed = await ask(text);
+  assert.deepEqual(reversed.draft_sources, { en: "ai", zh: "rule_fallback" });
+  assert.ok(reversed.draft_fallback_reasons?.zh);
   assert.ok(reversed.draft.en.includes(safeEn));
   assert.equal(reversed.draft.zh, fallback.zh);
   for (const [unsafe, reason, source = text] of [
@@ -181,10 +204,53 @@ test("LLM-first keeps the safe language and falls back only for missing text or 
     drafts = { draft_en: unsafe };
     const result = await ask(source);
     assert.equal(result.draft_source, "rule_fallback", unsafe);
+    assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "rule_fallback" }, unsafe);
     assert.deepEqual(result.draft, draftInquiryReply(analyzeLocally({ body: source })));
     assert.match(result.draft_fallback_reason ?? "", reason);
     assert.ok(!result.draft.en.includes(unsafe));
   }
+});
+
+test("structured fields require matching units or terminal evidence before merging", async t => {
+  const source = "12 cartons";
+  const ask = mockDeskDraft(t, () => ({
+    pieces: { value: 12, evidence_text: source },
+    gross_weight: { value: { amount: 12, unit: "kg" }, evidence_text: source },
+    volume: { value: { amount: 12, unit: "cbm" }, evidence_text: source },
+    dimensions: { value: { length: 12, width: 12, height: 12, unit: "cm" }, evidence_text: source },
+    pol: { value: "SZX", evidence_text: source },
+    pod: { value: ["LAX"], evidence_text: source },
+  }));
+  const { analysis } = await ask(source);
+  assert.equal(analysis.pieces?.value, 12);
+  assert.equal(analysis.gross_weight, null);
+  assert.equal(analysis.volume, null);
+  assert.equal(analysis.dimensions, null);
+  assert.equal(analysis.pol, null);
+  assert.equal(analysis.pod, null);
+  assert.ok(analysis.missing_fields.includes("总毛重及单位"));
+  assert.ok(analysis.missing_fields.includes("起运港／机场"));
+  assert.ok(analysis.missing_fields.includes("目的港／机场"));
+});
+
+test("per-language draft cargo check rejects 999 kg in English while preserving verified Chinese conversion", async t => {
+  const source = "Please quote air freight from SZX to LAX, 50 kg.";
+  const zh = "您好，已记录深圳 SZX 至洛杉矶 LAX 的 50 kg（约合 110.23 lb、0.05 吨）货物，我们会尽快核查运价与舱位。";
+  const ask = mockDeskDraft(t, () => ({
+    draft_en: "Thank you for your inquiry from SZX to LAX. We noted 999 kg gross.",
+    draft_zh: zh,
+  }));
+  const fallback = draftInquiryReply(analyzeLocally({ body: source }));
+  const result = await ask(source);
+  assert.equal(result.mode, "live");
+  assert.equal(result.draft_source, "ai");
+  assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "ai" });
+  assert.match(result.draft_fallback_reasons?.en ?? "", /货况数字/);
+  assert.equal(result.draft_fallback_reasons?.zh, undefined);
+  assert.equal(result.draft_fallback_reason, undefined);
+  assert.equal(result.draft.en, fallback.en);
+  assert.doesNotMatch(result.draft.en, /999\s*kg/);
+  assert.ok(result.draft.zh.includes(zh));
 });
 
 const almatyInquiry = [
@@ -596,16 +662,20 @@ test("reply policy keeps B's contract compatible and limits model priority to qu
 const dubaiInquiry = "Please quote air-freight / courier from China to Dubai.\r\nCollection Address:\r\nKUNSHAN CITY\r\nNON STACKABLE";
 const moldsInquiry = "Commodity : Molds\nWeight : 200 kg\nTerm:EXW\nPick up address:\n160 cm x100cm x100 cm\ncargo stackable\nAOD: Cai\nT.T / ROUTING VESSEL";
 
-function mockDeskDraft(t: TestContext, output: () => Record<string, unknown>) {
+function mockDeskDraft(t: TestContext, output: (userText: string) => Record<string, unknown>) {
   const previousKey = process.env.OPENAI_API_KEY;
   process.env.OPENAI_API_KEY = "synthetic-llm-first-key";
   t.after(() => {
     if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previousKey;
   });
-  t.mock.method(globalThis, "fetch", async () => Response.json({
-    choices: [{ finish_reason: "stop", message: { content: JSON.stringify(output()) } }],
-  }));
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    const userText = String(body.messages?.[1]?.content ?? "");
+    return Response.json({
+      choices: [{ finish_reason: "stop", message: { content: JSON.stringify(output(userText)) } }],
+    });
+  });
   return (text: string) => postInquiry(text, "192.0.2." + nextMockIp++);
 }
 
@@ -984,15 +1054,22 @@ test("M4 model timeout, invalid output and ungrounded candidates return the same
     request.signal?.throwIfAborted();
     throw new Error("Expected the signal to time out");
   });
-  assert.deepEqual(await postInquiry(moldsInquiry), { ...local, draft_source: "rule_fallback", draft_fallback_reason: "AI 服务连接超时。" });
+  assert.deepEqual(await postInquiry(moldsInquiry), {
+    ...local,
+    draft_source: "rule_fallback",
+    draft_sources: { en: "rule_fallback", zh: "rule_fallback" },
+    draft_fallback_reason: "AI 服务连接超时。",
+    draft_fallback_reasons: { en: "AI 服务连接超时。", zh: "AI 服务连接超时。" },
+  });
   assert.equal(fetch.mock.callCount(), 1);
   timeout.mock.restore();
   for (const modelOutput of [" ", '{"stackable":true}', '{"destination_location":{"value":"CAI","evidence_text":"AOD: Cai"}}']) {
     fetch.mock.mockImplementation(async () => Response.json({ choices: [{ message: { content: modelOutput } }] }));
     const result = await postInquiry(moldsInquiry);
     assert.match(result.draft_fallback_reason ?? "", /JSON|草稿/);
-    const { draft_fallback_reason, ...fields } = result;
-    assert.deepEqual(fields, { ...local, draft_source: "rule_fallback" });
+    const { draft_fallback_reason, draft_fallback_reasons, ...fields } = result;
+    assert.ok(draft_fallback_reasons?.en && draft_fallback_reasons?.zh);
+    assert.deepEqual(fields, { ...local, draft_source: "rule_fallback", draft_sources: { en: "rule_fallback", zh: "rule_fallback" } });
   }
 });
 
@@ -1027,7 +1104,13 @@ test("M4 rejects upstream JSON above the byte limit even with multibyte text", a
     choices: [{ message: { content: '{"reply_priority":"shipment"}' } }],
   }));
   process.env.OPENAI_API_KEY = "fixture-deepseek-key";
-  assert.deepEqual(await postInquiry(moldsInquiry), { ...local, draft_source: "rule_fallback", draft_fallback_reason: "AI 服务连接失败。" });
+  assert.deepEqual(await postInquiry(moldsInquiry), {
+    ...local,
+    draft_source: "rule_fallback",
+    draft_sources: { en: "rule_fallback", zh: "rule_fallback" },
+    draft_fallback_reason: "AI 服务连接失败。",
+    draft_fallback_reasons: { en: "AI 服务连接失败。", zh: "AI 服务连接失败。" },
+  });
 });
 
 test("M4 real-world inquiries extract abbreviations, split company headers, total lines and pallet groups without US leakage", async () => {
