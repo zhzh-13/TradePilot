@@ -4,13 +4,25 @@
 
 **TradePilot 贸航**面向美线海空运货代。从邮件和附件提取货况，保留原文证据，按缺项生成中英双语回复。业务员还能在沙盘练习报价与订舱，在履约时间线按实际凭据更新客户进度。
 
-知乎黑客松 S3「AI × 出海」参赛作品。
+知乎黑客松 S3「AI × 出海」参赛作品 · 1.0.0
 
-[公网体验](https://tradepilot-m1-356863-8-1545184728.sh.run.tcloudbase.com/) · [知乎 AI Works 项目页](https://www.zhihu.com/project/detail/90744)
+[公网体验](https://tradepilot-m1-356863-8-1545184728.sh.run.tcloudbase.com/) · [知乎 AI Works 项目页](https://www.zhihu.com/project/detail/90744) · [大赛作品与演示视频](https://www.zhihu.com/hackathon/project/174?activity_code=zhihu_hackathon_2026_p3)
 
-![TradePilot 询盘工作台实拍，显示合成询盘、解析字段与计费重](./docs/preview-desk.png)
+![TradePilot 1.0.0 公网首页，展示盐田至洛杉矶航线、四个工作台入口和 3D Docky](./docs/screenshots/01_home_3d_globe_docky.png)
 
-截图使用合成询盘和本地规则。附件解析和 3D Docky 可按下方步骤在本地体验。
+## 四个工作台
+
+| [询盘工作台](https://tradepilot-m1-356863-8-1545184728.sh.run.tcloudbase.com/desk) | [出海实战沙盘](https://tradepilot-m1-356863-8-1545184728.sh.run.tcloudbase.com/simulator) |
+| --- | --- |
+| ![询盘工作台展示附件上传、字段证据、双语草稿和航线对比](./docs/screenshots/02_desk_inquiry_ai_diagnosis.png) | ![六关实战沙盘展示买家对话和 Docky 双语提示](./docs/screenshots/03_simulator_bilingual_docky_guide.png) |
+| 解析邮件和箱单，核对件重尺、贸易条款与运输冲突。查看 AI 成单诊断，按缺项生成双语回复，并采纳知乎经验。 | 和 AI 买家练习澄清、议价及订舱委托。尝试提前承诺舱位，查看拦截原因、双语改写和复盘。 |
+
+| [知识与外部资源库](https://tradepilot-m1-356863-8-1545184728.sh.run.tcloudbase.com/hub) | [履约时间线](https://tradepilot-m1-356863-8-1545184728.sh.run.tcloudbase.com/timeline) |
+| --- | --- |
+| ![资源库展示脱敏示例指导价和航线时效对比](./docs/screenshots/04_hub_routes_desensitized.png) | ![履约时间线展示七个节点、实际偏差和双语对客播报](./docs/screenshots/05_timeline_tracking_docky.png) |
+| 对比航线时效、查知识卡与知乎原帖。用 AI 从同行报价预填外采表单，人工核对后保存，可回到询盘重新匹配。 | 载入演示订单，登记带凭据的实际节点。生成双语对客播报，再把本票经验整理成复盘知识卡。 |
+
+以上为 1.0.0 公网实拍，使用内置演示询盘、示例指导价和演示订单。四个工作台支持首访导览，随时可以从页头「使用指引」重开。3D Docky 在首页及四个工作台提供场景提示，模型不可用时会显示预设建议。
 
 ## 从一封询盘体验
 
@@ -26,17 +38,6 @@ Each carton: 60 × 40 × 40 cm. Non-stackable.
 ```
 
 在「字段与证据」中可以核对 **8 箱、96 kg 毛重和 128 kg 计费重**。回复草稿会补问起运机场、货好日及货物属性。在同一标签页进入知识与资源库，可以查知乎经验，并把合适的话术采纳到刚才的英文草稿。
-
-## 四个工作台
-
-| 入口 | 一次能完成的操作 |
-| --- | --- |
-| 询盘工作台 `/desk` | 从邮件和箱单核对路线、件重尺、堆叠和服务要求，对照原文处理改单、并列方案和运输方式冲突，再生成双语回复。配置模型后可查看成单诊断并将知乎经验融入草稿。 |
-| 出海实战沙盘 `/simulator` | 演练盐田至洛杉矶首票业务。例如，先试着承诺一个尚未确认的舱位，查看拦截原因和改写建议，再继续谈判并查看复盘。 |
-| 知识与资源库 `/hub` | 查航线、对比外部资源、看知乎原帖。可让 AI 从同行报价预填表单，核对后再保存。 |
-| 履约时间线 `/timeline` | 载入订舱演示单，登记一个带凭据的实际节点，再点「生成双语播报」，核对话术是否与已登记的节点一致。 |
-
-四个工作台首次打开时提供操作导览，可跳过或从页头「使用指引」重开。3D 桌宠 Docky 在首页和四个工作台提供场景提示，模型不可用时仍会给出预设建议。
 
 ## AI 与业务规则如何分工
 
@@ -69,7 +70,7 @@ npm run dev
 
 ### 自带 API Key（BYOK）
 
-在顶栏「API 设置」选择 DeepSeek、OpenAI、通义千问、智谱 GLM、Moonshot 或自定义厂商，填写 HTTPS API Base URL、Model 和 API Key，再测试连接。图片解析可另填同一厂商支持的视觉模型。配置保存在当前浏览器，可从「API 设置」清除。
+在顶栏「API 设置」选择 DeepSeek、OpenAI、通义千问、智谱 GLM、Moonshot 或自定义厂商，填写 HTTPS API Base URL、Model 和 API Key，再测试连接。图片可使用主供应商支持的视觉模型，也可单独填写视觉服务地址和凭据。配置保存在当前浏览器，可从「API 设置」清除。
 
 ### 服务端配置
 
