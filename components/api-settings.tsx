@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { PlugZap, Save, Settings2, Trash2 } from "lucide-react";
 import {
   applyZhipuVisionPresetConfig, effectiveVisionOrigin, emptyUserAiConfig, getUserAiConfig, getUserAiHeaders,
-  saveUserAiConfig, subscribeUserAiConfig, updateVisionBaseUrlConfig, visionOrigin, type UserAiConfig,
+  saveUserAiConfig, subscribeUserAiConfig, updateTextBaseUrlConfig, updateVisionBaseUrlConfig, visionOrigin, type UserAiConfig,
 } from "@/lib/client-ai";
 import { Button, Dialog, Input } from "@/components/ui";
 import { MascotBadge } from "@/components/mascot-badge";
@@ -25,6 +25,7 @@ export function ApiSettings() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [provider, setProvider] = useState("自定义");
+  const textKeyOrigin = useRef("");
   const visionKeyOrigin = useRef("");
 
   useEffect(() => {
@@ -36,10 +37,30 @@ export function ApiSettings() {
   function openSettings() {
     const saved = getUserAiConfig();
     setConfig(saved);
+    textKeyOrigin.current = visionOrigin(saved.baseUrl);
     visionKeyOrigin.current = saved.visionApiKey?.trim() ? effectiveVisionOrigin(saved) : "";
     setProvider(PROVIDERS.find(([, baseUrl, model]) => baseUrl === saved.baseUrl && model === saved.model)?.[0] ?? "自定义");
     setStatus("");
     setOpen(true);
+  }
+
+  function changeTextBaseUrl(baseUrl: string, presetModel?: string) {
+    const updated = updateTextBaseUrlConfig(config, baseUrl, textKeyOrigin.current);
+    textKeyOrigin.current = updated.boundOrigin;
+    const nextOrigin = visionOrigin(baseUrl);
+    const clearVisionKey = !config.visionBaseUrl?.trim() && Boolean(config.visionApiKey?.trim())
+      && Boolean(visionKeyOrigin.current) && Boolean(nextOrigin) && nextOrigin !== visionKeyOrigin.current;
+    if (clearVisionKey) visionKeyOrigin.current = nextOrigin;
+    setConfig({
+      ...updated.config,
+      ...(presetModel !== undefined && {
+        model: presetModel,
+        ...(config.visionBaseUrl?.trim() ? {} : { visionModel: "" }),
+      }),
+      ...(clearVisionKey && { visionApiKey: "" }),
+    });
+    const cleared = [updated.clearedKey && "文本", clearVisionKey && "视觉"].filter(Boolean).join("和");
+    if (cleared) setStatus("服务商地址已切换，已清除旧" + cleared + " API Key，请重新填写。");
   }
 
   function update(field: keyof UserAiConfig, value: string) {
@@ -52,7 +73,7 @@ export function ApiSettings() {
     }
     if (field === "visionApiKey") {
       if (value.trim()) {
-        const origin = visionOrigin(config.visionBaseUrl);
+        const origin = effectiveVisionOrigin(config);
         if (origin) visionKeyOrigin.current = origin;
       } else {
         visionKeyOrigin.current = "";
@@ -62,16 +83,10 @@ export function ApiSettings() {
     }
     if (field === "baseUrl") {
       setProvider("自定义");
-      const nextOrigin = visionOrigin(value);
-      const clearVisionKey = !config.visionBaseUrl?.trim() && Boolean(config.visionApiKey?.trim())
-        && Boolean(visionKeyOrigin.current) && Boolean(nextOrigin) && nextOrigin !== visionKeyOrigin.current;
-      if (clearVisionKey) {
-        visionKeyOrigin.current = nextOrigin;
-        setStatus("服务商域名已切换，已清除旧视觉 API Key。");
-      }
-      setConfig({ ...config, baseUrl: value, ...(clearVisionKey && { visionApiKey: "" }) });
+      changeTextBaseUrl(value);
       return;
     }
+    if (field === "apiKey") textKeyOrigin.current = visionOrigin(config.baseUrl) || textKeyOrigin.current;
     setConfig({ ...config, [field]: value });
     if (field !== "apiKey" && field !== "visionModel") setProvider("自定义");
   }
@@ -81,11 +96,7 @@ export function ApiSettings() {
     if (!selected) return;
     const [, baseUrl, model] = selected;
     setProvider(name);
-    const nextOrigin = visionOrigin(baseUrl);
-    const clearVisionKey = !config.visionBaseUrl?.trim() && Boolean(config.visionApiKey?.trim())
-      && Boolean(visionKeyOrigin.current) && Boolean(nextOrigin) && nextOrigin !== visionKeyOrigin.current;
-    if (clearVisionKey) visionKeyOrigin.current = "";
-    setConfig({ ...config, baseUrl, model, visionModel: "", ...(clearVisionKey && { visionApiKey: "" }) });
+    changeTextBaseUrl(baseUrl, model);
   }
 
   async function testConnection() {
@@ -127,9 +138,15 @@ export function ApiSettings() {
       setStatus(`请填写${!next.baseUrl ? " Base URL" : !next.model ? " Model" : " API Key"}。`);
       return;
     }
+    const textOrigin = visionOrigin(next.baseUrl);
+    if (!textOrigin) {
+      setStatus("请填写有效的 Base URL。");
+      return;
+    }
     try {
       saveUserAiConfig(next);
       setConfig(next);
+      textKeyOrigin.current = textOrigin;
       visionKeyOrigin.current = next.visionApiKey ? nextEffective : "";
       setStatus(originChanged
         ? "已保存配置；检测到视觉服务商域名已切换，已自动清除旧视觉 Key。"
@@ -152,6 +169,7 @@ export function ApiSettings() {
     try {
       saveUserAiConfig(null);
       setConfig(emptyUserAiConfig);
+      textKeyOrigin.current = "";
       visionKeyOrigin.current = "";
       setProvider("自定义");
       setStatus("已清除，恢复默认服务端配置。");

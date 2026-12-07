@@ -10,7 +10,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const { POST } = await jiti.import<typeof import("../app/api/analyze/attachment/route")>("../app/api/analyze/attachment/route");
 const { callAiVisionText } = await jiti.import<typeof import("../lib/ai-client")>("../lib/ai-client");
-const { applyZhipuVisionPresetConfig, emptyUserAiConfig, getUserAiHeaders, updateVisionBaseUrlConfig } =
+const { applyZhipuVisionPresetConfig, emptyUserAiConfig, getUserAiHeaders, updateTextBaseUrlConfig, updateVisionBaseUrlConfig } =
   await jiti.import<typeof import("../lib/client-ai")>("../lib/client-ai");
 
 beforeEach(() => {
@@ -361,4 +361,29 @@ test("switching vision provider domain clears old synthetic key and sends only n
   assert.equal(withoutVendorBKey.ok, false);
   assert.equal("reason" in withoutVendorBKey && withoutVendorBKey.reason, "vision_unconfigured");
   assert.equal(seenAuth.length, 0);
+});
+
+test("switching text provider clears only the text key bound to the previous origin", () => {
+  const saved = {
+    ...emptyUserAiConfig,
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-flash",
+    apiKey: "synthetic-old-text-key",
+    visionBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    visionModel: "glm-4v-flash",
+    visionApiKey: "synthetic-independent-vision-key",
+  };
+  const sameOrigin = updateTextBaseUrlConfig(saved, "https://api.deepseek.com/other");
+  assert.equal(sameOrigin.config.apiKey, saved.apiKey);
+  const partial = updateTextBaseUrlConfig(sameOrigin.config, "https://", sameOrigin.boundOrigin);
+  assert.equal(partial.boundOrigin, "https://api.deepseek.com");
+  const switched = updateTextBaseUrlConfig(partial.config, "https://api.openai.com/v1", partial.boundOrigin);
+  assert.equal(switched.clearedKey, true);
+  assert.equal(switched.config.apiKey, "");
+  assert.equal(switched.config.visionApiKey, saved.visionApiKey);
+  assert.equal(getUserAiHeaders(switched.config)["X-User-LLM-Key"], undefined);
+
+  const newConfig = { ...switched.config, model: "gpt-4o-mini", apiKey: "synthetic-new-text-key" };
+  assert.equal(getUserAiHeaders(newConfig)["X-User-LLM-Base-URL"], "https://api.openai.com/v1");
+  assert.equal(getUserAiHeaders(newConfig)["X-User-LLM-Key"], "synthetic-new-text-key");
 });
