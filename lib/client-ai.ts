@@ -32,6 +32,20 @@ export function effectiveVisionOrigin(config: Pick<UserAiConfig, "baseUrl" | "vi
   return visionOrigin(config.visionBaseUrl) || visionOrigin(config.baseUrl);
 }
 
+export function updateTextBaseUrlConfig(
+  config: UserAiConfig,
+  baseUrl: string,
+  boundOrigin = visionOrigin(config.baseUrl),
+) {
+  const nextOrigin = visionOrigin(baseUrl);
+  const clearedKey = Boolean(config.apiKey.trim() && boundOrigin && nextOrigin && nextOrigin !== boundOrigin);
+  return {
+    config: { ...config, baseUrl, apiKey: clearedKey ? "" : config.apiKey },
+    boundOrigin: nextOrigin || boundOrigin,
+    clearedKey,
+  };
+}
+
 export function updateVisionBaseUrlConfig(
   config: UserAiConfig,
   nextVisionBaseUrl: string,
