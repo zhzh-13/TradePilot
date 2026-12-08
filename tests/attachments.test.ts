@@ -346,6 +346,16 @@ test("marks a PDF with fewer than 20 non-whitespace characters for manual entry"
   assert.equal(file.status, "needs_manual_text");
 });
 
+test("retains a short electronic PDF page as evidence alongside longer text", async () => {
+  const { attachment_results: [file], analysis } = await analyze([
+    pdf(["The cartons are non-stackable for air freight.", "96 kg gross"]),
+  ]);
+  assert.equal(file.source, "pdf");
+  assert.match(file.extracted_preview ?? "", /96 kg gross/);
+  assert.deepEqual(analysis.gross_weight?.value, { amount: 96, unit: "kg" });
+  assert.match(analysis.gross_weight?.evidence_text ?? "", /96 kg/);
+});
+
 test("retains readable PDF pages when some are blank, reading at most eight", async () => {
   const { attachment_results: [file], analysis } = await analyze([pdf([cargo, "", "", "", "", "", "", "", "SZX to JFK"])]);
   assert.equal(file.status, "partial");

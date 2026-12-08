@@ -127,9 +127,8 @@ async function extractPdf(bytes: Buffer, name: string, request: Request): Promis
         if (text.length >= MAX_TEXT_CHARS) break;
       }
       text = text.slice(0, MAX_TEXT_CHARS).trim();
-      const scanned = text.replace(/\s/g, "").length < MIN_PAGE_CHARS;
-      if (scanned) scans.push(pageNumber);
-      pages.push(scanned ? "" : text);
+      if (text.replace(/\s/g, "").length < MIN_PAGE_CHARS) scans.push(pageNumber);
+      pages.push(text);
     }
     if (scans.length && !hasAiVisionConfig(request)) notes.add(scanUnconfigured);
     else if (scans.length) {
@@ -153,7 +152,9 @@ async function extractPdf(bytes: Buffer, name: string, request: Request): Promis
             notes.add("扫描页视觉识别未完成。" + vision.error + " 请重试或手动补录。");
             continue;
           }
-          pages[pageNumber - 1] = vision.text.slice(0, MAX_TEXT_CHARS);
+          const textLayer = pages[pageNumber - 1];
+          const combined = vision.text.includes(textLayer) ? vision.text : textLayer + "\n" + vision.text;
+          pages[pageNumber - 1] = combined.slice(0, MAX_TEXT_CHARS);
           recognized.add(pageNumber);
           source = vision.source;
         } catch {
@@ -168,8 +169,10 @@ async function extractPdf(bytes: Buffer, name: string, request: Request): Promis
   if (totalPages > pageCount) notes.add("只读取前 8 页，请补录其余页。");
   if (recognized.size) notes.add("已自动通过视觉模型识别扫描 PDF 内容，请核对关键货况数字。");
   const count = pages.join("").replace(/\s/g, "").length;
-  const status = !count ? "needs_manual_text" : pages.some(page => !page) || totalPages > pageCount ? "partial" : "parsed";
-  const text = pages.flatMap((value, index) => {
+  const insufficient = count < MIN_PAGE_CHARS && !recognized.size;
+  const incomplete = scans.some(page => !recognized.has(page)) || totalPages > pageCount;
+  const status = insufficient ? "needs_manual_text" : incomplete ? "partial" : "parsed";
+  const text = insufficient ? "" : pages.flatMap((value, index) => {
     const pageNumber = index + 1;
     const scan = recognized.has(pageNumber) ? "（扫描件视觉识别）" : "";
     return value ? [`[附件: ${name} · 第 ${pageNumber} 页${scan}]\n${value}`] : [];
@@ -177,7 +180,7 @@ async function extractPdf(bytes: Buffer, name: string, request: Request): Promis
   return {
     text,
     result: {
-      name, kind: "pdf", status, pages: pageCount, extracted_chars: count, source: count ? source : "none",
+      name, kind: "pdf", status, pages: pageCount, extracted_chars: insufficient ? 0 : count, source: insufficient ? "none" : source,
       ...(text && { extracted_preview: preview(text) }),
       ...(notes.size > 0 && { note: [...notes].join(" ") }),
     },
