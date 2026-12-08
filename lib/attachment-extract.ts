@@ -2,14 +2,15 @@ import "server-only";
 
 import { getDocumentProxy } from "unpdf";
 import { callAiVisionText } from "./ai-client";
+import { attachmentExtension, isImageUpload, isVisionImage, maxImageBytes, sniffImageKind, type ImageKind } from "./image-format";
 
 const MAX_FILES = 3;
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
-const MAX_BINARY_BYTES = 5 * 1024 * 1024;
+const MAX_BINARY_BYTES = maxImageBytes;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_CHARS = 12_000;
 
-export type AttachmentKind = "txt" | "eml" | "pdf" | "png" | "jpg" | "jpeg" | "webp" | "unknown";
+export type AttachmentKind = "txt" | "eml" | "pdf" | ImageKind | "jpg" | "heif" | "unknown";
 export type AttachmentStatus = "parsed" | "partial" | "needs_manual_text" | "rejected";
 export type AttachmentResult = {
   name: string;
@@ -27,8 +28,8 @@ export class AttachmentValidationError extends Error {}
 type Extracted = { result: AttachmentResult; text: string };
 
 function kindFor(name: string): AttachmentKind {
-  const extension = name.toLowerCase().split(".").at(-1);
-  return extension && ["txt", "eml", "pdf", "png", "jpg", "jpeg", "webp"].includes(extension)
+  const extension = attachmentExtension(name);
+  return ["txt", "eml", "pdf", "png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "avif"].includes(extension)
     ? extension as AttachmentKind : "unknown";
 }
 
@@ -53,22 +54,13 @@ function hasPrefix(bytes: Uint8Array, prefix: number[]) {
   return prefix.every((value, index) => bytes[index] === value);
 }
 
-function validMime(kind: AttachmentKind, mime: string) {
+function validMime(kind: AttachmentKind, mime: string, image: boolean) {
   if (!mime || mime === "application/octet-stream") return true;
+  if (image) return mime.startsWith("image/");
   if (kind === "txt") return mime === "text/plain";
   if (kind === "eml") return mime === "message/rfc822" || mime === "text/plain";
   if (kind === "pdf") return mime === "application/pdf";
-  if (kind === "png") return mime === "image/png";
-  if (kind === "jpg" || kind === "jpeg") return mime === "image/jpeg";
-  return kind === "webp" && mime === "image/webp";
-}
-
-function validMagic(kind: AttachmentKind, bytes: Buffer) {
-  if (kind === "pdf") return hasPrefix(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d]);
-  if (kind === "png") return hasPrefix(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  if (kind === "jpg" || kind === "jpeg") return hasPrefix(bytes, [0xff, 0xd8, 0xff]);
-  return kind === "webp" && hasPrefix(bytes, [0x52, 0x49, 0x46, 0x46])
-    && String.fromCharCode(...bytes.slice(8, 12)) === "WEBP";
+  return false;
 }
 
 async function extractPdf(bytes: Buffer, name: string): Promise<Extracted> {
@@ -107,7 +99,8 @@ async function extractPdf(bytes: Buffer, name: string): Promise<Extracted> {
 
 async function extractOne(file: File, request: Request, manualText: string | undefined): Promise<Extracted> {
   const name = safeName(file.name);
-  const kind = kindFor(file.name);
+  let kind = kindFor(file.name);
+  const image = isImageUpload(file);
   const isText = kind === "txt" || kind === "eml";
   const limit = isText ? MAX_TEXT_BYTES : MAX_BINARY_BYTES;
   const rejected = (note: string): Extracted => ({
@@ -120,9 +113,12 @@ async function extractOne(file: File, request: Request, manualText: string | und
     const text = value.trim().slice(0, MAX_TEXT_CHARS);
     return { text, result: { name, kind, status: "parsed", extracted_chars: text.length, source, extracted_preview: preview(text), note } };
   };
-  if (kind === "unknown") return rejected("仅支持 PDF、PNG、JPG、JPEG、WebP、TXT 和 EML。");
+  if (kind === "unknown" && !image) return rejected("仅支持 PDF、常见图片、TXT 和 EML。");
   if (file.size > limit) return rejected(`单文件超过 ${limit / 1024 / 1024} MB 限制。`);
-  if (!validMime(kind, file.type.split(";")[0].trim().toLowerCase())) return rejected("文件类型与扩展名不匹配。");
+  if (!validMime(kind, file.type.split(";")[0].trim().toLowerCase(), image)) return rejected("文件类型与扩展名不匹配。");
+  const manual = () => parsed(manualText!, "manual", "已采用本次手动补录文本。");
+  if (image && !file.size) return manualText?.trim() ? manual()
+    : manualNeeded("图片为空。请在微信中点「查看原图」后重新保存上传，或直接手动补录。");
   const bytes = Buffer.from(await file.arrayBuffer());
   if (isText) {
     try { return parsed(textBytes(bytes), "text"); }
@@ -131,18 +127,22 @@ async function extractOne(file: File, request: Request, manualText: string | und
       throw error;
     }
   }
-  if (!validMagic(kind, bytes)) return rejected("文件内容签名校验失败。");
-  if (manualText?.trim()) return parsed(manualText, "manual", "已采用本次手动补录文本。");
-  if (kind === "pdf") {
+  if (!image) {
+    if (!hasPrefix(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return rejected("文件内容签名校验失败。");
+    if (manualText?.trim()) return manual();
     try { return await extractPdf(bytes, name); }
     catch { return manualNeeded("无法读取 PDF 文字层，请检查文件或手动补录。"); }
   }
-  const vision = await callAiVisionText({
-    request, mimeType: `image/${kind === "jpg" ? "jpeg" : kind}`, image: bytes,
-  });
+  const actual = sniffImageKind(bytes);
+  if (!actual) return rejected("文件内容签名校验失败。");
+  const renamed = kind !== actual && !(kind === "jpg" && actual === "jpeg");
+  kind = actual;
+  if (manualText?.trim()) return manual();
+  if (!isVisionImage(actual)) return manualNeeded("检测到 " + actual.toUpperCase() + " 图片。请转成 JPG 或 PNG 后重传，或直接手动补录。");
+  const vision = await callAiVisionText({ request, mimeType: "image/" + actual, image: bytes });
   if (!vision.ok) return manualNeeded("reason" in vision
     ? "当前未配置视觉模型，请在 API 设置中填写视觉模型或手动补录。" : vision.error + " 请重试或手动补录。");
-  return parsed(vision.text, vision.source);
+  return parsed(vision.text, vision.source, renamed ? "检测到实际为 " + actual.toUpperCase() + " 图片，已自动按真实格式解析。" : undefined);
 }
 
 export async function extractAttachments(files: File[], request: Request, manualTexts: Record<string, string> = {}) {

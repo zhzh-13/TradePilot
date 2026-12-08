@@ -14,6 +14,8 @@ import { createOrder, inquiryScenes, matchingReviews } from "@/lib/fulfillment";
 import { addOrder, listExternalRoutes, listOrders, useLocalAssets } from "@/lib/local-store";
 import type { AiInsights, ReplyTone } from "@/lib/llm";
 import type { AttachmentResult } from "@/lib/attachment-extract";
+import { prepareAttachmentImage } from "@/lib/client-image";
+import { imageAccept } from "@/lib/image-format";
 import { evaluateRouteStrategy } from "@/lib/rules/route-strategy";
 import { reportMode } from "@/lib/run-mode";
 import type { ZhihuAnchor } from "@/lib/seed-data";
@@ -54,9 +56,10 @@ const warningAnchors: Partial<Record<keyof typeof warningNames, string>> = {
 const toneLabels: Record<ReplyTone, string> = { standard: "专业标准", proactive: "积极促单", strict: "严谨风控" };
 type AttachmentStatus = "selected" | AttachmentResult["status"];
 type AttachmentItem = {
-  id: string; file: File; result?: AttachmentResult; manualText: string;
+  id: string; file: File; result?: AttachmentResult; manualText: string; manualOnly?: boolean;
 };
-const attachmentAccept = ".pdf,.png,.jpg,.jpeg,.webp,.txt,.eml";
+const attachmentAccept = ".pdf," + imageAccept + ",.txt,.eml";
+const oversizedImageNote = "此图片超过 5 MB，当前浏览器未能压缩。请转为较小的 JPG 或 PNG 后重传，或直接手动补录。";
 const attachmentStatusLabels: Record<AttachmentStatus, string> = {
   selected: "待解析", parsed: "已解析", partial: "部分解析", needs_manual_text: "待补读", rejected: "未通过",
 };
@@ -130,6 +133,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
   const [inquiryId, setInquiryId] = useState("");
   const [approvals, setApprovals] = useState<FirstShipmentApproval[]>([]);
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [preparingAttachments, setPreparingAttachments] = useState(false);
   const [draggingAttachments, setDraggingAttachments] = useState(false);
   const attachmentInput = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<RouteProduct | null>(null);
@@ -191,15 +195,23 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
     setAnchorId("");
   }
 
-  function addAttachments(files: File[]) {
-    if (analyzing || !files.length) return;
+  async function addAttachments(files: File[]) {
+    if (analyzing || preparingAttachments || !files.length) return;
     if (attachments.length + files.length > 3) { setError("单次最多选择 3 个附件。"); return; }
-    if ([...attachments.map(({ file }) => file), ...files].reduce((sum, file) => sum + file.size, 0) > 10 * 1024 * 1024) {
-      setError("附件总大小不能超过 10 MB。");
-      return;
-    }
+    setPreparingAttachments(true);
     setError("");
-    setAttachments([...attachments, ...files.map((file) => ({ id: crypto.randomUUID(), file, manualText: "" }))]);
+    try {
+      const prepared: AttachmentItem[] = [];
+      for (const file of files) prepared.push({ ...await prepareAttachmentImage(file), id: crypto.randomUUID(), manualText: "" });
+      const next = [...attachments, ...prepared];
+      if (next.reduce((sum, { file, manualOnly }) => sum + (manualOnly ? 0 : file.size), 0) > 10 * 1024 * 1024) {
+        setError("附件总大小不能超过 10 MB。");
+        return;
+      }
+      setAttachments(next);
+    } finally {
+      setPreparingAttachments(false);
+    }
   }
 
   function updateAttachment(id: string, patch: Partial<AttachmentItem>) {
@@ -208,7 +220,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
 
   async function analyze(event?: React.FormEvent<HTMLFormElement>) {
     event?.preventDefault();
-    if (analyzing || (!text.trim() && !attachments.length)) return;
+    if (analyzing || preparingAttachments || (!text.trim() && !attachments.length)) return;
     draftVersion.current++;
     setAnalyzing(true);
     setError("");
@@ -222,7 +234,8 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
         form.append("text", text);
         form.append("tone", tone);
         if (customCards.length) form.append("knowledge_cards", JSON.stringify(customCards));
-        attachments.forEach(({ file }) => form.append("files", file, file.name));
+        attachments.forEach(({ file, manualOnly }) => form.append("files",
+          manualOnly ? new File([], file.name, { type: "image/jpeg" }) : file, file.name));
         form.append("manual_texts", JSON.stringify(Object.fromEntries(attachments.flatMap(({ manualText }, index) =>
           manualText.trim() ? [[index, manualText]] : []))));
         body = form;
@@ -340,7 +353,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
           <form className={styles.editor} onSubmit={analyze}>
             <label className={styles.samplePicker}>
               <span>测试询盘</span>
-              <select value={sampleId} disabled={analyzing}
+              <select value={sampleId} disabled={analyzing || preparingAttachments}
                 onChange={(event) => { const id = event.target.value; changeText(emailText(inquiries.find((item) => item.id === id)), id, true); }}>
                 <option value="">手动输入</option>
                 {inquiries.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
@@ -348,7 +361,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
             </label>
             <div className={styles.inquiryActions} data-tour-target="desk-inquiry">
               <label htmlFor="inquiry-text">英文邮件</label>
-              <Button variant="ghost" size="sm" disabled={(!text && !attachments.length) || analyzing}
+              <Button variant="ghost" size="sm" disabled={(!text && !attachments.length) || analyzing || preparingAttachments}
                 onClick={() => { changeText("", "", true); inquiryEditor.current?.focus(); }}><Eraser size={14} />清空粘贴我的询盘</Button>
             </div>
             <Textarea id="inquiry-text" ref={inquiryEditor} lang="en" rows={18} maxLength={20_000} value={text}
@@ -359,26 +372,28 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
               onDragLeave={() => setDraggingAttachments(false)}
               onDrop={(event) => { event.preventDefault(); setDraggingAttachments(false); addAttachments([...event.dataTransfer.files]); }}>
               <div className={styles.attachmentHeading}><strong>附件</strong><span>最多 3 个，总计 10 MB</span></div>
-              <input ref={attachmentInput} hidden type="file" accept={attachmentAccept} multiple disabled={analyzing}
+              <input ref={attachmentInput} hidden type="file" accept={attachmentAccept} multiple disabled={analyzing || preparingAttachments}
                 onChange={(event) => { addAttachments([...event.target.files ?? []]); event.currentTarget.value = ""; }} />
-              <Button type="button" variant="secondary" size="sm" disabled={analyzing || attachments.length >= 3}
+              <Button type="button" variant="secondary" size="sm" disabled={analyzing || preparingAttachments || attachments.length >= 3}
                 onClick={() => attachmentInput.current?.click()}><Paperclip size={14} aria-hidden="true" />选择附件</Button>
-              <small className="muted">也可拖入 PDF（文字型直接提取，纯扫描件显示「待补读」并保留手工补录）、PNG、JPEG、WebP（可配视觉模型转写）、TXT 或 EML。文本每份 2 MB，其余每份 5 MB。</small>
-              {attachments.map(({ id, file, result: attachment, manualText }) => {
-                const status = attachment?.status ?? "selected";
+              <small className="muted">支持拖入微信或手机相册保存的常见图片、PDF、TXT 和 EML。识图需视觉模型。纯扫描 PDF 显示「待补读」，可手工补录。文本每份 2 MB，其他附件上传前每份限 5 MB，大图会尝试压缩。</small>
+              {preparingAttachments && <p role="status" className="muted">正在准备图片附件…</p>}
+              {attachments.map(({ id, file, result: attachment, manualText, manualOnly }) => {
+                const status = attachment?.status ?? (manualOnly ? "needs_manual_text" : "selected");
                 const canSupplement = status === "needs_manual_text" || status === "partial" || attachment?.source === "manual";
                 return <article className={styles.attachmentItem} key={id}>
                 <div className={styles.attachmentLine}>
                   <strong title={file.name}>{file.name}</strong>
                   {status === "needs_manual_text" && <MascotBadge pose="alert" />}
                   <Badge tone={status === "parsed" ? "accent" : status === "rejected" ? "danger" : "warning"}>{attachmentStatusLabels[status]}</Badge>
-                  <Button type="button" variant="ghost" size="sm" disabled={analyzing} aria-label={`移除附件 ${file.name}`}
+                  <Button type="button" variant="ghost" size="sm" disabled={analyzing || preparingAttachments} aria-label={`移除附件 ${file.name}`}
                     onClick={() => setAttachments((current) => current.filter((item) => item.id !== id))}>移除</Button>
                 </div>
-                {attachment && <details>
+                {(attachment || manualOnly) && <details>
                   <summary>查看提取摘要</summary>
-                  {attachment.extracted_preview && <p className={styles.attachmentPreview}>{attachment.extracted_preview}</p>}
-                  {attachment.note && <p className="muted">{attachment.note}</p>}
+                  {attachment?.extracted_preview && <p className={styles.attachmentPreview}>{attachment.extracted_preview}</p>}
+                  {manualOnly && attachment?.source !== "manual" ? <p className="muted">{oversizedImageNote}</p>
+                    : attachment?.note && <p className="muted">{attachment.note}</p>}
                   {canSupplement && <>
                     <label className={styles.attachmentManual}>{status === "partial" ? "手动补录完整文本（含已提取部分）" : "手动补录文本"}
                       <Textarea rows={4} maxLength={12_000} disabled={analyzing} value={manualText}
@@ -396,7 +411,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
               <label>回复语气 <select value={tone} disabled={analyzing} onChange={(event) => setTone(event.target.value as ReplyTone)}>
                 {(Object.keys(toneLabels) as ReplyTone[]).map((value) => <option key={value} value={value}>{toneLabels[value]}</option>)}
               </select></label>
-              <Button type="submit" disabled={(!text.trim() && !attachments.length) || analyzing}><ScanLine size={16} />{analyzing ? "解析中…" : result ? "重新解析" : "解析询盘"}</Button>
+              <Button type="submit" disabled={(!text.trim() && !attachments.length) || analyzing || preparingAttachments}><ScanLine size={16} />{analyzing ? "解析中…" : result ? "重新解析" : "解析询盘"}</Button>
             </div>
           </form>
         </Card>

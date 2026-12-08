@@ -88,6 +88,65 @@ test("blocks a fourth attachment", async () => {
   assert.equal((await post([txt("1"), txt("2"), txt("3"), txt("4")])).status, 400);
 });
 
+test("WeChat JPG aliases reach vision with the sniffed WebP or PNG MIME", async t => {
+  process.env.OPENAI_VISION_MODEL = "synthetic-vision-model";
+  process.env.OPENAI_VISION_API_KEY = "synthetic-vision-key";
+  process.env.OPENAI_VISION_BASE_URL = "https://vision.example/v1";
+  const sent: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
+    const payload = JSON.parse(String(options.body));
+    sent.push(payload.messages[0].content[1].image_url.url.split(";")[0]);
+    return Response.json({ choices: [{ message: { content: cargo } }] });
+  });
+  const fixtures = [
+    [new File([Buffer.from("RIFF\u001a\u0000\u0000\u0000WEBP")], "mmexport123.jpg", { type: "image/webp" }), "webp"],
+    [new File([image()], "mmexport456.jpg", { type: "image/jpeg" }), "png"],
+    [new File([image()], "mmexport789.jpg", { type: "application/octet-stream" }), "png"],
+    [new File([image()], "photo", { type: "image/png" }), "png"],
+  ] as const;
+  for (const [file, format] of fixtures) {
+    const { attachment_results: [result], analysis } = await analyze([file]);
+    assert.equal(result.status, "parsed", result.note);
+    assert.equal(result.kind, format);
+    assert.match(result.note ?? "", /实际为/);
+    assert.equal(analysis.pieces?.value, 10);
+  }
+  assert.deepEqual(sent, fixtures.map(([, format]) => "data:image/" + format));
+});
+
+test("empty WeChat files and detected phone formats can be completed manually", async t => {
+  const upstream = t.mock.method(globalThis, "fetch");
+  const empty = new File([], "mmexport-empty.jpg", { type: "image/jpeg" });
+  const { attachment_results: [result] } = await analyze([empty]);
+  assert.equal(result.status, "needs_manual_text");
+  assert.match(result.note ?? "", /微信.*查看原图.*手动补录/);
+  const { analysis, attachment_results: [manual] } = await analyze([empty], "", { "0": cargo });
+  assert.equal(manual.source, "manual");
+  assert.equal(analysis.pieces?.value, 10);
+  for (const [format, bytes] of [
+    ["gif", Buffer.from("GIF89a")],
+    ["bmp", Buffer.from("BM")],
+    ["heic", Buffer.from("\u0000\u0000\u0000\u0014ftypmif1\u0000\u0000\u0000\u0000heix")],
+    ["avif", Buffer.from("\u0000\u0000\u0000\u0014ftypmif1\u0000\u0000\u0000\u0000avis")],
+  ] as const) {
+    const { attachment_results: [detected] } = await analyze([new File([bytes], "phone.jpg")]);
+    assert.equal(detected.kind, format);
+    assert.equal(detected.status, "needs_manual_text");
+    assert.match(detected.note ?? "", /JPG 或 PNG.*手动补录/);
+  }
+  assert.equal(upstream.mock.callCount(), 0);
+});
+
+test("image MIME and filename cannot bypass signature validation", async () => {
+  const files = [
+    new File(["<html><script></script></html>"], "mmexport.jpg", { type: "image/jpeg" }),
+    new File([Buffer.from([0, 1, 2, 3])], "photo.jpg", { type: "image/png" }),
+    new File([pdf([cargo])], "document.jpg", { type: "application/octet-stream" }),
+  ];
+  const { attachment_results } = await analyze(files, "", { "0": cargo });
+  assert.ok(attachment_results.every(file => file.status === "rejected" && /签名校验失败/.test(file.note ?? "")));
+});
+
 test("blocks more than 10 MiB of attachments in one request", async () => {
   const size = 5 * 1024 * 1024;
   const binary = new File([Buffer.alloc(size)], "packing.pdf", { type: "application/pdf" });

@@ -1,20 +1,16 @@
 "use client";
 
-import { CircleHelp, X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { createPortal } from "react-dom";
+import { CircleHelp } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { dockyTourEvent, type DockyTourUpdate, type TourRect } from "@/components/docky-context";
-import { MascotBadge, type DockyPose } from "@/components/mascot-badge";
+import { MascotBadge } from "@/components/mascot-badge";
 import { Button } from "@/components/ui";
+import { SpotlightTour, type TourStep } from "@/components/spotlight-tour";
 
 type TourRoute = "desk" | "simulator" | "hub" | "timeline";
-type TourStep = { title: string; body: string; target: string; fallback?: string };
 type Tour = { title: string; steps: TourStep[] };
-type Position = { top: number; left: number };
 
 const skipAllKey = "tradepilot.tour.skip_all";
-const poses: DockyPose[] = ["wave", "scan", "alert", "carry", "cheer"];
 const tours: Record<TourRoute, Tour> = {
   desk: {
     title: "询盘工作台",
@@ -63,184 +59,32 @@ function writeFlag(key: string) {
   try { window.localStorage.setItem(key, "1"); } catch {}
 }
 
-function findTarget({ target, fallback }: TourStep) {
-  for (const name of [target, fallback]) {
-    if (!name) continue;
-    const element = document.querySelector<HTMLElement>(`[data-tour-target="${name}"]`);
-    if (element?.offsetWidth && element.offsetHeight) return element;
-  }
-}
-
-function clamp(value: number, min: number, max: number) {
-  return Math.min(Math.max(value, min), Math.max(min, max));
-}
-
-function placeCard(rect: TourRect, width: number, height: number): Position | null {
-  const margin = 14;
-  const topMargin = 76;
-  const gap = 16;
-  const viewportWidth = document.documentElement.clientWidth;
-  const viewportHeight = window.innerHeight;
-  const left = clamp(rect.left + (rect.width - width) / 2, margin, viewportWidth - width - margin);
-  if (rect.top + rect.height + gap + height <= viewportHeight - margin) return { top: Math.max(topMargin, rect.top + rect.height + gap), left };
-  if (rect.top - gap - height >= topMargin) return { top: rect.top - gap - height, left };
-  if (rect.left + rect.width + gap + width <= viewportWidth - margin) {
-    return { top: clamp(rect.top, topMargin, viewportHeight - height - margin), left: rect.left + rect.width + gap };
-  }
-  if (rect.left - gap - width >= margin) {
-    return { top: clamp(rect.top, topMargin, viewportHeight - height - margin), left: rect.left - gap - width };
-  }
-  return null;
-}
-
 export function WorkspaceTour() {
   const route = usePathname().split("/")[1] as TourRoute;
   const tour = tours[route];
   const seenKey = `tradepilot.tour.${route}.seen`;
   const [open, setOpen] = useState(false);
-  const [step, setStep] = useState(0);
   const [ready, setReady] = useState(false);
-  const [layout, setLayout] = useState<{ step: TourStep; spotlight: { rect: TourRect; position: Position } | null } | null>(null);
-  const titleId = useId();
-  const stepTitleId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const layerRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const current = tour?.steps[step];
 
   useEffect(() => {
     setReady(true);
-    setStep(0);
     setOpen(Boolean(tour && !readFlag(skipAllKey) && !readFlag(seenKey)));
   }, [route, seenKey, tour]);
 
-  const modalOpen = open && !!current;
-  useLayoutEffect(() => {
-    const layer = layerRef.current;
-    if (!modalOpen || !layer) return;
-    closeRef.current?.focus({ preventScroll: true });
-    const background = Array.from(document.body.children)
-      .filter((node): node is HTMLElement => node instanceof HTMLElement && node !== layer && !node.inert);
-    background.forEach(node => { node.inert = true; });
-    return () => {
-      background.forEach(node => { node.inert = false; });
-      window.dispatchEvent(new CustomEvent<DockyTourUpdate>(dockyTourEvent, { detail: { active: false } }));
-      triggerRef.current?.focus({ preventScroll: true });
-    };
-  }, [modalOpen, route]);
-
-  useEffect(() => {
-    if (!open || !current) { setLayout(null); return; }
-    let frame = 0;
-    let needsScroll = false;
-    const refresh = (scroll = false) => {
-      needsScroll ||= scroll;
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        const shouldScroll = needsScroll;
-        needsScroll = false;
-        const element = findTarget(current);
-        const card = cardRef.current;
-        if (!card) return;
-        if (!element) { setLayout({ step: current, spotlight: null }); return; }
-        if (shouldScroll) element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-        const bounds = element.getBoundingClientRect();
-        const top = Math.max(0, bounds.top);
-        const left = Math.max(0, bounds.left);
-        const width = Math.min(document.documentElement.clientWidth, bounds.right) - left;
-        const height = Math.min(window.innerHeight, bounds.bottom) - top;
-        const rect = { top, left, width, height };
-        const position = width > 1 && height > 1 ? placeCard(rect, card.offsetWidth, card.offsetHeight) : null;
-        setLayout({ step: current, spotlight: position ? { rect, position } : null });
-      });
-    };
-    const onScroll = () => refresh();
-    const onResize = () => refresh(true);
-    const observer = new ResizeObserver(onScroll);
-    if (cardRef.current) observer.observe(cardRef.current);
-    const element = findTarget(current);
-    if (element) observer.observe(element);
-    refresh(true);
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onResize);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onResize);
-    };
-  }, [current, open]);
-
-  const spotlight = layout?.step === current ? layout?.spotlight : null;
-  useLayoutEffect(() => {
-    if (!modalOpen || !tour || !layout || layout.step !== current || !cardRef.current) return;
-    const { left, top, width, height } = cardRef.current.getBoundingClientRect();
-    window.dispatchEvent(new CustomEvent<DockyTourUpdate>(dockyTourEvent, { detail: {
-      active: true, step, total: tour.steps.length, targetRect: spotlight?.rect ?? null,
-      cardRect: { left, top, width, height }, pose: poses[step],
-    } }));
-  }, [current, layout, modalOpen, spotlight, step, tour]);
-
-  if (!tour || !ready || !current) return null;
-
+  if (!tour || !ready) return null;
+  const close = () => setOpen(false);
   function finish() {
     writeFlag(seenKey);
-    setOpen(false);
-  }
-
-  function skipAll() {
-    writeFlag(skipAllKey);
-    writeFlag(seenKey);
-    setOpen(false);
-  }
-
-  function onDialogKey(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      setOpen(false);
-    }
-    if (event.key !== "Tab") return;
-    const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
-    const first = buttons[0];
-    const last = buttons[buttons.length - 1];
-    if ((event.shiftKey && event.target === first) || (!event.shiftKey && event.target === last)) {
-      event.preventDefault();
-      (event.shiftKey ? last : first)?.focus();
-    }
+    close();
   }
 
   return <div className="workspace-tour">
-    <Button ref={triggerRef} variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => { setStep(0); setOpen(true); }}>
+    <Button ref={triggerRef} variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <CircleHelp size={15} aria-hidden="true" />使用指引 <MascotBadge pose="wave" />
     </Button>
-    {open && createPortal(<div ref={layerRef} role="dialog" aria-modal="true" aria-labelledby={titleId} className="dialog tour-dialog" onKeyDown={onDialogKey}>
-      <div className="panel-heading">
-        <h2 id={titleId}>使用指引 · {tour.title}</h2>
-        <Button ref={closeRef} variant="ghost" size="sm" onClick={() => setOpen(false)} title="关闭" aria-label="关闭"><X size={17} aria-hidden="true" /></Button>
-      </div>
-      {spotlight ? <div className="tour-spotlight" aria-hidden="true" style={spotlight.rect} />
-        : <div className="tour-dim" aria-hidden="true" />}
-      <div ref={cardRef} className={`tour-card${spotlight ? "" : " tour-card-centered"}`} style={spotlight?.position}>
-        <div className="tour-progress" role="status" aria-live="polite">步骤 {step + 1} / {tour.steps.length}</div>
-        <section className="tour-step" aria-labelledby={stepTitleId}>
-          <h3 id={stepTitleId}>{current.title}</h3>
-          <p>{current.body}</p>
-        </section>
-        <div className="tour-actions">
-          <Button variant="secondary" size="sm" disabled={step === 0} aria-label="上一步" onClick={() => {
-            if (step === 1) closeRef.current?.focus({ preventScroll: true });
-            setStep(step - 1);
-          }}>上一步</Button>
-          <Button size="sm" aria-label={step < tour.steps.length - 1 ? "下一步" : "我已了解，下次不再弹出"}
-            onClick={step < tour.steps.length - 1 ? () => setStep(step + 1) : finish}>
-            {step < tour.steps.length - 1 ? "下一步" : "我已了解（下次不再自动弹出）"}
-          </Button>
-          <Button variant="ghost" size="sm" className="tour-skip" onClick={skipAll}>全站跳过全部引导</Button>
-        </div>
-      </div>
-    </div>, document.body)}
+    {open && <SpotlightTour key={route} title={`使用指引 · ${tour.title}`} steps={tour.steps} returnFocus={triggerRef}
+      onClose={close} onFinish={finish} finishLabel="我已了解（下次不再自动弹出）"
+      onSkip={() => { writeFlag(skipAllKey); finish(); }} />}
   </div>;
 }
