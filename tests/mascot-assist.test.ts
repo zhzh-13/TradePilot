@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { afterEach, beforeEach, type TestContext } from "node:test";
 import { createJiti } from "jiti";
@@ -12,6 +13,21 @@ const { POST } = await jiti.import<typeof import("../app/api/ai/assist/route")>(
 const { computeTourDockOffset, fitDockOffset, readDockyContext } =
   await jiti.import<typeof import("../components/docky-context")>("../components/docky-context");
 const { safeDockySummary } = await jiti.import<typeof import("../lib/docky-privacy")>("../lib/docky-privacy");
+
+test("API setup wires five spotlight targets to manual triggers without changing workspace auto-tour flags", () => {
+  const settings = readFileSync(new URL("../components/api-settings.tsx", import.meta.url), "utf8");
+  const workspace = readFileSync(new URL("../components/workspace-tour.tsx", import.meta.url), "utf8");
+  const targets = [...settings.matchAll(/target: "([^"]+)"/g)].map(([, target]) => target);
+  assert.deepEqual(targets, ["api-intro", "api-provider-fields", "api-key-field", "api-vision-fields", "api-settings-actions"]);
+  for (const target of targets) assert.ok(settings.includes('data-tour-target="' + target + '"'), target);
+  assert.match(settings, /const \[tourOpen, setTourOpen\] = useState\(false\)/);
+  assert.match(settings, /onClick=\{\(\) => openSettings\(true\)\}/);
+  assert.match(settings, /onClick=\{\(\) => setTourOpen\(true\)\}/);
+  assert.match(settings, /\{open && tourOpen && <SpotlightTour/);
+  assert.doesNotMatch(settings, /tradepilot\.tour\./);
+  for (const route of ["desk", "simulator", "hub", "timeline"]) assert.ok(workspace.includes("  " + route + ": {"));
+  assert.match(workspace, /!readFlag\(skipAllKey\) && !readFlag\(seenKey\)/);
+});
 
 const settings = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"] as const;
 const previous = settings.map((name) => process.env[name]);
@@ -73,6 +89,14 @@ test("tour Docky stays inside the mobile safe area and clears the card even when
     assert.ok(top >= 76 && top + pet.height <= viewport.height - 16);
     assert.ok(top + pet.height + 12 <= card.top || top >= card.top + card.height + 12);
   }
+});
+
+test("tour Docky can move past a full-width highlight when the card leaves no nearby space", () => {
+  const offset = computeTourDockOffset({ width: 360, height: 780 },
+    { left: 14, top: 109, width: 332, height: 252 },
+    { left: 30, top: 377, width: 300, height: 253 },
+    { left: 292, top: 712 }, { width: 48, height: 48 });
+  assert.deepEqual(offset, { x: -136, y: -70 });
 });
 
 test("tour placement keeps the saved Docky offset separate and restores it within the normal viewport bounds", () => {

@@ -42,11 +42,17 @@ export function computeTourDockOffset(
     .map(top => clamp(top, minY, maxY));
   const horizontal = [x, ...(targetRect ? [targetRect.left - width - gap, targetRect.left + targetRect.width + gap] : [])]
     .map(left => clamp(left, minX, maxX));
+  const cardBottom = cardRect.top + cardRect.height;
+  const clearTarget = targetRect ? [
+    { left: horizontal[0], top: Math.min(cardRect.top, targetRect.top) - height - gap },
+    { left: horizontal[0], top: Math.max(cardBottom, targetRect.top + targetRect.height) + gap },
+  ] : [];
   const candidates = [
     ...vertical.map(top => ({ left: cardRect.left - width - gap, top })),
     ...vertical.map(top => ({ left: cardRect.left + cardRect.width + gap, top })),
     ...horizontal.map(left => ({ left, top: cardRect.top - height - gap })),
-    ...horizontal.map(left => ({ left, top: cardRect.top + cardRect.height + gap })),
+    ...horizontal.map(left => ({ left, top: cardBottom + gap })),
+    ...clearTarget,
   ].filter(({ left, top }) => left >= minX && left <= maxX && top >= minY && top <= maxY);
   const overlapsTarget = ({ left, top }: Pick<TourRect, "left" | "top">) => targetRect
     && left < targetRect.left + targetRect.width && left + width > targetRect.left
