@@ -376,7 +376,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
                 onChange={(event) => { addAttachments([...event.target.files ?? []]); event.currentTarget.value = ""; }} />
               <Button type="button" variant="secondary" size="sm" disabled={analyzing || preparingAttachments || attachments.length >= 3}
                 onClick={() => attachmentInput.current?.click()}><Paperclip size={14} aria-hidden="true" />选择附件</Button>
-              <small className="muted">支持拖入微信或手机相册保存的常见图片、PDF、TXT 和 EML。识图需视觉模型。纯扫描 PDF 显示「待补读」，可手工补录。文本每份 2 MB，其他附件上传前每份限 5 MB，大图会尝试压缩。</small>
+              <small className="muted">支持拖入微信或手机相册保存的常见图片、PDF（文字型离线直读，扫描件配置视觉模型后可自动识图，未配置时显示「待补读」可手工补录）、TXT 和 EML。文本每份 2 MB，其他附件上传前每份限 5 MB，大图会尝试压缩。</small>
               {preparingAttachments && <p role="status" className="muted">正在准备图片附件…</p>}
               {attachments.map(({ id, file, result: attachment, manualText, manualOnly }) => {
                 const status = attachment?.status ?? (manualOnly ? "needs_manual_text" : "selected");

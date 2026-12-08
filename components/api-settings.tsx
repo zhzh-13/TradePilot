@@ -27,7 +27,7 @@ const apiTourSteps: TourStep[] = [
   { title: "第 2 步 · 获取并粘贴 API Key", target: "api-key-field",
     body: "登录服务商的开放平台或控制台，例如 DeepSeek 开放平台、智谱 BigModel 或阿里云百炼。在「API Keys」或「密钥管理」创建一条密钥，复制粘贴到这里。请勿分享含密钥的截图。" },
   { title: "第 3 步 · 配置图片识别", target: "api-vision-fields",
-    body: "DeepSeek 是纯文本模型。要读取微信截图或箱单照片，点「一键填智谱免费视觉」填入智谱地址和 glm-4v-flash，再粘贴在智谱开放平台申请的 Key。切换视觉服务商域名时，旧视觉 Key 会自动清除。" },
+    body: "DeepSeek 是纯文本模型。要识别微信截图、箱单照片或纯扫描 PDF，点「一键填智谱免费视觉」填入智谱地址和 glm-4v-flash，再粘贴对应的 Key。切换视觉服务商域名时会清除旧视觉 Key。未配置时仍可手工补录。" },
   { title: "第 4 步 · 测试并保存", target: "api-settings-actions",
     body: "先点「测试连接」，看到「连接成功」和耗时后，再点「保存生效」，全站都会使用此配置。随时可点「清除恢复默认」，恢复系统默认服务。" },
 ];
@@ -238,8 +238,8 @@ export function ApiSettings() {
         <Input id="api-key" type="password" value={config.apiKey} onChange={(event) => update("apiKey", event.target.value)} placeholder="sk-..." autoComplete="off" />
       </div>
       <div className="api-settings-form" data-tour-target="api-vision-fields">
-        <label htmlFor="api-vision-model">视觉模型（可选，用于图片附件）</label>
-        <Input id="api-vision-model" value={config.visionModel ?? ""} onChange={(event) => update("visionModel", event.target.value)} placeholder="如 qwen-vl-plus / glm-4v-flash / gpt-4o-mini（纯扫描 PDF 请手工补录）" />
+        <label htmlFor="api-vision-model">视觉模型（可选，用于图片附件和纯扫描 PDF）</label>
+        <Input id="api-vision-model" value={config.visionModel ?? ""} onChange={(event) => update("visionModel", event.target.value)} placeholder="如 qwen-vl-plus / glm-4v-flash / gpt-4o-mini" />
         <label htmlFor="api-vision-base-url">独立视觉 Base URL（主模型为 DeepSeek 等纯文本时可选）</label>
         <Input id="api-vision-base-url" value={config.visionBaseUrl ?? ""} onChange={(event) => update("visionBaseUrl", event.target.value)} placeholder="留空复用主服务商；如 https://open.bigmodel.cn/api/paas/v4" autoComplete="url" />
         <label htmlFor="api-vision-key">独立视觉 API Key（跨服务商时填写）</label>

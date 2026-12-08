@@ -245,11 +245,7 @@ function visionText(value: unknown) {
   }).join("\n").trim();
 }
 
-export async function callAiVisionText({ request, mimeType, image }: {
-  request: Request;
-  mimeType: string;
-  image: Buffer;
-}) {
+function visionSettings(request: Request) {
   const userKey = request.headers.get("x-user-llm-key")?.trim();
   const userBase = request.headers.get("x-user-llm-base-url")?.trim();
   const textModel = request.headers.get("x-user-llm-model")?.trim();
@@ -273,6 +269,19 @@ export async function callAiVisionText({ request, mimeType, image }: {
   const key = byokReady ? byokVisionKey! : serverKey;
   const model = byokReady ? byokModel! : serverModel;
   const base = byokReady ? byokVisionBase! : serverBase;
+  return { source, key, model, base, userKey, byokVisionKey, serverKey };
+}
+
+export function hasAiVisionConfig(request: Request) {
+  return visionSettings(request).source !== "none";
+}
+
+export async function callAiVisionText({ request, mimeType, image }: {
+  request: Request;
+  mimeType: string;
+  image: Buffer;
+}) {
+  const { source, key, model, base, userKey, byokVisionKey, serverKey } = visionSettings(request);
   const fail = (error: string) => ({ ok: false as const, source, error });
   if (source === "none" || !key || !model || !base) return { ...fail("未配置视觉模型。"), reason: "vision_unconfigured" as const };
   if (!allowed(request)) return fail("请求过于频繁，请稍后再试。");

@@ -143,7 +143,7 @@ const incompleteAddress = /\b(?:detailed|full|street) (?:pickup )?address (?:omi
 const doorToDoor = /\bdoor[ -]+to[ -]+door\b|门到门/i;
 const sectionHeading = /^[ \t]*(?:(?:[-–—]{2,}|attachment[ \t]+extract[ \t]*[-–—:])[ \t]*)?(?:同[ \t]*PO[ \t]*|commercial[ \t]+)?(customer email|客户邮件|packing list|箱单|important notice|重要声明|(?:sea[ \t]+)?transport report|MSDS|SDS)(?:[ \t]*[（(][^)）\r\n]*[)）])?[ \t]*(?:[-–—]{2,}[ \t]*)?(?:[:：][ \t]*|(?=\r?$))/gim;
 const attachmentHeading = /^[ \t]*---[ \t]*(?:attachment|附件)[:：][^\r\n]*?---[ \t]*(?=\r?$)/gim;
-const attachmentPageLabel = /^\[附件[:：] [^\r\n]* · 第 \d+ 页\]\r?$/gm;
+const attachmentPageLabel = /^\[附件[:：] [^\r\n]* · 第 \d+ 页(?:（扫描件视觉识别）)?\]\r?$/gm;
 const packingHeading = /^(?:packing list|箱单)$/i;
 const mailHeading = /^(?:customer email|客户邮件)$/i;
 const historyHeading = /^[ \t]*(?:[-–—]{2,}[ \t]*(?:original message\b|forwarded message\b|原始邮件)[^\r\n]*|On [^\r\n]{1,150} wrote:|>)/im;

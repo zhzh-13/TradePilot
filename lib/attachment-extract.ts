@@ -1,7 +1,8 @@
 import "server-only";
 
-import { getDocumentProxy } from "unpdf";
-import { callAiVisionText } from "./ai-client";
+import { deflateSync } from "node:zlib";
+import { extractImages, getDocumentProxy } from "unpdf";
+import { callAiVisionText, hasAiVisionConfig } from "./ai-client";
 import { attachmentExtension, isImageUpload, isVisionImage, maxImageBytes, sniffImageKind, type ImageKind } from "./image-format";
 
 const MAX_FILES = 3;
@@ -9,6 +10,10 @@ const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 const MAX_BINARY_BYTES = maxImageBytes;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_CHARS = 12_000;
+const MAX_PDF_PAGES = 8;
+const MAX_SCAN_PAGES = 3;
+const MIN_PAGE_CHARS = 20;
+const scanUnconfigured = "PDF 文字层过少，可能是扫描件。请在 API 设置中配置视觉模型（可点「一键填智谱免费视觉」）后重试，或直接手动补录。";
 
 export type AttachmentKind = "txt" | "eml" | "pdf" | ImageKind | "jpg" | "heif" | "unknown";
 export type AttachmentStatus = "parsed" | "partial" | "needs_manual_text" | "rejected";
@@ -63,11 +68,55 @@ function validMime(kind: AttachmentKind, mime: string, image: boolean) {
   return false;
 }
 
-async function extractPdf(bytes: Buffer, name: string): Promise<Extracted> {
-  const document = await getDocumentProxy(bytes, { verbosity: 0, useWasm: false });
+function pngChunk(type: string, data: Uint8Array) {
+  const chunk = Buffer.allocUnsafe(12 + data.length);
+  chunk.writeUInt32BE(data.length);
+  chunk.write(type, 4, "ascii");
+  chunk.set(data, 8);
+  let crc = -1;
+  for (const byte of chunk.subarray(4, 8 + data.length)) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  chunk.writeUInt32BE((~crc) >>> 0, 8 + data.length);
+  return chunk;
+}
+
+function scanPng({ data, width, height }: Awaited<ReturnType<typeof extractImages>>[number], maxSide: number) {
+  const scale = Math.min(1, maxSide / Math.max(width, height));
+  const w = Math.max(1, Math.floor(width * scale));
+  const h = Math.max(1, Math.floor(height * scale));
+  const stride = 1 + w * 3;
+  const rows = Buffer.alloc(stride * h);
+  for (let y = 0; y < h; y++) {
+    const sourceRow = Math.floor(y * height / h) * width;
+    for (let x = 0; x < w; x++) {
+      const from = (sourceRow + Math.floor(x * width / w)) * 4;
+      const to = y * stride + 1 + x * 3;
+      const alpha = data[from + 3] / 255;
+      for (let channel = 0; channel < 3; channel++) rows[to + channel] = Math.round(255 + (data[from + channel] - 255) * alpha);
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(w);
+  header.writeUInt32BE(h, 4);
+  header[8] = 8;
+  header[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk("IHDR", header), pngChunk("IDAT", deflateSync(rows)), pngChunk("IEND", Buffer.alloc(0))]);
+}
+
+async function extractPdf(bytes: Buffer, name: string, request: Request): Promise<Extracted> {
+  const document = await getDocumentProxy(new Uint8Array(bytes), {
+    verbosity: 0, useWasm: false, isOffscreenCanvasSupported: false, isImageDecoderSupported: false, maxImageSize: 16_000_000,
+  });
   const totalPages = document.numPages;
-  const pageCount = Math.min(totalPages, 8);
+  const pageCount = Math.min(totalPages, MAX_PDF_PAGES);
   const pages: string[] = [];
+  const scans: number[] = [];
+  const recognized = new Set<number>();
+  const notes = new Set<string>();
+  let source: AttachmentResult["source"] = "pdf";
   try {
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
       const page = await document.getPage(pageNumber);
@@ -77,22 +126,60 @@ async function extractPdf(bytes: Buffer, name: string): Promise<Extracted> {
         if ("str" in item) text += item.str + (item.hasEOL ? "\n" : "");
         if (text.length >= MAX_TEXT_CHARS) break;
       }
-      pages.push(text.slice(0, MAX_TEXT_CHARS).trim());
+      text = text.slice(0, MAX_TEXT_CHARS).trim();
+      const scanned = text.replace(/\s/g, "").length < MIN_PAGE_CHARS;
+      if (scanned) scans.push(pageNumber);
+      pages.push(scanned ? "" : text);
+    }
+    if (scans.length && !hasAiVisionConfig(request)) notes.add(scanUnconfigured);
+    else if (scans.length) {
+      for (const pageNumber of scans.slice(0, MAX_SCAN_PAGES)) {
+        try {
+          const images = await extractImages(document, pageNumber, { format: "rgba" });
+          const main = images.filter(({ width, height }) => width >= 120 && height >= 120 && width * height >= 40_000)
+            .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+          if (!main) {
+            notes.add("部分扫描页没有可提取的主图，请手动补录。");
+            continue;
+          }
+          let image = scanPng(main, 1800);
+          if (image.length > 4.5 * 1024 * 1024) image = scanPng(main, 1200);
+          const vision = await callAiVisionText({ request, mimeType: "image/png", image });
+          if (!vision.ok) {
+            if ("reason" in vision && vision.reason === "vision_unconfigured") {
+              notes.add(scanUnconfigured);
+              break;
+            }
+            notes.add("扫描页视觉识别未完成。" + vision.error + " 请重试或手动补录。");
+            continue;
+          }
+          pages[pageNumber - 1] = vision.text.slice(0, MAX_TEXT_CHARS);
+          recognized.add(pageNumber);
+          source = vision.source;
+        } catch {
+          notes.add("部分扫描页图片无法提取，请手动补录或重新上传。");
+        }
+      }
+      if (scans.length > MAX_SCAN_PAGES) notes.add("每份 PDF 最多识别前 3 个扫描页，请补录其余页。");
     }
   } finally {
     await document.loadingTask.destroy();
   }
+  if (totalPages > pageCount) notes.add("只读取前 8 页，请补录其余页。");
+  if (recognized.size) notes.add("已自动通过视觉模型识别扫描 PDF 内容，请核对关键货况数字。");
   const count = pages.join("").replace(/\s/g, "").length;
-  const partial = pages.some((page) => !page) || totalPages > pageCount;
-  const status = count < 20 ? "needs_manual_text" : partial ? "partial" : "parsed";
-  const text = status === "needs_manual_text" ? "" : pages.flatMap((value, index) => value
-    ? [`[附件: ${name} · 第 ${index + 1} 页]\n${value}`] : []).join("\n\n").slice(0, MAX_TEXT_CHARS);
+  const status = !count ? "needs_manual_text" : pages.some(page => !page) || totalPages > pageCount ? "partial" : "parsed";
+  const text = pages.flatMap((value, index) => {
+    const pageNumber = index + 1;
+    const scan = recognized.has(pageNumber) ? "（扫描件视觉识别）" : "";
+    return value ? [`[附件: ${name} · 第 ${pageNumber} 页${scan}]\n${value}`] : [];
+  }).join("\n\n").slice(0, MAX_TEXT_CHARS);
   return {
     text,
     result: {
-      name, kind: "pdf", status, pages: pageCount, extracted_chars: count < 20 ? 0 : count, source: count < 20 ? "none" : "pdf",
+      name, kind: "pdf", status, pages: pageCount, extracted_chars: count, source: count ? source : "none",
       ...(text && { extracted_preview: preview(text) }),
-      ...(status !== "parsed" && { note: status === "partial" ? "部分页面无文字层或超过前 8 页范围，请补录缺失内容。" : "PDF 文字层过少，可能是扫描件，请手动补录。" }),
+      ...(notes.size > 0 && { note: [...notes].join(" ") }),
     },
   };
 }
@@ -136,7 +223,7 @@ async function extractOne(file: File, request: Request, manualText: string | und
     }
     if (!validMime(kind, mime, image)) return rejected("文件类型与扩展名不匹配。");
     if (manualText?.trim()) return manual();
-    try { return await extractPdf(bytes, name); }
+    try { return await extractPdf(bytes, name, request); }
     catch { return manualNeeded("无法读取 PDF 文字层，请检查文件或手动补录。"); }
   }
   const actual = sniffImageKind(bytes);

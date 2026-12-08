@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+import { EventEmitter } from "node:events";
+import type { ClientRequest, IncomingMessage } from "node:http";
+import https from "node:https";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import { Readable } from "node:stream";
 import test, { beforeEach } from "node:test";
+import { deflateSync, inflateSync } from "node:zlib";
 import { createJiti } from "jiti";
 import type { AnalysisResult } from "../lib/desk-draft";
 
@@ -21,20 +26,30 @@ beforeEach(() => {
   }
 });
 
-function pdfWithText(...pages: string[]) {
+function fixturePdf(pages: (string | null)[]) {
   const pageIds = pages.map((_, index) => 4 + index * 2);
+  const imageId = 4 + pages.length * 2;
+  const width = 2100, height = 300;
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pages.length} >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ];
   pages.forEach((text, index) => {
-    const stream = `BT /F1 12 Tf 18 220 Td (${text}) Tj ET`;
+    const scanned = text === null;
+    const stream = scanned ? "q 600 0 0 300 0 0 cm /Scan Do Q" : `BT /F1 12 Tf 18 220 Td (${text}) Tj ET`;
+    const resources = scanned ? `/XObject << /Scan ${imageId} 0 R >>` : "/Font << /F1 3 0 R >>";
     objects.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 300] /Contents ${pageIds[index] + 1} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 300] /Contents ${pageIds[index] + 1} 0 R /Resources << ${resources} >> >>`,
       `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
     );
   });
+  if (pages.includes(null)) {
+    const pixels = Buffer.alloc(width * height, 220);
+    pixels.fill(30, 40 * width, 60 * width);
+    const stream = deflateSync(pixels).toString("hex") + ">";
+    objects.push(`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter [/ASCIIHexDecode /FlateDecode] /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+  }
   let output = "%PDF-1.4\n";
   const offsets = [0];
   objects.forEach((object, index) => {
@@ -50,21 +65,21 @@ function pdfWithText(...pages: string[]) {
 const endpoint = "http://localhost/api/analyze/attachment";
 const cargo = "10 cartons, 1000 kg gross, 40 x 30 x 20 cm each.";
 const txt = (text: string, name = "packing.txt") => new File([text], name, { type: "text/plain" });
-const pdf = (pages: string[], name = "packing.pdf") => new File([pdfWithText(...pages)], name, { type: "application/pdf" });
+const pdf = (pages: (string | null)[], name = "packing.pdf") => new File([fixturePdf(pages)], name, { type: "application/pdf" });
 const image = (name = "packing.png") => new File([Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0a8AAAAASUVORK5CYII=", "base64",
 )], name, { type: "image/png" });
 
-function post(files: File[], text = "", manual?: Record<string, string>) {
+function post(files: File[], text = "", manual?: Record<string, string>, headers?: HeadersInit) {
   const form = new FormData();
   form.append("text", text);
   for (const file of files) form.append("files", file);
   if (manual) form.append("manual_texts", JSON.stringify(manual));
-  return POST(new Request(endpoint, { method: "POST", body: form }));
+  return POST(new Request(endpoint, { method: "POST", body: form, headers }));
 }
 
-async function analyze(files: File[], text?: string, manual?: Record<string, string>) {
-  const response = await post(files, text, manual);
+async function analyze(files: File[], text?: string, manual?: Record<string, string>, headers?: HeadersInit) {
+  const response = await post(files, text, manual, headers);
   assert.equal(response.status, 200);
   const result = await response.json() as AnalysisResult;
   assert.ok(result.attachment_results);
@@ -217,6 +232,104 @@ test("extracts piece count, gross weight and dimensions from a text PDF with all
   assert.equal(analysis.pieces?.value, 10);
   assert.deepEqual(analysis.gross_weight?.value, { amount: 1000, unit: "kg" });
   assert.deepEqual(analysis.dimensions?.value, { length: 40, width: 30, height: 20, unit: "cm" });
+});
+
+test("extracts and resizes an embedded scanned PDF image, then uses isolated BYOK vision", async t => {
+  const sent: { endpoint: string; model: string; authorization: unknown; png: Buffer }[] = [];
+  const upstream = t.mock.method(https, "request", (url: URL, options: https.RequestOptions,
+    reply: (response: IncomingMessage) => void) => {
+    const request = new EventEmitter();
+    return Object.assign(request, { end(body: string) {
+      const payload = JSON.parse(body);
+      const dataUrl = payload.messages[0].content[1].image_url.url as string;
+      assert.match(dataUrl, /^data:image\/png;base64,/);
+      sent.push({ endpoint: url.href, model: payload.model, authorization: new Headers(options.headers as Record<string, string>).get("authorization"),
+        png: Buffer.from(dataUrl.split(",")[1], "base64") });
+      const response = Readable.from([Buffer.from(JSON.stringify({ choices: [{ message: { content: cargo } }] }))]);
+      queueMicrotask(() => reply(Object.assign(response, { statusCode: 200 }) as IncomingMessage));
+    } }) as unknown as ClientRequest;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { upstream.mock.restore(); syncBuiltinESMExports(); });
+  const scan = pdf([null], "scan.pdf");
+  const headers = {
+    "X-User-LLM-Vision-Model": "glm-4v-flash", "X-User-LLM-Vision-Key": "synthetic-vision-key",
+    "X-User-LLM-Vision-Base-URL": "https://vision.invalid/v1",
+    "X-Real-IP": "192.0.2.217",
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { attachment_results: [file], analysis } = await analyze([scan], "", undefined, headers);
+    assert.equal(file.status, "parsed", file.note);
+    assert.equal(file.source, "byok");
+    assert.match(file.extracted_preview!, /第 1 页（扫描件视觉识别）/);
+    assert.match(file.note!, /核对关键货况数字/);
+    assert.equal(analysis.pieces?.value, 10);
+    assert.equal(analysis.gross_weight?.value.amount, 1000);
+    assert.deepEqual(analysis.dimensions?.value, { length: 40, width: 30, height: 20, unit: "cm" });
+  }
+  assert.equal(upstream.mock.callCount(), 2);
+  const [{ endpoint, model, authorization, png }] = sent;
+  assert.equal(endpoint, "https://vision.invalid/v1/chat/completions");
+  assert.equal(model, "glm-4v-flash");
+  assert.equal(authorization, "Bearer synthetic-vision-key");
+  assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  const w = png.readUInt32BE(16), h = png.readUInt32BE(20);
+  assert.deepEqual([w, h], [1800, 257]);
+  assert.ok(png.length <= 4.5 * 1024 * 1024);
+  const rows = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
+  assert.equal(rows.length, h * (1 + w * 3));
+  assert.deepEqual([...rows.subarray(1, 4)], [220, 220, 220]);
+});
+
+test("embedded scans prompt for vision or manual entry when vision is missing, preserving mixed text pages", async t => {
+  const outbound = t.mock.method(https, "request");
+  const fetch = t.mock.method(globalThis, "fetch");
+  const pure = await analyze([pdf([null])]);
+  assert.equal(pure.attachment_results[0].status, "needs_manual_text");
+  assert.equal(pure.attachment_results[0].source, "none");
+  assert.match(pure.attachment_results[0].note!, /配置视觉模型.*一键填智谱免费视觉.*手动补录/);
+  assert.equal(pure.analysis.pieces, null);
+  const mixed = await analyze([pdf([cargo, null])]);
+  assert.equal(mixed.attachment_results[0].status, "partial");
+  assert.equal(mixed.attachment_results[0].source, "pdf");
+  assert.equal(mixed.analysis.pieces?.value, 10);
+  const manual = await analyze([pdf([null])], "", { "0": cargo });
+  assert.equal(manual.attachment_results[0].source, "manual");
+  assert.equal(manual.analysis.pieces?.value, 10);
+  assert.equal(outbound.mock.callCount(), 0);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("PDF vision only visits three scan pages and retains text when vision fails", async t => {
+  process.env.OPENAI_VISION_BASE_URL = "https://vision.invalid/v1";
+  process.env.OPENAI_VISION_MODEL = "glm-4v-flash";
+  process.env.OPENAI_VISION_API_KEY = "synthetic-vision-key";
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ choices: [{ message: { content: "Scanned packing details verified." } }] }));
+  const extract = (...pages: (string | null)[]) => analyze([pdf(pages)], "", undefined, { "X-Real-IP": "192.0.2.218" });
+  const electronic = await extract(cargo);
+  assert.equal(electronic.attachment_results[0].source, "pdf");
+  assert.equal(electronic.attachment_results[0].status, "parsed");
+  assert.equal(fetch.mock.callCount(), 0);
+  const long = await extract(null, null, null, null, cargo);
+  assert.equal(long.attachment_results[0].status, "partial");
+  assert.equal(long.attachment_results[0].source, "server");
+  assert.match(long.attachment_results[0].note!, /前 3 个扫描页.*补录/);
+  assert.match(long.attachment_results[0].extracted_preview!, /第 5 页/);
+  assert.equal(fetch.mock.callCount(), 3);
+  fetch.mock.mockImplementation(async () => new Response(null, { status: 503 }));
+  const mixed = await extract(cargo, null);
+  assert.equal(mixed.attachment_results[0].status, "partial");
+  assert.equal(mixed.attachment_results[0].source, "pdf");
+  assert.match(mixed.attachment_results[0].note!, /HTTP 503.*补录/);
+  assert.equal(mixed.analysis.pieces?.value, 10);
+  const pure = await extract(null);
+  assert.equal(pure.attachment_results[0].status, "needs_manual_text");
+  assert.match(pure.attachment_results[0].note!, /HTTP 503.*补录/);
+  const noImage = await extract("");
+  assert.equal(noImage.attachment_results[0].status, "needs_manual_text");
+  assert.match(noImage.attachment_results[0].note!, /没有可提取.*补录/);
+  assert.equal(fetch.mock.callCount(), 5);
 });
 
 test("returns HTTP 200 with manual entry guidance for an image-only PDF with no usable text layer", async () => {
