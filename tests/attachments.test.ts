@@ -10,6 +10,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const { POST } = await jiti.import<typeof import("../app/api/analyze/attachment/route")>("../app/api/analyze/attachment/route");
 const { callAiVisionText } = await jiti.import<typeof import("../lib/ai-client")>("../lib/ai-client");
+const { prepareAttachmentImage } = await jiti.import<typeof import("../lib/client-image")>("../lib/client-image");
 const { applyZhipuVisionPresetConfig, emptyUserAiConfig, getUserAiHeaders, updateTextBaseUrlConfig, updateVisionBaseUrlConfig } =
   await jiti.import<typeof import("../lib/client-ai")>("../lib/client-ai");
 
@@ -147,6 +148,59 @@ test("image MIME and filename cannot bypass signature validation", async () => {
   assert.ok(attachment_results.every(file => file.status === "rejected" && /签名校验失败/.test(file.note ?? "")));
 });
 
+test("image content with a PDF extension is rejected with a rename hint", async t => {
+  const upstream = t.mock.method(globalThis, "fetch");
+  const files = [
+    new File([image()], "wechat.pdf", { type: "image/png" }),
+    new File([image()], "album.pdf", { type: "application/pdf" }),
+    new File(["invalid content"], "broken.pdf", { type: "application/pdf" }),
+  ];
+  const { attachment_results: results } = await analyze(files, "", { "0": cargo });
+  assert.ok(results.every(file => file.status === "rejected" && file.kind === "pdf"));
+  for (const file of results.slice(0, 2)) {
+    assert.equal(file.note, "该文件扩展名为 .pdf，但实际内容为图片，请改回 .jpg/.png 后重新上传。");
+  }
+  assert.equal(results[2].note, "文件内容签名校验失败。");
+  assert.equal(upstream.mock.callCount(), 0);
+});
+
+test("browser prepares WebP as JPEG even when WeChat names it .jpg", async t => {
+  const decoded: string[] = [];
+  const encoded: { width: number; height: number; type: string; quality: number }[] = [];
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff]);
+  const canvas = {
+    width: 0, height: 0,
+    getContext: () => ({ fillRect() {}, drawImage() {} }),
+    toBlob(callback: (blob: Blob) => void, type: string, quality: number) {
+      encoded.push({ width: this.width, height: this.height, type, quality });
+      callback(new Blob([jpeg], { type }));
+    },
+  };
+  for (const [name, value] of Object.entries({
+    createImageBitmap: async (blob: Blob) => {
+      decoded.push(blob.type);
+      return { width: 4096, height: 2048, close() {} };
+    },
+    document: { createElement: () => canvas },
+  })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : Reflect.deleteProperty(globalThis, name));
+  }
+  const webp = Buffer.from("RIFF\u001a\u0000\u0000\u0000WEBP");
+  for (const [name, type] of [["album.webp", "image/webp"], ["mmexport.jpg", "image/jpeg"]]) {
+    const { file } = await prepareAttachmentImage(new File([webp], name, { type }));
+    assert.equal(file.name, name.replace(/\.[^.]+$/, ".jpg"));
+    assert.equal(file.type, "image/jpeg");
+    assert.deepEqual(new Uint8Array(await file.arrayBuffer()), jpeg);
+  }
+  for (const file of [image(), new File([jpeg], "photo.jpg", { type: "image/jpeg" })]) {
+    assert.equal((await prepareAttachmentImage(file)).file, file);
+  }
+  assert.deepEqual(decoded, ["image/webp", "image/webp"]);
+  assert.deepEqual(encoded, Array(2).fill({ width: 2048, height: 1024, type: "image/jpeg", quality: 0.88 }));
+});
+
 test("blocks more than 10 MiB of attachments in one request", async () => {
   const size = 5 * 1024 * 1024;
   const binary = new File([Buffer.alloc(size)], "packing.pdf", { type: "application/pdf" });
@@ -263,10 +317,12 @@ test("uses the server vision tuple for text-only BYOK and sends a canonical imag
   process.env.OPENAI_VISION_API_KEY = "synthetic-vision-key";
   process.env.OPENAI_VISION_BASE_URL = "https://vision.example/v1";
   const sent: { url: string; key: string | null; format: unknown }[] = [];
+  const timeout = t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const payload = JSON.parse(String(init.body));
     sent.push({ url, key: new Headers(init.headers).get("authorization"), format: payload.response_format });
     assert.equal(payload.model, "synthetic-vision-model");
+    assert.equal(payload.max_tokens, 1024);
     assert.match(payload.messages[0].content[1].image_url.url, /^data:image\/png;base64,/);
     return Response.json({ choices: [{ message: { content: cargo } }] });
   });
@@ -274,6 +330,7 @@ test("uses the server vision tuple for text-only BYOK and sends a canonical imag
     "X-User-LLM-Key": "synthetic-user-key", "X-User-LLM-Base-URL": "https://byok.example/v1", "X-User-LLM-Model": "deepseek-chat",
   } });
   const result = await callAiVisionText({ request, mimeType: "image/png", image: Buffer.from([1]) });
+  assert.deepEqual(timeout.mock.calls.map(call => call.arguments), [[25_000]]);
   assert.deepEqual(result, { ok: true, source: "server", text: cargo });
   assert.deepEqual(sent, [{ url: "https://vision.example/v1/chat/completions", key: "Bearer synthetic-vision-key", format: undefined }]);
 });

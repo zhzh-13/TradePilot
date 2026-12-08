@@ -1,4 +1,4 @@
-import { isImageUpload, isVisionImage, maxImageBytes, sniffImageKind } from "./image-format";
+import { isImageUpload, maxImageBytes, sniffImageKind } from "./image-format";
 
 async function drawJpeg(source: CanvasImageSource, width: number, height: number) {
   const scale = Math.min(1, 2048 / Math.max(width, height));
@@ -35,7 +35,7 @@ export async function prepareAttachmentImage(file: File) {
   try {
     const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
     const initial = sniffImageKind(head);
-    if (isVisionImage(initial) && file.size <= maxImageBytes) return { file };
+    if ((initial === "jpeg" || initial === "png") && file.size <= maxImageBytes) return { file };
     const kind = initial ?? (String.fromCharCode(...head.subarray(4, 8)) === "ftyp"
       ? sniffImageKind(new Uint8Array(await file.slice(0, 4096).arrayBuffer())) : null);
     if (!kind) return { file };

@@ -115,7 +115,8 @@ async function extractOne(file: File, request: Request, manualText: string | und
   };
   if (kind === "unknown" && !image) return rejected("仅支持 PDF、常见图片、TXT 和 EML。");
   if (file.size > limit) return rejected(`单文件超过 ${limit / 1024 / 1024} MB 限制。`);
-  if (!validMime(kind, file.type.split(";")[0].trim().toLowerCase(), image)) return rejected("文件类型与扩展名不匹配。");
+  const mime = file.type.split(";")[0].trim().toLowerCase();
+  if (kind !== "pdf" && !validMime(kind, mime, image)) return rejected("文件类型与扩展名不匹配。");
   const manual = () => parsed(manualText!, "manual", "已采用本次手动补录文本。");
   if (image && !file.size) return manualText?.trim() ? manual()
     : manualNeeded("图片为空。请在微信中点「查看原图」后重新保存上传，或直接手动补录。");
@@ -128,7 +129,12 @@ async function extractOne(file: File, request: Request, manualText: string | und
     }
   }
   if (!image) {
-    if (!hasPrefix(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return rejected("文件内容签名校验失败。");
+    if (!hasPrefix(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) {
+      return rejected(sniffImageKind(bytes)
+        ? "该文件扩展名为 .pdf，但实际内容为图片，请改回 .jpg/.png 后重新上传。"
+        : "文件内容签名校验失败。");
+    }
+    if (!validMime(kind, mime, image)) return rejected("文件类型与扩展名不匹配。");
     if (manualText?.trim()) return manual();
     try { return await extractPdf(bytes, name); }
     catch { return manualNeeded("无法读取 PDF 文字层，请检查文件或手动补录。"); }
