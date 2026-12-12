@@ -39,13 +39,25 @@ export function writeDeskSession(session: DeskSession) {
   }
 }
 
-export function insertEnglishSnippet(draft: string, snippet: string) {
+const englishClosing = /^[ \t]*(?:(?:best regards|kind regards|warm regards|regards|sincerely|best|thank you|thanks)[,!]?|顺祝商祺[！!])[ \t]*$/gim;
+const chineseClosing = /^[ \t]*(?:顺祝商祺|顺颂商祺|祝商祺|此致|祝好|谨上|商祺|谢谢|感谢)[，,！!。]?[ \t]*$/gm;
+
+function insertBeforeClosing(draft: string, snippet: string, closings: RegExp) {
   const normalized = (value: string) => value.replace(/\s+/g, " ").trim();
   if (!snippet.trim() || normalized(draft).includes(normalized(snippet))) return draft;
-  const closing = [...draft.matchAll(/(^|\n)(?:(?:best regards|kind regards|regards|sincerely|best|thank you|thanks)[,!]|顺祝商祺[！!])[ \t]*(?:\r?\n|$)/gim)].at(-1);
-  if (closing?.index !== undefined) {
-    const position = closing.index + closing[1].length;
-    return draft.slice(0, position) + snippet.trim() + "\n\n" + draft.slice(position);
-  }
-  return draft + (draft ? "\n\n" : "") + snippet.trim();
+
+  const position = [...draft.matchAll(closings)].at(-1)?.index ?? draft.length;
+  const body = draft.slice(0, position);
+  const newline = draft.includes("\r\n") ? "\r\n" : "\n";
+  const gap = !body || /\r?\n[ \t]*\r?\n$/.test(body) ? "" : body.endsWith("\n") ? newline : newline + newline;
+  const closing = draft.slice(position);
+  return body + gap + snippet.trim() + (closing ? newline + newline + closing : "");
+}
+
+export function insertEnglishSnippet(draft: string, snippet: string) {
+  return insertBeforeClosing(draft, snippet, englishClosing);
+}
+
+export function insertChineseSnippet(draft: string, snippet: string) {
+  return insertBeforeClosing(draft, snippet, chineseClosing);
 }
