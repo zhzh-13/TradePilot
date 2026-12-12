@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { createJiti } from "jiti";
-import { insertEnglishSnippet } from "../lib/desk-draft";
+import { insertChineseSnippet, insertEnglishSnippet } from "../lib/desk-draft";
 import { cards, zhihuAnchors, zhihuCache } from "../lib/seed-data";
 import { readSimulatorCases, runSimulatorCase } from "../lib/simulator-cases";
 import { buildSimulatorReview } from "../lib/simulator-review";
@@ -307,6 +307,45 @@ test("adoption preserves edits and the closing, and is idempotent", () => {
   const inserted = insertEnglishSnippet(draft, phrase);
   assert.equal(inserted, draft.replace("Best regards", phrase + "\n\nBest regards"));
   assert.equal(insertEnglishSnippet(inserted, phrase), inserted);
+});
+
+test("English adoption inserts before closings with or without punctuation and keeps the signature", () => {
+  const body = "Hi Jordan,\n\nMy manually edited sentence.";
+  const phrase = "Could you confirm who files the ISF?";
+  for (const closing of ["Best regards", "Best regards,\nTradePilot", "Best regards,\n[Your Name]",
+    "Kind regards!", "Warm regards,\nMe", "Regards", "Sincerely", "Best", "Thank you", "Thanks"]) {
+    const actual = insertEnglishSnippet(body + "\n\n" + closing, phrase);
+    assert.equal(actual, body + "\n\n" + phrase + "\n\n" + closing);
+    assert.equal(insertEnglishSnippet(actual, "Could you confirm\n who files the ISF?"), actual);
+  }
+  assert.equal(insertEnglishSnippet("Thanks,\nBest regards", phrase), "Thanks,\n\n" + phrase + "\n\nBest regards");
+  assert.equal(insertEnglishSnippet(body, phrase), body + "\n\n" + phrase);
+});
+
+test("Chinese adoption inserts before the last closing and preserves each signature", () => {
+  const body = "您好，\n\n这是已编辑的回复。";
+  const phrase = "请确认 ISF 申报方。";
+  for (const closing of ["顺祝商祺，\nTradePilot", "顺颂商祺，\n[您的姓名]", "顺祝商祺", "此致\n敬礼",
+    "此致", "顺祝商祺！", "祝商祺,", "祝好!", "谨上。", "商祺", "谢谢，", "感谢", ""]) {
+    const original = body + (closing ? "\n\n" + closing : "");
+    const expected = body + "\n\n" + phrase + (closing ? "\n\n" + closing : "");
+    const actual = insertChineseSnippet(original, phrase);
+    assert.equal(actual, expected);
+    assert.equal(insertChineseSnippet(actual, " 请确认\n ISF 申报方。 "), actual);
+  }
+  const draft = "谢谢！\r\n此致\r\n敬礼\r\nTradePilot";
+  assert.equal(insertChineseSnippet(draft, phrase), "谢谢！\r\n\r\n" + phrase + "\r\n\r\n此致\r\n敬礼\r\nTradePilot");
+  assert.equal(insertChineseSnippet(body, "   "), body);
+});
+
+test("all 26 Zhihu anchors include a customer-facing phrase in both languages", () => {
+  assert.equal(zhihuCache.length, 26);
+  for (const { anchor_id, adoptable_snippet, adoptable_snippet_zh } of zhihuCache) {
+    assert.match(adoptable_snippet, /[a-z]/i, anchor_id);
+    assert.match(adoptable_snippet_zh, /\p{Script=Han}/u, anchor_id);
+    assert.doesNotMatch(adoptable_snippet + "\n" + adoptable_snippet_zh,
+      /\bcost[ _-]floor(?:[ _-]usd)?\b|\bsupplier[ _-](?:code|id)\b|供应商(?:内部)?(?:代号|编号)|内部(?:成本|底价)|\bPARTNER-DEMO-[\w-]+\b/i, anchor_id);
+  }
 });
 
 test("a question about a future final quote can be sent while cargo details are missing", () => {

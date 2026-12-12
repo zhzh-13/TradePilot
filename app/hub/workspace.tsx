@@ -5,9 +5,9 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { Badge, Button, Dialog, Input, Tabs, Textarea } from "@/components/ui";
-import { ZhihuResults } from "@/components/zhihu-results";
+import { resolveZhihuSnippetZh, ZhihuResults } from "@/components/zhihu-results";
 import { MascotBadge } from "@/components/mascot-badge";
-import { insertEnglishSnippet, readDeskSession, writeDeskSession } from "@/lib/desk-draft";
+import { insertChineseSnippet, insertEnglishSnippet, readDeskSession, writeDeskSession, type ReplyDraft } from "@/lib/desk-draft";
 import type { RoutePrefill } from "@/lib/desk-business";
 import { addKnowledgeCard, removeExternalRoute, useLocalAssets } from "@/lib/local-store";
 import type { ZhihuAnchor } from "@/lib/seed-data";
@@ -45,9 +45,9 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
   const [linkedCard, setLinkedCard] = useState(initialCard);
   const [cardId, setCardId] = useState<string>();
   const [galleryTools, setGalleryTools] = useState<HTMLDivElement | null>(null);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<ReplyDraft | null>(null);
   const knowledge = useRef<HTMLElement>(null);
-  useEffect(() => setDraft(readDeskSession()?.draft?.en ?? null), []);
+  useEffect(() => setDraft(readDeskSession()?.draft ?? null), []);
   const [showForm, setShowForm] = useState(Boolean(prefill));
   const [showCardForm, setShowCardForm] = useState(false);
   const [cardTitle, setCardTitle] = useState("");
@@ -251,13 +251,16 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
             <div className="panel-heading" data-tour-target="hub-knowledge"><h2><BookOpen size={17} aria-hidden="true" /> 前辈怎么说</h2><MascotBadge pose="scan" /></div>
             <div className="section-body">
               {activeAnchor ? <ZhihuResults key={activeAnchor.id} anchor={activeAnchor} canAdopt={draft !== null}
-                draft={draft ?? ""} onAdopt={(snippet) => {
+                draft={draft} onAdopt={(snippetEn, snippetZh) => {
                   const session = readDeskSession();
-                  if (!session?.draft) return "当前没有英文草稿，请先在工作台解析询盘。";
-                  const en = insertEnglishSnippet(session.draft.en, snippet);
-                  if (!writeDeskSession({ ...session, draft: { ...session.draft, en } })) return "当前浏览器无法保存草稿，请在工作台采纳。";
-                  setDraft(en);
-                  return "已写入工作台的英文草稿。";
+                  if (!session?.draft) return "当前没有双语草稿，请先在工作台解析询盘。";
+                  const updatedDraft = {
+                    en: insertEnglishSnippet(session.draft.en, snippetEn),
+                    zh: insertChineseSnippet(session.draft.zh, resolveZhihuSnippetZh(activeAnchor, snippetZh)),
+                  };
+                  if (!writeDeskSession({ ...session, draft: updatedDraft })) return "当前浏览器无法保存草稿，请在工作台采纳。";
+                  setDraft(updatedDraft);
+                  return "已写入工作台的双语草稿。";
                 }} /> : <p className="muted">从知识卡选择一个问题。</p>}
               {activeAnchor && <Link href="/desk" className="inline-action">返回工作台 <ArrowRight size={13} aria-hidden="true" /></Link>}
             </div>

@@ -273,6 +273,7 @@ export const ZhihuCacheEntrySchema = z.object({
   anchor_id: text,
   senior_summary: text,
   adoptable_snippet: text,
+  adoptable_snippet_zh: text,
   pitfall_tip: text,
 }).strict();
 export type ZhihuCacheEntry = z.infer<typeof ZhihuCacheEntrySchema>;
@@ -283,6 +284,7 @@ export const ZhihuRefSchema = z.object({
   summary: text,
   url: referenceUrl,
   adoptable_snippet: text,
+  adoptable_snippet_zh: text.optional(),
   pitfall_tip: text.optional(),
   source_summary: text.optional(),
   source_type: z.enum(["zhihu", "local_playbook"]).optional(),

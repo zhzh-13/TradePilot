@@ -6,8 +6,9 @@ import { ZhihuRefSchema, type ZhihuCacheEntry, type ZhihuRef } from "@/shared/sc
 const playbook = new Map(zhihuCache.map((entry) => [entry.anchor_id, entry]));
 const cache = new Map<string, { until: number; refs: ZhihuRef[] }>();
 const sourceSchema = ZhihuRefSchema
-  .pick({ author: true, summary: true, url: true, adoptable_snippet: true })
-  .partial({ adoptable_snippet: true });
+  .pick({ author: true, summary: true, url: true, adoptable_snippet: true, adoptable_snippet_zh: true })
+  .partial({ adoptable_snippet: true })
+  .extend({ adoptable_snippet_zh: ZhihuRefSchema.shape.adoptable_snippet_zh.catch(undefined) });
 const searchResponse = z.object({
   Code: z.literal(0),
   Data: z.object({ Items: z.array(z.object({ Title: z.string(), ContentText: z.string(), AuthorName: z.string(), Url: z.string() })) }),
@@ -21,6 +22,7 @@ const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
 type SearchKind = "search" | "answer";
 export const isZhihuConfigured = () => Boolean(process.env.ZHIHU_API_KEY?.trim());
 const defaultSnippet = "Please confirm the origin, destination, cargo-ready date and packing details so we can check available options.";
+const defaultSnippetZh = "请确认起运地、目的地、货好日期和装箱信息，以便我们查询可用的运输方案。";
 const normalizeAnchor = (value: string) => value.normalize("NFKC").trim().toLowerCase();
 const findAnchor = (value: string) => {
   const key = normalizeAnchor(value);
@@ -29,7 +31,12 @@ const findAnchor = (value: string) => {
 };
 
 function playbookFields(entry: ZhihuCacheEntry) {
-  return { summary: entry.senior_summary, adoptable_snippet: entry.adoptable_snippet, pitfall_tip: entry.pitfall_tip };
+  return {
+    summary: entry.senior_summary,
+    adoptable_snippet: entry.adoptable_snippet,
+    adoptable_snippet_zh: entry.adoptable_snippet_zh,
+    pitfall_tip: entry.pitfall_tip,
+  };
 }
 
 function localRefs(anchor: string, query: string, entry?: ZhihuCacheEntry): ZhihuRef[] {
@@ -39,6 +46,7 @@ function localRefs(anchor: string, query: string, entry?: ZhihuCacheEntry): Zhih
     ...(entry ? playbookFields(entry) : {
       summary: "先核对起讫地、货好日、货物规格和贸易条款，再对齐报价范围及舱位。",
       adoptable_snippet: defaultSnippet,
+      adoptable_snippet_zh: defaultSnippetZh,
     }),
   })];
 }
@@ -53,6 +61,7 @@ function validRefs(items: unknown[], anchor: string, entry?: ZhihuCacheEntry): Z
     return [{
       ...ref.data, anchor, source_type: "zhihu" as const,
       adoptable_snippet: ref.data.adoptable_snippet ?? entry?.adoptable_snippet ?? defaultSnippet,
+      adoptable_snippet_zh: ref.data.adoptable_snippet_zh ?? entry?.adoptable_snippet_zh ?? defaultSnippetZh,
       ...(entry ? { pitfall_tip: entry.pitfall_tip } : {}),
     }];
   }).slice(0, 5);
@@ -88,7 +97,7 @@ async function fetchRefs(anchor: string, query: string, kind: SearchKind, entry?
         model: "zhida-agent", stream: false,
         messages: [{
           role: "user",
-          content: "基于可溯源的知乎原帖回答货代问题。只返回 JSON 数组，每项含 author（原帖作者）、url（原帖链接）、summary（简短中文摘要）、adoptable_snippet（可用的英文客户确认语句）。无来源请返回空数组。\n问题：" + query,
+          content: "基于可溯源的知乎原帖回答货代问题。只返回 JSON 数组，每项含 author（原帖作者）、url（原帖链接）、summary（简短中文摘要）、adoptable_snippet（可用的英文客户确认语句）和可选的 adoptable_snippet_zh（对应的中文客户确认语句）。无来源请返回空数组。\n问题：" + query,
         }],
       }),
     });
