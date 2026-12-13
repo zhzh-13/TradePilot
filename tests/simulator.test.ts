@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { createJiti } from "jiti";
-import { insertEnglishSnippet } from "../lib/desk-draft";
+import { insertChineseSnippet, insertEnglishSnippet } from "../lib/desk-draft";
 import { cards, zhihuAnchors, zhihuCache } from "../lib/seed-data";
 import { readSimulatorCases, runSimulatorCase } from "../lib/simulator-cases";
 import { buildSimulatorReview } from "../lib/simulator-review";
@@ -13,6 +13,7 @@ const jiti = createJiti(import.meta.url, {
   tsconfigPaths: true,
   alias: { "server-only": createRequire(import.meta.url).resolve("server-only") },
 });
+const { lookupZhihu } = await jiti.import<typeof import("../lib/zhihu")>("../lib/zhihu");
 const { buildSimulatorHint } = await jiti.import<typeof import("../lib/simulator-guide")>("../lib/simulator-guide");
 const { POST: simulator } = await jiti.import<typeof import("../app/api/simulator/route")>("../app/api/simulator/route");
 const { POST: zhihu } = await jiti.import<typeof import("../app/api/zhihu/route")>("../app/api/zhihu/route");
@@ -310,6 +311,45 @@ test("adoption preserves edits and the closing, and is idempotent", () => {
   assert.equal(insertEnglishSnippet(inserted, phrase), inserted);
 });
 
+test("English adoption inserts before closings with or without punctuation and keeps the signature", () => {
+  const body = "Hi Jordan,\n\nMy manually edited sentence.";
+  const phrase = "Could you confirm who files the ISF?";
+  for (const closing of ["Best regards", "Best regards,\nTradePilot", "Best regards,\n[Your Name]",
+    "Kind regards!", "Warm regards,\nMe", "Regards", "Sincerely", "Best", "Thank you", "Thanks"]) {
+    const actual = insertEnglishSnippet(body + "\n\n" + closing, phrase);
+    assert.equal(actual, body + "\n\n" + phrase + "\n\n" + closing);
+    assert.equal(insertEnglishSnippet(actual, "Could you confirm\n who files the ISF?"), actual);
+  }
+  assert.equal(insertEnglishSnippet("Thanks,\nBest regards", phrase), "Thanks,\n\n" + phrase + "\n\nBest regards");
+  assert.equal(insertEnglishSnippet(body, phrase), body + "\n\n" + phrase);
+});
+
+test("Chinese adoption inserts before the last closing and preserves each signature", () => {
+  const body = "您好，\n\n这是已编辑的回复。";
+  const phrase = "请确认 ISF 申报方。";
+  for (const closing of ["顺祝商祺，\nTradePilot", "顺颂商祺，\n[您的姓名]", "顺祝商祺", "此致\n敬礼",
+    "此致", "顺祝商祺！", "祝商祺,", "祝好!", "谨上。", "商祺", "谢谢，", "感谢", ""]) {
+    const original = body + (closing ? "\n\n" + closing : "");
+    const expected = body + "\n\n" + phrase + (closing ? "\n\n" + closing : "");
+    const actual = insertChineseSnippet(original, phrase);
+    assert.equal(actual, expected);
+    assert.equal(insertChineseSnippet(actual, " 请确认\n ISF 申报方。 "), actual);
+  }
+  const draft = "谢谢！\r\n此致\r\n敬礼\r\nTradePilot";
+  assert.equal(insertChineseSnippet(draft, phrase), "谢谢！\r\n\r\n" + phrase + "\r\n\r\n此致\r\n敬礼\r\nTradePilot");
+  assert.equal(insertChineseSnippet(body, "   "), body);
+});
+
+test("all 26 Zhihu anchors include a customer-facing phrase in both languages", () => {
+  assert.equal(zhihuCache.length, 26);
+  for (const { anchor_id, adoptable_snippet, adoptable_snippet_zh } of zhihuCache) {
+    assert.match(adoptable_snippet, /[a-z]/i, anchor_id);
+    assert.match(adoptable_snippet_zh, /\p{Script=Han}/u, anchor_id);
+    assert.doesNotMatch(adoptable_snippet + "\n" + adoptable_snippet_zh,
+      /\bcost[ _-]floor(?:[ _-]usd)?\b|\bsupplier[ _-](?:code|id)\b|供应商(?:内部)?(?:代号|编号)|内部(?:成本|底价)|\bPARTNER-DEMO-[\w-]+\b/i, anchor_id);
+  }
+});
+
 test("a question about a future final quote can be sent while cargo details are missing", () => {
   const run = runSimulator([send("Before I send a final quote, could you confirm the cargo-ready date?")]);
   assert.equal(run.state.stage, "clarification");
@@ -443,6 +483,52 @@ test("B12 air cargo requires a compliance check before the final rate", () => {
   assert.match(result.blockedAttempts[0].message, /UN38.3/);
 });
 
+test("Zhihu keeps a complete bilingual pair or falls back to one matched pair", async (t) => {
+  const previousKey = process.env.ZHIHU_API_KEY;
+  process.env.ZHIHU_API_KEY = "fixture-zhihu-test";
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.ZHIHU_API_KEY;
+    else process.env.ZHIHU_API_KEY = previousKey;
+  });
+
+  const anchor = "isf";
+  const playbook = zhihuCache.find(({ anchor_id }) => anchor_id === anchor)!;
+  const english = "Ask only for the invoice number.";
+  const chinese = "请只询问发票号码。";
+  const article = { author: "货代前辈", url: "https://www.zhihu.com/question/123", summary: "先核对申报职责。" };
+  const upstream = [
+    { adoptable_snippet: english },
+    { adoptable_snippet_zh: chinese },
+    { adoptable_snippet: " " + english + " ", adoptable_snippet_zh: " " + chinese + " " },
+    { adoptable_snippet: "  ", adoptable_snippet_zh: chinese },
+    { adoptable_snippet: 42, adoptable_snippet_zh: chinese },
+    { adoptable_snippet: english, adoptable_snippet_zh: null },
+  ];
+  let pair: Record<string, unknown>;
+  t.mock.method(globalThis, "fetch", async (_url: URL, request: RequestInit) => {
+    assert.equal(JSON.parse(String(request.body)).model, "zhida-agent");
+    return Response.json({ choices: [{ message: { content: JSON.stringify([{ ...article, ...pair }]) } }] });
+  });
+
+  for (const [index, fixture] of upstream.entries()) {
+    pair = fixture;
+    const result = await lookupZhihu(anchor, `paired snippet fixture ${index}`, "answer");
+    assert.equal(result.mode, "live");
+    const [ref] = result.refs;
+    assert.equal(ref.url, article.url);
+    assert.equal(ref.adoptable_snippet, index === 2 ? english : playbook.adoptable_snippet);
+    assert.equal(ref.adoptable_snippet_zh, index === 2 ? chinese : playbook.adoptable_snippet_zh);
+  }
+
+  pair = upstream[0];
+  const unknown = await lookupZhihu("unlisted-fixture-anchor", undefined, "answer");
+  assert.equal(unknown.mode, "live");
+  const [ref] = unknown.refs;
+  assert.equal(ref.url, article.url);
+  assert.equal(ref.adoptable_snippet, "Please confirm the origin, destination, cargo-ready date and packing details so we can check available options.");
+  assert.equal(ref.adoptable_snippet_zh, "请确认起运地、目的地、货好日期和装箱信息，以便我们查询可用的运输方案。");
+});
+
 test("Zhihu uses date-neutral and topic-specific adoption snippets in local and live search", async (t) => {
   const previousKey = process.env.ZHIHU_API_KEY;
   delete process.env.ZHIHU_API_KEY;
@@ -474,7 +560,12 @@ test("Zhihu uses date-neutral and topic-specific adoption snippets in local and 
       assert.equal(result.mode, mode);
       const snippet = result.refs[0].adoptable_snippet;
       assert.match(snippet, expected);
-      if (excluded) assert.doesNotMatch(snippet, excluded);
+      if (excluded) {
+        assert.doesNotMatch(snippet, excluded);
+        const { adoptable_snippet_zh } = result.refs[0];
+        assert.match(adoptable_snippet_zh, /拼写完整的月份/);
+        assert.doesNotMatch(adoptable_snippet_zh, /03\/04|3\s*月\s*4\s*日|4\s*月\s*3\s*日/);
+      }
     }
   }
   assert.equal(fetch.mock.callCount(), cases.length);

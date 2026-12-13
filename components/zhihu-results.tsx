@@ -2,8 +2,9 @@
 
 import { ChevronDown, ExternalLink, Sparkles } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { insertChineseSnippet, insertEnglishSnippet, type ReplyDraft } from "@/lib/desk-draft";
 import { reportMode, type RunMode } from "@/lib/run-mode";
-import type { ZhihuAnchor } from "@/lib/seed-data";
+import { zhihuCache, type ZhihuAnchor } from "@/lib/seed-data";
 import type { ZhihuRef } from "@/shared/schema";
 import { Badge, Button } from "./ui";
 import { MascotBadge } from "./mascot-badge";
@@ -34,11 +35,16 @@ function Summary({ text }: { text: string }) {
   </div>;
 }
 
-export function ZhihuResults({ anchor, onAdopt, canAdopt, draft = "", onMerge, canMerge }: {
+export function resolveZhihuSnippetZh(anchor: ZhihuAnchor, snippetZh?: string) {
+  return snippetZh?.trim() || zhihuCache.find((entry) => entry.anchor_id === anchor.id)?.adoptable_snippet_zh
+    || `请核对${anchor.aliases[0]}相关要求，并确认适用条件。`;
+}
+
+export function ZhihuResults({ anchor, onAdopt, canAdopt, draft, onMerge, canMerge }: {
   anchor: ZhihuAnchor;
-  onAdopt: (snippet: string) => string;
+  onAdopt: (snippetEn: string, snippetZh?: string) => string;
   canAdopt: boolean;
-  draft?: string;
+  draft: ReplyDraft | null;
   onMerge?: (ref: ZhihuRef, signal: AbortSignal) => Promise<string>;
   canMerge?: boolean;
 }) {
@@ -93,16 +99,24 @@ export function ZhihuResults({ anchor, onAdopt, canAdopt, draft = "", onMerge, c
       <Button size="sm" variant="secondary" onClick={() => { setError(false); setRetry(retry + 1); }}>重试</Button></div>}
     {refs?.map((ref) => {
       const online = ref.source_type === "zhihu";
-      const adopted = draft.replace(/\s+/g, " ").includes(ref.adoptable_snippet.replace(/\s+/g, " "));
+      const snippetZh = resolveZhihuSnippetZh(anchor, ref.adoptable_snippet_zh);
+      const adopted = draft
+        && insertEnglishSnippet(draft.en, ref.adoptable_snippet) === draft.en
+        && insertChineseSnippet(draft.zh, snippetZh) === draft.zh;
       return <article className={styles.reference} key={ref.url}>
         <div className={styles.actions}><strong>{ref.author}</strong><Badge tone={online ? "info" : "neutral"}>{online ? "知乎原帖摘要" : "本地精选 · 离线回退"}</Badge></div>
         <Summary text={ref.summary} />
         {ref.pitfall_tip && <p className={styles.pitfall}><strong>避坑提示</strong> {ref.pitfall_tip}</p>}
-        <div className={styles.snippet}><h4>项目整理可采纳英文话术</h4><blockquote lang="en">{ref.adoptable_snippet}</blockquote></div>
+        <div className={styles.snippet}>
+          <h4>可采纳话术</h4>
+          <blockquote lang="en">{ref.adoptable_snippet}</blockquote>
+          <p lang="zh-CN" className={styles.translation}>{snippetZh}</p>
+        </div>
         {online && <p className={styles.attribution}>避坑提示与可采纳话术由 TradePilot 知识库整理。</p>}
         <div className={styles.actions}>
-          <Button size="sm" variant="secondary" disabled={!canAdopt || adopted} onClick={() => setNotice(onAdopt(ref.adoptable_snippet))}>
-            {adopted ? "已采纳" : "采纳到英文草稿"}
+          <Button size="sm" variant="secondary" disabled={!canAdopt || !!adopted}
+            onClick={() => setNotice(onAdopt(ref.adoptable_snippet, ref.adoptable_snippet_zh))}>
+            {adopted ? "已采纳" : "一键采纳话术"}
           </Button>
           {onMerge && <Button size="sm" variant="secondary" disabled={!canMerge || merge?.pending}
             onClick={() => void mergeReference(ref)}><Sparkles size={14} />AI 结合本票融稿</Button>}

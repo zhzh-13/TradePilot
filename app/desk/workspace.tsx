@@ -6,10 +6,10 @@ import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Card, Dialog, Textarea } from "@/components/ui";
 import { MascotBadge } from "@/components/mascot-badge";
 import { ReviewCards } from "@/components/review-card";
-import { ZhihuResults } from "@/components/zhihu-results";
+import { resolveZhihuSnippetZh, ZhihuResults } from "@/components/zhihu-results";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { customerCopyIssue, deskStrategies, matchingApproval, routeOptions, type FirstShipmentApproval } from "@/lib/desk-business";
-import { insertEnglishSnippet, readDeskSession, writeDeskSession, type AnalysisResult, type DraftSource, type ReplyDraft } from "@/lib/desk-draft";
+import { insertChineseSnippet, insertEnglishSnippet, readDeskSession, writeDeskSession, type AnalysisResult, type DraftSource, type ReplyDraft } from "@/lib/desk-draft";
 import { createOrder, inquiryScenes, matchingReviews } from "@/lib/fulfillment";
 import { addOrder, listExternalRoutes, listOrders, useLocalAssets } from "@/lib/local-store";
 import type { AiInsights, ReplyTone } from "@/lib/llm";
@@ -315,7 +315,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
     draftVersion.current++;
     setDraft((current) => current && {
       en: insertEnglishSnippet(current.en, en),
-      zh: current.zh.includes(zh) ? current.zh : current.zh.replace(/\s*顺祝商祺！\s*$/, "") + `\n\n${zh}\n\n顺祝商祺！`,
+      zh: insertChineseSnippet(current.zh, zh),
     });
     setCopyStatus("");
   }
@@ -551,11 +551,9 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
                 aria-pressed={anchorId === anchor.id} onClick={() => setAnchorId(anchor.id)}>{anchor.aliases[0]}</Button>)}
             </div>
             {activeAnchor && <ZhihuResults key={activeAnchor.id} anchor={activeAnchor} canAdopt={!!draft && !analyzing}
-              draft={draft?.en} onMerge={mergeZhihu} canMerge={!!draft?.en.trim() && !!draft.zh.trim() && !analyzing} onAdopt={(snippet) => {
-                draftVersion.current++;
-                setDraft((current) => current && { ...current, en: insertEnglishSnippet(current.en, snippet) });
-                setCopyStatus("");
-                return "已写入当前英文草稿。";
+              draft={draft} onMerge={mergeZhihu} canMerge={!!draft?.en.trim() && !!draft.zh.trim() && !analyzing} onAdopt={(snippetEn, snippetZh) => {
+                adoptStrategy(snippetEn, resolveZhihuSnippetZh(activeAnchor, snippetZh));
+                return "已写入当前双语草稿。";
               }} />}
           </div>
         </section>
