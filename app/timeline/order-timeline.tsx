@@ -10,6 +10,7 @@ import { MascotBadge } from "@/components/mascot-badge";
 import { ReviewCardForm } from "@/components/review-card";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { confirmOrderNode, milestoneParts, sceneTags } from "@/lib/fulfillment";
+import { AirTimeline } from "./air-timeline";
 import { addOrder, listOrders, useLocalAssets } from "@/lib/local-store";
 import { OCEAN_MILESTONE_TEMPLATES } from "@/lib/rules/ocean-milestones";
 import { customerReference, publicReferencePrefix, timelineFacts } from "@/lib/timeline-facts";
@@ -172,7 +173,7 @@ function OrderDrafts({ order, existing, example, complete }: { order: DemoOrder;
   </>;
 }
 
-export function OrderTimeline({ initialOrder, demoOrder, demoReview }: { initialOrder?: string; demoOrder: DemoOrder; demoReview: KnowledgeCard }) {
+export function OrderTimeline({ initialOrder, demoOrder, airDemo, demoReview }: { initialOrder?: string; demoOrder: DemoOrder; airDemo: DemoOrder; demoReview: KnowledgeCard }) {
   const { orders, knowledgeCards } = useLocalAssets();
   const [orderId, setOrderId] = useState(initialOrder ?? "");
   const [error, setError] = useState("");
@@ -208,10 +209,10 @@ export function OrderTimeline({ initialOrder, demoOrder, demoReview }: { initial
     }
   }
 
-  function loadDemo() {
+  function loadDemo(selected: DemoOrder) {
     try {
-      if (!listOrders().some(({ id }) => id === demoOrder.id)) addOrder(demoOrder);
-      setOrderId(demoOrder.id);
+      if (!listOrders().some(({ id }) => id === selected.id)) addOrder(selected);
+      setOrderId(selected.id);
       setError("");
     } catch {
       setError("演示订单未保存，请检查浏览器存储权限后重试。");
@@ -230,10 +231,12 @@ export function OrderTimeline({ initialOrder, demoOrder, demoReview }: { initial
         <Link className="inline-action" href="/hub?card=planned-and-actual-milestones">
           <BookOpen size={15} aria-hidden="true" />查看 ETD、ETA 与 ATD 说明
         </Link>
-        <Button variant="secondary" onClick={loadDemo} disabled={order?.id === demoOrder.id}>载入订舱演示单</Button>
+        <Button variant="secondary" onClick={() => loadDemo(demoOrder)} disabled={order?.id === demoOrder.id}>载入订舱演示单</Button>
+        <Button variant="secondary" onClick={() => loadDemo(airDemo)}>载入空运演示单 AIR-01</Button>
       </div>
       {error && !confirming && <p className="error-text" role="alert">{error}</p>}
-      <div className={styles.dispatch}>
+      {order && mode === "air" ? <AirTimeline key={order.id} order={order} demo={airDemo}
+        review={knowledgeCards.find(({ id }) => id === `review-${order.id}`)} /> : <div className={styles.dispatch}>
         <section className={`panel ${styles.manifest}`} aria-label="运输计划">
           <div className={styles.photo} data-mode={mode}>
             {order ? <>
@@ -320,7 +323,7 @@ export function OrderTimeline({ initialOrder, demoOrder, demoReview }: { initial
             <div className={styles.reviewBody} data-tour-target="timeline-review"><p className="muted">成交后可记录履约复盘。</p></div>
           </section>}
         </div>
-      </div>
+      </div>}
       <Dialog open={!!confirming} title={`登记实际节点 ${confirming?.label ?? ""}`} onClose={() => { setConfirming(null); setError(""); }}>
         {confirming && <form className={styles.routeForm} onSubmit={confirmMilestone}>
           <label className={styles.formField}>{confirming.key === "departure" ? "实际离港／起飞 ATD（含时区）" : "实际时间（含时区）"}

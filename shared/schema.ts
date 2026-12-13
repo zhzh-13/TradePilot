@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AirFulfillmentSchema } from "./air-fulfillment";
 
 const text = z.string().trim().min(1);
 const date = z.iso.date();
@@ -328,6 +329,7 @@ export const DemoOrderSchema = z.object({
   inquiry_id: text.optional(),
   review_tags: z.array(text).min(1).optional(),
   product: RouteProductSchema,
+  air: AirFulfillmentSchema.optional(),
   confirmed_at: timestamp,
   nodes: z.array(z.object({
     key: text,

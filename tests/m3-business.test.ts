@@ -9,6 +9,13 @@ import { checkRisk } from "../lib/rules/risk-check";
 import { census851762, Census851762Schema, inquiries, products } from "../lib/seed-data";
 import { DemoOrderSchema, type KnowledgeCard, type RouteProduct } from "../shared/schema";
 
+import {
+  airProgress, airWeight, changeAirSettings, createAirSnapshot, currentAirEvent, displayAirTime,
+  recordAirEvent, resolveAirIssue, saveAirCargo, saveAirFlight, saveAirLeg,
+} from "../lib/air-fulfillment";
+import { airCustomerDraft, airReview } from "../lib/timeline-facts";
+import type { AirEventKey, AirFulfillment } from "../shared/air-fulfillment";
+
 const asOf = "2026-12-02";
 const ready = "2026-12-29";
 const mail = inquiries.find(({ id }) => id === "savannah-sourcing")!;
@@ -194,4 +201,134 @@ test("the abnormal payment example shows original risk clues and human verificat
   const risk = checkRisk(inquiries.find(({ id }) => id === "payment-change")!);
   assert.equal(risk.level, "high");
   assert.ok(risk.findings.some(({ evidence_text, verification_action }) => /verify-payment/.test(evidence_text) && /独立登录/.test(verification_action)));
+});
+
+const airInquiry = "Please quote airport-to-airport air freight from Shenzhen (SZX) to Los Angeles (LAX). We have 24 cartons of plastic cable clips, 600 kg gross, 60 x 50 x 48 cm per carton. No batteries or magnets. We will deliver to your designated warehouse and arrange export customs clearance. Please advise the cargo cut-off and flight schedule.";
+const airProduct = products.find(({ id }) => id === "szx-lax-bsa")!;
+const airOrder = () => createOrder("TP-AIR-QA", "inquiry-air-qa", airProduct,
+  analyzeLocally({ body: airInquiry }), "2026-12-04T10:00:00+08:00", airInquiry);
+const airClock = new Date("2026-12-13T09:00:00+08:00");
+const mockEvidence = { status: "confirmed", planned: "", actual: "2026-12-06T13:00:00+08:00",
+  evidence: "SIM-PRIVATE-015", operator: "演示操作", reason: "" } as const;
+const register = (air: AirFulfillment, key: AirEventKey, changes = {}) => recordAirEvent(air, key, { ...mockEvidence, ...changes }, airClock);
+const observedCargo = { pieces: 24, grossKg: 612, volumeM3: null, groups: [{ pieces: 24, length: 65, width: 50, height: 48 }] };
+const weighed = (air: AirFulfillment) => saveAirCargo(air, "observed", { cargo: observedCargo, divisor: 6000,
+  approvedWeight: null, record: mockEvidence }, airClock);
+
+test("A01/A02 Air desk snapshots keep route evidence and roles isolated from the reusable AIR-01", () => {
+  const order = airOrder();
+  const air = order.air!;
+  const restored = DemoOrderSchema.parse(JSON.parse(JSON.stringify(order))).air!;
+  assert.equal(restored.warehouseMode, "partner");
+  assert.equal(restored.scope, "airport");
+  assert.equal(restored.customsArrangement, "customer");
+  assert.deepEqual(restored.booked.groups, [{ pieces: 24, length: 60, width: 50, height: 48 }]);
+  assert.equal(restored.booked.grossKg, 600);
+  assert.ok(restored.evidence.some(({ excerpt }) => excerpt.includes("600 kg")));
+  assert.deepEqual(restored.events, {});
+  const demo = createAirSnapshot(order, undefined, "", true);
+  assert.equal(demo.events.bk?.status, "confirmed");
+  assert.equal(airProgress(demo).stages[0].complete, false);
+  const self = changeAirSettings(air, "self", "door", "customer", { ...air.roles, handoff: "客户地面组" }, "");
+  assert.equal(self.roles.receiving, "客户安排的前置仓／货站");
+  assert.equal(self.roles.preallocation, null);
+  assert.equal(self.roles.customs, "客户／授权报关方");
+  assert.equal(self.roles.handoff, "客户地面组");
+  assert.equal(demo.warehouseMode, "partner");
+});
+
+test("A03 Reweigh reconciles each measure without adding booked pieces and flags previously issued documents", () => {
+  const before = register(airOrder().air!, "mawb");
+  const after = weighed(before);
+  assert.deepEqual(airWeight(after.booked, 6000), { volume: 3.456, dimensional: 576, chargeable: 600 });
+  assert.deepEqual(airWeight(after.observed!, 6000), { volume: 3.744, dimensional: 624, chargeable: 624 });
+  assert.equal(after.observed?.pieces, 24);
+  assert.equal(after.observed?.grossKg, 612);
+  assert.equal(currentAirEvent(after, "mawb").stale, true);
+  assert.equal(currentAirEvent(after, "weigh").confirmed, true);
+  const confirmed = saveAirCargo(after, "final", { cargo: observedCargo, divisor: 6000, approvedWeight: null,
+    record: mockEvidence }, airClock);
+  assert.equal(confirmed.final?.cargo.grossKg, 612);
+  assert.strictEqual(saveAirCargo(confirmed, "final", { cargo: observedCargo, divisor: 6000, approvedWeight: null,
+    record: mockEvidence }, airClock), confirmed);
+  const final = saveAirCargo(after, "final", { cargo: observedCargo, divisor: 6000, approvedWeight: 625,
+    record: { ...mockEvidence, reason: "模拟承运人计费确认" } }, airClock);
+  assert.equal(final.final?.approvedChargeableKg, 625);
+  assert.throws(() => saveAirCargo(after, "final", { cargo: observedCargo, divisor: 6000, approvedWeight: 590,
+    record: mockEvidence }, airClock), /不小于毛重/);
+  assert.throws(() => saveAirCargo(after, "observed", { cargo: { ...observedCargo, pieces: 25 }, divisor: 6000,
+    approvedWeight: null, record: mockEvidence }, airClock), /合计件数/);
+});
+
+test("A04 Customs review never substitutes for release and channel controls require explicit applicability", () => {
+  const air = register(weighed(register(airOrder().air!, "warehouse")), "customsUpdate", { customsStatus: "reviewed" });
+  assert.equal(airProgress(air).stages[1].pending?.key, "exportRelease");
+  assert.equal(airProgress(air).stages[1].active.some(({ key }) => key === "specialDocs"), false);
+  const released = register(air, "exportRelease");
+  assert.equal(airProgress(released).stages[1].complete, true);
+  const active = register(released, "specialDocs", { status: "awaiting", actual: "", evidence: "" });
+  assert.equal(airProgress(active).stages[1].pending?.key, "specialDocs");
+  assert.throws(() => register(active, "specialDocs", { status: "na", actual: "", evidence: "" }), /原因/);
+  assert.equal(airProgress(register(active, "specialDocs", { status: "na", reason: "渠道核对后确认普货", actual: "", evidence: "" }))
+    .stages[1].complete, true);
+});
+
+test("A05/A06 Offload and change keep original flight and do not expose stale movement or private evidence", () => {
+  const order = airOrder();
+  let air = register(register(register(order.air!, "atd"), "loaded"), "mawb");
+  const issue = { kind: "offload" as const, actual: mockEvidence.actual, evidence: mockEvidence.evidence,
+    nextUpdate: "2026-12-07T12:00:00+08:00", operator: "地面组", reason: "模拟拉货" };
+  assert.match(airCustomerDraft(order, air).en, /Actual departure/);
+  air = saveAirFlight(air, air.flight, issue, airClock);
+  const draft = airCustomerDraft(order, air).en;
+  assert.match(draft, /awaiting flight reassignment/);
+  assert.doesNotMatch(draft, /Actual departure|SIM-PRIVATE|地面组|4\.22/);
+  const original = air.flight;
+  air = saveAirFlight(air, { ...air.flight, number: "SIM-REBOOK", etd: "2026-12-07T14:00:00+08:00",
+    eta: "2026-12-07T14:00:00-08:00", cutoff: null }, { ...issue, kind: "rebook" }, airClock);
+  assert.deepEqual(air.exceptions.at(-1)?.previousFlight, original);
+  assert.equal(air.exceptions.at(-1)?.revisedFlight.number, "SIM-REBOOK");
+  assert.equal(currentAirEvent(air, "atd").stale, true);
+  assert.equal(currentAirEvent(air, "mawb").stale, true);
+  air = resolveAirIssue(resolveAirIssue(air, 0, "模拟核对", "操作", airClock), 1, "模拟核对", "操作", airClock);
+  air = register(air, "ata", { actual: "2026-12-07T13:00:00-08:00" });
+  assert.doesNotMatch(airCustomerDraft(order, air).en, /Actual arrival/);
+  air = register(register(air, "loaded", { reason: "改配实装" }), "atd", { reason: "改配实际起飞" });
+  assert.match(airCustomerDraft(order, air).en, /clearance or terminal release is still pending/);
+  assert.equal(airProgress(air).stages[3].complete, false);
+  assert.match(displayAirTime("2027-07-04T20:00:00Z", "LAX", true), /2027-07-04 13:00 America\/Los_Angeles/);
+  const contradiction = register(air, "ata", { actual: "2026-12-05T13:00:00-08:00", reason: "测试矛盾" });
+  assert.equal(airProgress(contradiction).stages[3].timeConflict, true);
+  assert.doesNotMatch(airCustomerDraft(order, contradiction).en, /Actual arrival/);
+});
+
+test("A07/A08 Contract scope, POD, idempotent corrections, old order records and optional transit legs", () => {
+  const order = airOrder();
+  let air = weighed(order.air!);
+  const keys = ["bk", "bookingReceipt", "warehouse", "exportRelease", "draft", "mawb", "handoff", "loaded", "atd", "ata",
+    "arrivalNotice", "terminalRelease", "airportHandover"] as const;
+  for (const key of keys) air = register(air, key);
+  assert.equal(airProgress(air).complete, true);
+  assert.equal(air.settlements, "pending");
+  assert.match(airReview(order, air).outcome, /物流结案/);
+  air = changeAirSettings(air, "partner", "door", "customer", air.roles, "");
+  assert.equal(airProgress(air).complete, false);
+  assert.equal(airProgress(air).next?.pending?.key, "pod");
+  assert.throws(() => register(air, "pod", { actual: "2027-01-02T14:00:00Z" }), /未来/);
+  assert.throws(() => register(air, "pod", { evidence: "" }), /凭据/);
+  const delivered = register(air, "pod");
+  assert.strictEqual(register(delivered, "pod"), delivered);
+  assert.throws(() => register(delivered, "pod", { evidence: "SIM-POD-2" }), /原因/);
+  const corrected = register(delivered, "pod", { evidence: "SIM-POD-2", reason: "修正模拟收据" });
+  assert.equal(corrected.history.at(-1)?.record.evidence, mockEvidence.evidence);
+  assert.equal(airProgress(corrected).complete, true);
+  assert.match(airCustomerDraft(order, corrected).en, /confirmed by POD/);
+  const landedVia = saveAirLeg(corrected, { from: "SZX", to: "NRT", number: "SIM-LEG", etd: null, eta: null,
+    atd: mockEvidence.actual, ata: "2026-12-06T18:00:00+09:00", operator: "演示", evidence: "SIM-LEG-1" }, airClock);
+  assert.equal(landedVia.legs?.[0].to, "NRT");
+  const { air: _air, ...legacy } = order;
+  legacy.nodes[0] = { ...legacy.nodes[0], confirmed_at: mockEvidence.actual, evidence_reference: "LEGACY-REF" };
+  const restored = DemoOrderSchema.parse(legacy);
+  assert.equal(restored.nodes[0].evidence_reference, "LEGACY-REF");
+  assert.equal(airProgress(createAirSnapshot(restored)).stages[0].complete, false);
 });

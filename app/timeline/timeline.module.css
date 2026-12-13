@@ -143,6 +143,40 @@
 .reviewBody label, .formField { color: var(--ink); font-weight: 600; }
 .reviewBody input, .reviewBody textarea, .formField input { font-weight: 400; }
 .routeForm, .formField { display: grid; gap: 6px; }
+
+.airBody, .airStages, .airTasks, .airSection { display: grid; gap: 10px; }
+.airBody { padding: 16px 20px; }
+.airStages { list-style: none; padding: 0; margin: 14px 0 0; }
+.airStages > li, .airIssue, .airTasks > section, .airCargo > section {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.airStages > li > details > summary > span { margin-inline-start: 8px; }
+.airStages details[open] > summary, .airBody details[open] > summary, .airSection details[open] > summary { margin-bottom: 8px; }
+.airStages summary, .airBody summary, .airSection summary { cursor: pointer; font-weight: 650; min-height: 30px; }
+.airFacts { display: grid; gap: 4px; font-size: 13px; margin: 5px 0; }
+.airFacts div { display: grid; grid-template-columns: minmax(69px, auto) minmax(0, 1fr); gap: 8px; }
+.airFacts dt { color: var(--muted); }
+.airFacts dd { overflow-wrap: anywhere; }
+.airItemHead, .airActions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.airItemHead { justify-content: space-between; }
+.airItemHead h3, .airCargo h4 { font-weight: 650; }
+.airOptional, .airTasks, .airTasks button { margin-top: 8px; }
+.airSection { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.airCargo, .airEditGrid { display: grid; gap: 8px; }
+.airCargo { grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr)); font-size: 13px; }
+.airEditGrid { grid-template-columns: repeat(auto-fit, minmax(min(188px, 100%), 1fr)); }
+.airSelect {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid #94b3c9;
+  border-radius: 5px;
+  background: var(--surface);
+}
 .routeForm { gap: 14px; }
 
 @media (max-width: 780px) {
