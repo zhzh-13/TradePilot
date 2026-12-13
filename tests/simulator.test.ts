@@ -16,6 +16,7 @@ const jiti = createJiti(import.meta.url, {
 const { lookupZhihu } = await jiti.import<typeof import("../lib/zhihu")>("../lib/zhihu");
 const { buildSimulatorHint } = await jiti.import<typeof import("../lib/simulator-guide")>("../lib/simulator-guide");
 const { POST: simulator } = await jiti.import<typeof import("../app/api/simulator/route")>("../app/api/simulator/route");
+const { POST: zhihu } = await jiti.import<typeof import("../app/api/zhihu/route")>("../app/api/zhihu/route");
 
 const sailing = scenario.server_only;
 const approved = ApprovalCardSchema.parse({
@@ -526,6 +527,51 @@ test("Zhihu keeps a complete bilingual pair or falls back to one matched pair", 
   assert.equal(ref.url, article.url);
   assert.equal(ref.adoptable_snippet, "Please confirm the origin, destination, cargo-ready date and packing details so we can check available options.");
   assert.equal(ref.adoptable_snippet_zh, "请确认起运地、目的地、货好日期和装箱信息，以便我们查询可用的运输方案。");
+});
+
+test("Zhihu uses date-neutral and topic-specific adoption snippets in local and live search", async (t) => {
+  const previousKey = process.env.ZHIHU_API_KEY;
+  delete process.env.ZHIHU_API_KEY;
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.ZHIHU_API_KEY;
+    else process.env.ZHIHU_API_KEY = previousKey;
+  });
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: URL) => Response.json({
+    Code: 0, Data: { Items: [{
+      Title: "Search result", ContentText: "Source summary", AuthorName: "Test author",
+      Url: "https://www.zhihu.com/question/123456",
+    }] },
+  }));
+  const cases = [
+    { anchor: "MM/DD 日期歧义", query: "客户写 05/06，怎么确认货好日？", expected: /month spelled out/, excluded: /\d+\/\d+|March 4|April 3/ },
+    { anchor: "海运咨询", query: "美线 ＩＳＦ 何时申报", expected: /ISF Importer/ },
+    { anchor: "收款账户核验", expected: /finance team/ },
+    { anchor: "fcc", query: "美线 ISF 何时申报", expected: /FCC authorization/ },
+    { anchor: "海运咨询", expected: /packing details/ },
+  ];
+  for (const mode of ["demo", "live"]) {
+    if (mode === "live") process.env.ZHIHU_API_KEY = "fixture-search-key";
+    for (const { anchor, query, expected, excluded } of cases) {
+      const response = await zhihu(new Request("http://localhost/api/zhihu", {
+        method: "POST",
+        body: JSON.stringify({ anchor, query }),
+      }));
+      const result = await response.json();
+      assert.equal(result.mode, mode);
+      const snippet = result.refs[0].adoptable_snippet;
+      assert.match(snippet, expected);
+      if (excluded) {
+        assert.doesNotMatch(snippet, excluded);
+        const { adoptable_snippet_zh } = result.refs[0];
+        assert.match(adoptable_snippet_zh, /拼写完整的月份/);
+        assert.doesNotMatch(adoptable_snippet_zh, /03\/04|3\s*月\s*4\s*日|4\s*月\s*3\s*日/);
+      }
+    }
+  }
+  assert.equal(fetch.mock.callCount(), cases.length);
+  const [requestUrl] = fetch.mock.calls[1].arguments;
+  assert.ok(requestUrl instanceof URL);
+  assert.equal(requestUrl.searchParams.get("Query"), cases[1].query);
 });
 
 test("knowledge assets include the M3 cards and cover all anchors and A2 review cards", () => {

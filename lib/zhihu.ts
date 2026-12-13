@@ -25,7 +25,24 @@ type SearchKind = "search" | "answer";
 export const isZhihuConfigured = () => Boolean(process.env.ZHIHU_API_KEY?.trim());
 const defaultSnippet = "Please confirm the origin, destination, cargo-ready date and packing details so we can check available options.";
 const defaultSnippetZh = "请确认起运地、目的地、货好日期和装箱信息，以便我们查询可用的运输方案。";
+const topicKeywords = [
+  ["isf", /\b(?:isf|10\+2)\b/],
+  ["fcc", /\b(?:fcc|wi[\s-]?fi)\b|无线/],
+  ["ambiguous_date", /日期|货好|\b(?:mm\/dd|dd\/mm|crd)\b/],
+  ["imperial_units", /英制|单位/],
+  ["external_sourcing", /外采|同行|商务|\b(?:savannah|ussav)\b/],
+  ["cost_approval", /压价|特批|成本|首[单票]/],
+  ["air_chargeable_weight", /计费重|泡重|\b(?:cw|1:167)\b/],
+  ["battery_magnetism", /电池|磁检|\bun38\.3\b/],
+  ["incoterm", /条款|\b(?:fob|fca|incoterms?)\b/],
+  ["reply_to_mismatch", /回邮|\breply-to\b/],
+  ["payment_change_pressure", /账户|付款|收款|催款/],
+] as const;
 const normalizeAnchor = (value: string) => value.normalize("NFKC").trim().toLowerCase();
+const findTopic = (value: string) => {
+  const key = normalizeAnchor(value);
+  return topicKeywords.find(([, keywords]) => keywords.test(key))?.[0];
+};
 const findAnchor = (value: string) => {
   const key = normalizeAnchor(value);
   return zhihuAnchors.find((anchor) =>
@@ -134,8 +151,9 @@ async function fetchRefs(anchor: string, query: string, kind: SearchKind, entry?
 
 export async function lookupZhihu(anchor: string, query?: string, kind: SearchKind = "search") {
   const configured = findAnchor(anchor) ?? (query ? findAnchor(query) : undefined);
-  const entry = configured ? playbook.get(configured.id) : undefined;
   const searchQuery = query?.trim() || configured?.query || anchor;
+  const topic = configured?.id ?? findTopic(searchQuery) ?? findTopic(anchor);
+  const entry = topic ? playbook.get(topic) : undefined;
   if (isZhihuConfigured()) {
     const refs = await fetchRefs(anchor, searchQuery, kind, entry)
       ?? (kind === "answer" ? await fetchRefs(anchor, searchQuery, "search", entry) : null);

@@ -29,9 +29,9 @@
   },
   {
     "anchor_id": "ambiguous_date",
-    "senior_summary": "排船前把 03/04 改问成英文月份，并请客户确认年份和货好地点。问的是货何时能提或交仓，和客户希望何时到港是两件事。",
-    "adoptable_snippet": "When you say 03/04, do you mean March 4 or April 3, and which year? Please confirm when and where the cargo will actually be ready for pickup or handover.",
-    "adoptable_snippet_zh": "请问 03/04 指的是哪一年的 3 月 4 日，还是哪一年的 4 月 3 日？也请确认货物实际可提取或交接的时间和地点。",
+    "senior_summary": "排船前请客户用拼写完整的月份确认货好日期和年份，并确认货好地点。问的是货何时能提或交仓，和客户希望何时到港是两件事。",
+    "adoptable_snippet": "Could you confirm the cargo-ready date with the month spelled out, including the day and year, and tell us where the cargo will be ready for pickup or handover?",
+    "adoptable_snippet_zh": "请用拼写完整的月份确认货好日期（含具体日和年份），并告知货物实际可提取或交接的地点。",
     "pitfall_tip": "把到港目标当成工厂货好日，会让截关和提货一起排错。"
   },
   {
