@@ -12,7 +12,6 @@ export default function SimulatorPage() {
   const initial = runSimulator([]);
   return <>
     <WorkspaceHeading english="Simulator" title="出海实战沙盘">
-      <p>{scenario.title} · 盐田 → 洛杉矶 · 1 × 40HQ</p>
       <p>演练业务日 {scenario.as_of}　<Link href="/simulator/cases" className="inline-action">压力验收用例（B01–B15）</Link></p>
     </WorkspaceHeading>
     <SimulatorWorkspace
