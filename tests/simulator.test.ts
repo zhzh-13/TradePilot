@@ -13,6 +13,7 @@ const jiti = createJiti(import.meta.url, {
   tsconfigPaths: true,
   alias: { "server-only": createRequire(import.meta.url).resolve("server-only") },
 });
+const { lookupZhihu } = await jiti.import<typeof import("../lib/zhihu")>("../lib/zhihu");
 const { buildSimulatorHint } = await jiti.import<typeof import("../lib/simulator-guide")>("../lib/simulator-guide");
 const { POST: simulator } = await jiti.import<typeof import("../app/api/simulator/route")>("../app/api/simulator/route");
 
@@ -479,6 +480,52 @@ test("B12 air cargo requires a compliance check before the final rate", () => {
   assert.equal(result.actual, "quote_before_clarification");
   assert.equal(result.warnings[0].code, "battery_magnetism");
   assert.match(result.blockedAttempts[0].message, /UN38.3/);
+});
+
+test("Zhihu keeps a complete bilingual pair or falls back to one matched pair", async (t) => {
+  const previousKey = process.env.ZHIHU_API_KEY;
+  process.env.ZHIHU_API_KEY = "fixture-zhihu-test";
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.ZHIHU_API_KEY;
+    else process.env.ZHIHU_API_KEY = previousKey;
+  });
+
+  const anchor = "isf";
+  const playbook = zhihuCache.find(({ anchor_id }) => anchor_id === anchor)!;
+  const english = "Ask only for the invoice number.";
+  const chinese = "请只询问发票号码。";
+  const article = { author: "货代前辈", url: "https://www.zhihu.com/question/123", summary: "先核对申报职责。" };
+  const upstream = [
+    { adoptable_snippet: english },
+    { adoptable_snippet_zh: chinese },
+    { adoptable_snippet: " " + english + " ", adoptable_snippet_zh: " " + chinese + " " },
+    { adoptable_snippet: "  ", adoptable_snippet_zh: chinese },
+    { adoptable_snippet: 42, adoptable_snippet_zh: chinese },
+    { adoptable_snippet: english, adoptable_snippet_zh: null },
+  ];
+  let pair: Record<string, unknown>;
+  t.mock.method(globalThis, "fetch", async (_url: URL, request: RequestInit) => {
+    assert.equal(JSON.parse(String(request.body)).model, "zhida-agent");
+    return Response.json({ choices: [{ message: { content: JSON.stringify([{ ...article, ...pair }]) } }] });
+  });
+
+  for (const [index, fixture] of upstream.entries()) {
+    pair = fixture;
+    const result = await lookupZhihu(anchor, `paired snippet fixture ${index}`, "answer");
+    assert.equal(result.mode, "live");
+    const [ref] = result.refs;
+    assert.equal(ref.url, article.url);
+    assert.equal(ref.adoptable_snippet, index === 2 ? english : playbook.adoptable_snippet);
+    assert.equal(ref.adoptable_snippet_zh, index === 2 ? chinese : playbook.adoptable_snippet_zh);
+  }
+
+  pair = upstream[0];
+  const unknown = await lookupZhihu("unlisted-fixture-anchor", undefined, "answer");
+  assert.equal(unknown.mode, "live");
+  const [ref] = unknown.refs;
+  assert.equal(ref.url, article.url);
+  assert.equal(ref.adoptable_snippet, "Please confirm the origin, destination, cargo-ready date and packing details so we can check available options.");
+  assert.equal(ref.adoptable_snippet_zh, "请确认起运地、目的地、货好日期和装箱信息，以便我们查询可用的运输方案。");
 });
 
 test("knowledge assets include the M3 cards and cover all anchors and A2 review cards", () => {

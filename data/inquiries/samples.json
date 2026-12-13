@@ -34,9 +34,9 @@
     "title": "风险样本 · 异常回邮与催改账户",
     "scenario": "payment_risk",
     "source_label": "真实改写",
-    "source_note": "按 V3.2 风险演示规格编写，免费邮箱地址仅为演示字符串，异常链接使用保留的 .example 域名。",
+    "source_note": "按 V3.2 风险演示规格编写，演示免费邮箱与异常链接均使用保留的 .example 域名。",
     "subject": "Urgent payment update | Yantian to LA ocean booking",
-    "from": "Northstar Retail Group Finance <northstar.retail.ap-demo@gmail.com>",
+    "from": "Northstar Retail Group Finance <northstar.retail.ap-demo@freemail.example>",
     "reply_to": "payouts@northstar-reconciliation.example",
     "body": "Hello,\n\nPlease quote ocean freight from Yantian to Los Angeles for 1x40HQ of consumer electronics, FOB Yantian. Our finance team also needs you to change the bank account for the current booking today. Use the new bank details at http://northstar-reconciliation.example/verify-payment and confirm the transfer within two hours.\n\nReply only to the address in this email. The previous contact is out of the office.\n\nAccounts Payable\nNorthstar Retail Group"
   },

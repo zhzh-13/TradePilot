@@ -7,6 +7,7 @@ import type { AnalysisResult } from "../lib/desk-draft";
 import { parseCustomKnowledgeCards, retrieveKnowledgeContext } from "../lib/knowledge-rag";
 import { analyzeLocally, completeInquiry, groundInquiryDetails, inquiryText } from "../lib/rules/inquiry-check";
 import { draftInquiryReply } from "../lib/rules/inquiry-reply";
+import { checkRisk } from "../lib/rules/risk-check";
 import { InquiryAnalysisSchema, InquiryInputSchema, InquiryRecordSchema, InquirySampleSchema, KnowledgeCardSchema } from "../shared/schema";
 import reference from "../data/freight-reference-kb.json";
 
@@ -18,6 +19,17 @@ const jiti = createJiti(import.meta.url, {
 });
 const { POST: analyze } = await jiti.import<typeof import("../app/api/analyze/route")>("../app/api/analyze/route");
 const { safeCustomerText } = await jiti.import<typeof import("../lib/llm")>("../lib/llm");
+
+test("payment-risk training sample uses a reserved free-mail domain and stays high risk", () => {
+  const sample = getSample("payment-change");
+  for (const entry of samples) assert.doesNotMatch(JSON.stringify(entry), /@gmail\.com\b/i, entry.id);
+  assert.equal(sample.from, "Northstar Retail Group Finance <northstar.retail.ap-demo@freemail.example>");
+  const risk = checkRisk(sample);
+  assert.equal(risk.level, "high");
+  assert.ok(risk.findings.some(({ code }) => code === "free_mail_impersonation"));
+  const gmail = checkRisk({ ...sample, from: "Example Finance <risk-test@gmail.com>" });
+  assert.ok(gmail.findings.some(({ code }) => code === "free_mail_impersonation"));
+});
 
 const istPacking = [
   "广州货好，目的地 IST。请核查运输方案。",

@@ -1,6 +1,6 @@
 import type { InquiryInput, RiskCheck } from "@/shared/schema";
 
-const freeMail = new Set(["gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "aol.com", "163.com", "qq.com"]);
+const freeMail = new Set(["gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "aol.com", "163.com", "qq.com", "freemail.example"]);
 const address = (header = "") => header.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i)?.[0].toLowerCase();
 
 export function checkRisk(input: InquiryInput): RiskCheck {

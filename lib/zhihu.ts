@@ -7,8 +7,10 @@ const playbook = new Map(zhihuCache.map((entry) => [entry.anchor_id, entry]));
 const cache = new Map<string, { until: number; refs: ZhihuRef[] }>();
 const sourceSchema = ZhihuRefSchema
   .pick({ author: true, summary: true, url: true, adoptable_snippet: true, adoptable_snippet_zh: true })
-  .partial({ adoptable_snippet: true })
-  .extend({ adoptable_snippet_zh: ZhihuRefSchema.shape.adoptable_snippet_zh.catch(undefined) });
+  .extend({
+    adoptable_snippet: ZhihuRefSchema.shape.adoptable_snippet.optional().catch(undefined),
+    adoptable_snippet_zh: ZhihuRefSchema.shape.adoptable_snippet_zh.catch(undefined),
+  });
 const searchResponse = z.object({
   Code: z.literal(0),
   Data: z.object({ Items: z.array(z.object({ Title: z.string(), ContentText: z.string(), AuthorName: z.string(), Url: z.string() })) }),
@@ -30,11 +32,17 @@ const findAnchor = (value: string) => {
     [anchor.id, anchor.query, ...anchor.aliases].some((alias) => normalizeAnchor(alias) === key));
 };
 
+function playbookSnippets(entry?: ZhihuCacheEntry) {
+  return {
+    adoptable_snippet: entry?.adoptable_snippet ?? defaultSnippet,
+    adoptable_snippet_zh: entry?.adoptable_snippet_zh ?? defaultSnippetZh,
+  };
+}
+
 function playbookFields(entry: ZhihuCacheEntry) {
   return {
     summary: entry.senior_summary,
-    adoptable_snippet: entry.adoptable_snippet,
-    adoptable_snippet_zh: entry.adoptable_snippet_zh,
+    ...playbookSnippets(entry),
     pitfall_tip: entry.pitfall_tip,
   };
 }
@@ -45,8 +53,7 @@ function localRefs(anchor: string, query: string, entry?: ZhihuCacheEntry): Zhih
     url: "https://www.zhihu.com/search?type=content&q=" + encodeURIComponent(query),
     ...(entry ? playbookFields(entry) : {
       summary: "先核对起讫地、货好日、货物规格和贸易条款，再对齐报价范围及舱位。",
-      adoptable_snippet: defaultSnippet,
-      adoptable_snippet_zh: defaultSnippetZh,
+      ...playbookSnippets(),
     }),
   })];
 }
@@ -58,10 +65,12 @@ function validRefs(items: unknown[], anchor: string, entry?: ZhihuCacheEntry): Z
     const { hostname, pathname } = new URL(ref.data.url);
     if (!(hostname === "zhihu.com" || hostname.endsWith(".zhihu.com"))
       || !/^\/(?:question|answer|p|pin|zvideo)\//.test(pathname)) return [];
+    const english = ref.data.adoptable_snippet?.trim();
+    const chinese = ref.data.adoptable_snippet_zh?.trim();
+    const snippets = english && chinese ? { adoptable_snippet: english, adoptable_snippet_zh: chinese } : playbookSnippets(entry);
     return [{
       ...ref.data, anchor, source_type: "zhihu" as const,
-      adoptable_snippet: ref.data.adoptable_snippet ?? entry?.adoptable_snippet ?? defaultSnippet,
-      adoptable_snippet_zh: ref.data.adoptable_snippet_zh ?? entry?.adoptable_snippet_zh ?? defaultSnippetZh,
+      ...snippets,
       ...(entry ? { pitfall_tip: entry.pitfall_tip } : {}),
     }];
   }).slice(0, 5);
@@ -97,7 +106,7 @@ async function fetchRefs(anchor: string, query: string, kind: SearchKind, entry?
         model: "zhida-agent", stream: false,
         messages: [{
           role: "user",
-          content: "基于可溯源的知乎原帖回答货代问题。只返回 JSON 数组，每项含 author（原帖作者）、url（原帖链接）、summary（简短中文摘要）、adoptable_snippet（可用的英文客户确认语句）和可选的 adoptable_snippet_zh（对应的中文客户确认语句）。无来源请返回空数组。\n问题：" + query,
+          content: "基于可溯源的知乎原帖回答货代问题。只返回 JSON 数组，每项含 author（原帖作者）、url（原帖链接）、summary（简短中文摘要）、adoptable_snippet（英文客户确认语句）和 adoptable_snippet_zh（中文客户确认语句）。两种话术均为必填，意思须逐句对应。无来源请返回空数组。\n问题：" + query,
         }],
       }),
     });
