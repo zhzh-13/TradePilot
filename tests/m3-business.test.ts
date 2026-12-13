@@ -224,6 +224,9 @@ test("A01/A02 Air desk snapshots keep route evidence and roles isolated from the
   assert.equal(restored.customsArrangement, "customer");
   assert.deepEqual(restored.booked.groups, [{ pieces: 24, length: 60, width: 50, height: 48 }]);
   assert.equal(restored.booked.grossKg, 600);
+  assert.equal(restored.commodity, "plastic cable clips");
+  assert.ok(restored.evidence.some(({ label, excerpt }) => label === "品名" && excerpt.includes("24 cartons of plastic cable clips")));
+  assert.equal(analyzeLocally({ body: airInquiry.replace("plastic cable clips", "20 pcs each") }).commodity, null);
   assert.ok(restored.evidence.some(({ excerpt }) => excerpt.includes("600 kg")));
   assert.deepEqual(restored.events, {});
   const demo = createAirSnapshot(order, undefined, "", true);
