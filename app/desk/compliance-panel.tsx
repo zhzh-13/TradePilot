@@ -61,19 +61,28 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
       </details>
       {facts.descriptionNeedsClarification && <p>邮件概称和同票箱单细分并存，待业务澄清。</p>}
       {check.separate.length > 0 && <p role="status">以下附件独立核对 · {check.separate.map(source => source.label + "（PO " + (source.po ?? "未知") + "）").join("、")}</p>}
-      {groups.map(group => <section aria-label={group} key={group}>
-        <h3>{group}</h3>
-        {shown.filter(finding => finding.group === group).map(finding => <article key={finding.id} className={styles.finding} data-priority={finding.priority}>
-          <Button size="sm" variant="secondary" onClick={() => setSelection(finding.id)}>{finding.id} · {finding.title}</Button>
-          <p>{finding.reason}</p><p>责任人 {finding.owner} · 暂缓 {finding.restricted}</p>
-          <p>{finding.next}</p>
-          <details><summary>原文与依据</summary>{finding.evidence.map((item, index) =>
-            <blockquote key={index}><strong>{item.label}</strong> · {item.quote}</blockquote>)}
-            <p>{finding.refs.filter(id => entries.some(entry => entry.id === id)).join("、") || "适用依据待核"} · 核验日 {check.as_of_date}</p>
-          </details>
-        </article>)}
-      </section>)}
-      {ranked.length > 3 && <Button variant="secondary" size="sm" onClick={() => setShowAll(!showAll)}>{showAll ? "收起其余风险" : "展开其余风险"}</Button>}
+      {groups.map(group => {
+        const groupTotal = findings.filter(finding => finding.group === group).length;
+        const groupShown = shown.filter(finding => finding.group === group);
+        return <section aria-label={group} key={group}>
+          <h3>{group}（{groupTotal}）</h3>
+          {groupShown.length === 0 && <p className={styles.groupHint}>
+            {groupTotal === 0 ? "当前无命中" : `已命中 ${groupTotal} 项，点击下方「展开其余风险」查看`}
+          </p>}
+          {groupShown.map(finding => <article key={finding.id} className={styles.finding} data-priority={finding.priority}>
+            <Button size="sm" variant="secondary" onClick={() => setSelection(finding.id)}>{finding.id} · {finding.title}</Button>
+            <p>{finding.reason}</p><p>责任人 {finding.owner} · 暂缓 {finding.restricted}</p>
+            <p>{finding.next}</p>
+            <details><summary>原文与依据</summary>{finding.evidence.map((item, index) =>
+              <blockquote key={index}><strong>{item.label}</strong> · {item.quote}</blockquote>)}
+              <p>{finding.refs.filter(id => entries.some(entry => entry.id === id)).join("、") || "适用依据待核"} · 核验日 {check.as_of_date}</p>
+            </details>
+          </article>)}
+        </section>;
+      })}
+      {ranked.length > 3 && <Button variant="secondary" size="sm" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
+        {showAll ? "收起其余风险" : `展开其余 ${ranked.length - shown.length} 项风险（共 ${ranked.length} 项）`}
+      </Button>}
     </Card>
     <Card className={styles.card}>
       <div className={styles.heading}><h2>文件清单与补问</h2><Button size="sm" disabled={!onAdopt || !check.questions.length} onClick={onAdopt}>采纳缺项到双语草稿</Button></div>

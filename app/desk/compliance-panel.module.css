@@ -4,6 +4,7 @@
 .score { font-size: 1.65rem; font-weight: 750; color: var(--accent); font-variant-numeric: tabular-nums; }
 .finding, .reference { border-left: 3px solid var(--line); background: #f0f6fb; padding: 8px; margin-block: 5px; }
 .finding[data-priority="high"] { border-color: #b46731; }
+.groupHint { margin-top: 3px; font-size: 12px; color: var(--muted); }
 .stack summary, .hub summary { cursor: pointer; color: var(--navy); font-weight: 650; }
 .stack blockquote { margin-block: 4px; padding-inline-start: 7px; border-inline-start: 2px solid var(--line); }
 .table { max-width: 100%; overflow-x: auto; }

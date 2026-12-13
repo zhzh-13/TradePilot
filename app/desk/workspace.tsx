@@ -133,7 +133,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   const englishDraft = useRef<HTMLTextAreaElement>(null);
   const inquiryEditor = useRef<HTMLTextAreaElement>(null);
   const draftVersion = useRef(0);
-  const [compliance, setCompliance] = useState(false);
+  const [compliance, setCompliance] = useState(true);
   const [precheckStarted, setPrecheckStarted] = useState(false);
   const [stage, setStage] = useState<Stage>("初询");
   const [reviews, setReviews] = useState<Record<string, ReviewRecord>>({});
@@ -412,10 +412,18 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
         <Card className={styles.reader}>
           <div className="panel-heading"><h2><Inbox size={17} />询盘原文</h2><Badge tone={sample ? "accent" : "info"} title={sample?.source_note}>{sample?.source_label ?? "实时输入"}</Badge></div>
           <form className={styles.editor} onSubmit={analyze}>
-            <label><input type="checkbox" checked={compliance} onChange={event => {
-              reviseInput(false, false);
-              setCompliance(event.target.checked);
-            }} /> 出海合规预审</label>
+            <label className={styles.complianceToggle} data-enabled={compliance}>
+              <span className={styles.complianceToggleCopy}>
+                <strong id="compliance-toggle-label">出海合规预审</strong>
+                <Badge tone={compliance ? "accent" : "neutral"}>{compliance ? "已开启" : "已关闭"}</Badge>
+                <small id="compliance-toggle-help">关闭后恢复原工作台</small>
+              </span>
+              <input type="checkbox" role="switch" aria-labelledby="compliance-toggle-label" aria-describedby="compliance-toggle-help"
+                checked={compliance} onChange={event => {
+                  reviseInput(false, false);
+                  setCompliance(event.target.checked);
+                }} />
+            </label>
             {compliance && <div className={styles.badgeRow}>
               <Button variant="secondary" size="sm" onClick={() => changeText(complianceMail, "", true)}>载入合规预审样例（PO TP-1213 邮件）</Button>
               <Button variant="secondary" size="sm" disabled={preparingAttachments || attachments.length >= 3 || attachments.some(item => item.file.name === "02_PL.txt")}
