@@ -102,14 +102,10 @@ h1, h2, h3 { font-weight: 680; line-height: 1.35; }
 .page-heading p { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
 .workspace-tour { margin-top: 9px; }
 .page-heading[data-compact] { min-height: 92px; padding-block: 12px; }
-.page-heading[data-compact] > div { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.page-heading[data-compact] > div { flex: 1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .page-heading[data-compact] .workspace-tour { margin-top: 0; }
 @media (min-width: 961px) {
   .page-heading[data-compact] h1 { font-size: 30px; }
-  .page-heading[data-compact] .workspace-stats { background: none; border: 0; backdrop-filter: none; }
-  .page-heading[data-compact] .workspace-stats a { display: flex; align-items: center; gap: 6px; padding: 2px 14px; }
-  .page-heading[data-compact] .workspace-stats b { font-size: 17px; }
-  .page-heading[data-compact] .workspace-stats small { font-size: 13px; }
 }
 .mascot-badge { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; max-inline-size: 100%; vertical-align: middle; }
 .mascot-badge:has(.mascot-bubble) { flex-shrink: 1; }
