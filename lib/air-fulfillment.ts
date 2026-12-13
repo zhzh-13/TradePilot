@@ -311,8 +311,19 @@ export function airProgress(air: AirFulfillment) {
     return entry.confirmed ? entry.event?.actual ?? null : null;
   };
   const loaded = actual("loaded"), atd = actual("atd"), ata = actual("ata");
-  const flightOrderConflict = Boolean(loaded && atd && Date.parse(loaded) > Date.parse(atd));
-  const arrivalOrderConflict = Boolean(atd && ata && Date.parse(atd) > Date.parse(ata));
+  // Only compare confirmed timestamps for this flight and the currently contracted delivery scope.
+  const release = actual("terminalRelease");
+  const handover = air.scope === "airport" ? actual("airportHandover") : air.scope === "door" ? actual("pod") : null;
+  const before = (time: string | null, prior: string | null) => Boolean(time && prior && Date.parse(time) < Date.parse(prior));
+  const flightOrderConflict = before(atd, loaded);
+  const arrivalOrderConflict = before(ata, atd);
+  const delivery = air.scope === "airport" ? "机场交接" : "派送签收";
+  const conflicts = {
+    departure: flightOrderConflict ? "实际起飞早于实际装机" : null,
+    arrival: arrivalOrderConflict ? "实际到达早于实际起飞" : before(release, ata) ? "货站放货早于实际到达" : null,
+    delivery: before(handover, ata) ? delivery + "早于实际到达" : before(handover, release) ? delivery + "早于货站放货" : null,
+    booking: null, cargo_acceptance: null,
+  };
   const states = airStages.map((stage, index) => {
     const items = stage.tasks.filter((task) => !task.scope || task.scope === air.scope)
       .map((task) => ({ ...task, ...currentAirEvent(air, task.key) }));
@@ -320,9 +331,10 @@ export function airProgress(air: AirFulfillment) {
     const pending = active.find(({ confirmed, event, key }) => !confirmed && event?.status !== "na"
       && !(key === "customsUpdate" && currentAirEvent(air, "exportRelease").confirmed));
     const issues = air.exceptions.filter((issue) => !issue.resolved && issueStages[issue.kind] === index);
-    const timeConflict = index === 2 ? flightOrderConflict : index === 3 && arrivalOrderConflict;
+    const conflictReason = conflicts[stage.key];
+    const timeConflict = Boolean(conflictReason);
     const blocked = timeConflict || issues.length > 0 || active.some(({ event }) => event?.status === "exception");
-    return { ...stage, items, pending, active, issues, blocked, timeConflict,
+    return { ...stage, items, pending, active, issues, blocked, timeConflict, conflictReason,
       complete: !blocked && !pending && active.some(({ confirmed }) => confirmed) };
   });
   return { stages: states, complete: states.every(({ complete }) => complete),

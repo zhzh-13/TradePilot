@@ -1,7 +1,7 @@
 "use client";
 
-import { ArrowRight, ClipboardCheck, Plane } from "lucide-react";
-import { useState } from "react";
+import { ArrowRight, ChevronDown, ClipboardCheck, Plane } from "lucide-react";
+import { useRef, useState } from "react";
 import { ReviewCardForm } from "@/components/review-card";
 import { Badge, Button, Dialog, Textarea } from "@/components/ui";
 import {
@@ -13,6 +13,15 @@ import { airRoleKeys, type AirCargo, type AirEvent, type AirFlight, type AirFulf
 import type { DemoOrder, KnowledgeCard } from "@/shared/schema";
 import { AirEditor, scopeChoices, settlementChoices, warehouseChoices, type AirEdit } from "./air-editor";
 import styles from "./timeline.module.css";
+
+const stepNames = { booking: "订舱", cargo_acceptance: "入仓", departure: "起飞", arrival: "到达", delivery: "交付" };
+
+function reveal(target?: HTMLDetailsElement | null) {
+  if (!target) return;
+  target.open = true;
+  target.querySelector("summary")?.focus({ preventScroll: true });
+  target.scrollIntoView({ block: "start" });
+}
 
 type AirProps = { order: DemoOrder; air: AirFulfillment };
 const quantity = (amount: number | null | undefined, unit: string) =>
@@ -37,7 +46,7 @@ function RecordDetails({ record, destination, pod, demo }: { record: AirEvent; d
   return <dl className={styles.airFacts}>
     <div><dt>计划</dt><dd>{record.planned ? time(record.planned) : "待核"}</dd></div>
     <div><dt>实际</dt><dd>{record.actual ? time(record.actual) : "待登记"}</dd></div>
-    <div><dt>{demo ? "模拟凭据" : "凭据"}</dt><dd>{record.evidence ?? "待登记"}</dd></div>
+    <div className={styles.airProof}><dt>{demo ? "模拟凭据" : "凭据"}</dt><dd>{record.evidence ?? "待登记"}</dd></div>
     <div><dt>操作人</dt><dd>{record.operator}</dd></div>
     <div><dt>记录时间</dt><dd>{time(record.recorded)}</dd></div>
     {record.customsStatus && <div><dt>报关回执状态</dt><dd>{airCustomsLabels[record.customsStatus]}</dd></div>}
@@ -104,13 +113,20 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
   const [notice, setNotice] = useState("");
   const progress = airProgress(air);
   const { pol, pod } = order.product;
-  const next = progress.next?.pending;
-  const openIssue = air.exceptions.find((issue) => !issue.resolved);
+  const steps = useRef<HTMLDetailsElement[]>([]);
+  const issueDetails = useRef<HTMLDetailsElement>(null);
+  const openIssues = air.exceptions.filter((issue) => !issue.resolved);
+  const openIssue = openIssues[0];
+  const currentStage = openIssue ? progress.stages.find((stage) => stage.issues.includes(openIssue))
+    : progress.stages.find((stage) => stage.blocked) ?? progress.next;
+  const next = currentStage?.active.find(task => task.event?.status === "exception") ?? currentStage?.pending;
+  const currentUpdate = progress.complete ? null : openIssue?.nextUpdate ?? air.nextUpdate;
   const lateWarehouse = Boolean(air.flight.cutoff && air.flight.cargoExpected
     && Date.parse(air.flight.cargoExpected) > Date.parse(air.flight.cutoff));
   const nextLabel = openIssue ? `处理${airExceptionLabels[openIssue.kind]}`
-    : progress.next?.timeConflict ? "复核实际时间与时区" : next?.label ?? (progress.complete ? "物流结案" : "确认交付委托范围");
-  const nextOwner = openIssue ? openIssue.operator : next ? airTaskOwner(air, next) : progress.complete ? null : "业务／客户";
+    : currentStage?.conflictReason ?? next?.label ?? (progress.complete ? "物流结案" : "确认交付委托范围");
+  const nextOwner = openIssue ? openIssue.operator : currentStage?.timeConflict ? null
+    : next ? airTaskOwner(air, next) : progress.complete ? null : "业务／客户";
 
   function update(change: (latest: AirFulfillment) => AirFulfillment) {
     const current = listOrders().find(({ id }) => id === order.id);
@@ -142,12 +158,25 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
           <p>{air.commodity ?? "品名待核"}</p>
         </div>
         <div className={styles.airBody}>
+          <div className={styles.airNext} data-alert={Boolean(openIssue || currentStage?.blocked)}>
+            <div className={styles.airItemHead}>
+              <span>{openIssue ? `未解除异常 · ${openIssues.length}` : currentStage?.timeConflict ? "时间冲突 · 暂不能结案"
+                : progress.complete ? "履约状态" : "当前待办"}</span>
+              {currentStage && <Button size="sm" variant="secondary" onClick={() =>
+                reveal(openIssue ? issueDetails.current : steps.current[progress.stages.indexOf(currentStage)])}>
+                {openIssue ? "查看异常" : "定位节点"} <ArrowRight size={14} aria-hidden="true" />
+              </Button>}
+            </div>
+            <strong>{nextLabel}</strong>
+            {currentStage?.timeConflict && !openIssue && <p>请核对原始时区和凭据，更新记录后复查。</p>}
+            {progress.awaitingFlight && <p>改配未确认，原计划仅供内部核对，不写入对客播报。</p>}
+            {nextOwner && <p>责任人 · {nextOwner}</p>}
+            {currentUpdate && <p>下次更新 · {displayAirTime(currentUpdate, pod, false)}</p>}
+          </div>
           <dl className={styles.airFacts}>
+            <div><dt>航班／航段</dt><dd>{progress.awaitingFlight ? "待改配确认" : air.flight.number ?? "待确认"}</dd></div>
             <div><dt>委托范围</dt><dd>{air.scope ? scopeChoices[air.scope] : "待确认"}</dd></div>
             <div><dt>入仓方式</dt><dd>{air.warehouseMode ? warehouseChoices[air.warehouseMode] : "待确认"}</dd></div>
-            <div><dt>当前待办</dt><dd>{nextLabel}</dd></div>
-            {nextOwner && <div><dt>责任人</dt><dd>{nextOwner}</dd></div>}
-            {air.nextUpdate && <div><dt>下次更新</dt><dd>{displayAirTime(air.nextUpdate, pod, false)}</dd></div>}
           </dl>
           <div className={styles.airActions}>
             <Button size="sm" variant="secondary" onClick={() => setEdit({ kind: "settings" })}>编辑委托与责任人</Button>
@@ -186,23 +215,42 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
         <div className={styles.executionHead}>
           <h2>空运履约节点</h2><p>{progress.stages.filter(({ complete }) => complete).length} / 5 已完成</p>
         </div>
+        <nav className={styles.airJump} aria-label="定位空运节点">
+          {progress.stages.map((stage, index) => <button type="button" key={stage.key}
+            aria-current={currentStage === stage ? "step" : undefined}
+            aria-label={`定位${stage.label}，${stage.blocked ? "异常待处理" : stage.complete ? "已完成" : "待核"}`}
+            data-state={stage.blocked ? "blocked" : stage.complete ? "complete" : undefined}
+            onClick={() => reveal(steps.current[index])}>
+            {stepNames[stage.key]}
+          </button>)}
+        </nav>
         <ol className={styles.airStages}>
           {progress.stages.map((stage, index) => {
             const main = order.nodes.find((node) => node.key === stage.key);
             const plan = index === 1 ? air.flight.cutoff : index === 2 ? air.flight.etd : index === 3 ? air.flight.eta : main?.scheduled_at;
-            return <li key={stage.key}>
-              <details>
-                <summary><strong>{stage.label}</strong>
-                  <Badge tone={stage.complete ? "accent" : undefined}>{stage.blocked ? "异常待处理" : stage.complete ? "已完成" : "待核"}</Badge>
+            const confirmed = stage.active.filter((task) => task.confirmed).length;
+            const stale = stage.active.filter((task) => task.stale).length;
+            return <li key={stage.key} data-current={stage === currentStage} data-blocked={stage.blocked}>
+              <details ref={(node) => { if (node) steps.current[index] = node; }}>
+                <summary className={styles.airStageHead}>
+                  <span className={styles.marker}>{index + 1}</span>
+                  <span><strong>{stage.label}</strong>
+                    <small>已确认凭据 {confirmed} 项{stale > 0 && ` · ${stale} 项待复核`}</small>
+                  </span>
+                  <Badge tone={stage.blocked ? "danger" : stale ? "warning" : stage.complete ? "accent" : undefined}>
+                    {stage.blocked ? "异常待处理" : stage.complete ? "已完成" : stale ? "待复核" : stage === currentStage ? "当前待办" : "待核"}
+                  </Badge>
+                  <ChevronDown size={16} aria-hidden="true" />
                 </summary>
-                {stage.timeConflict && <p className="error-text">实际事件时间倒挂，请核对原始时区和凭据。</p>}
-                {plan && <p className="muted">节点计划 {displayAirTime(plan, pod, index >= 3)}</p>}
+                {stage.issues.length > 0 && <p className="error-text">未解除：{stage.issues.map((item) => airExceptionLabels[item.kind]).join("、")}</p>}
+                {stage.conflictReason && <p className="error-text">{stage.conflictReason}，请核对原始时区和凭据。</p>}
+                {plan && <p className="muted">{progress.awaitingFlight && index >= 2 ? "待核计划" : "节点计划"} {displayAirTime(plan, pod, index >= 3)}</p>}
                 {main?.confirmed_at && <details><summary>旧版合并凭据</summary>
                   <p>{displayAirTime(main.confirmed_at, pod, index >= 3)} · {main.evidence_reference ?? "未记录凭据"}</p>
                 </details>}
                 <div className={styles.airTasks}>
                   {stage.active.map((task) => <section key={task.key}>
-                    <div className={styles.airItemHead}><h3>{task.label}</h3><Badge tone={task.confirmed ? "accent" : undefined}>
+                    <div className={styles.airItemHead}><h3>{task.label}</h3><Badge tone={task.event?.status === "exception" ? "danger" : task.stale ? "warning" : task.confirmed ? "accent" : undefined}>
                       {task.stale ? "待复核" : airStatus[task.event?.status ?? "planning"]}
                     </Badge></div>
                     <p className="muted">分工 {airTaskOwner(air, task)}</p>
@@ -238,10 +286,11 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
           </div>
         </section>
         <section className={styles.airSection}>
-          <div className={styles.airItemHead}><h3>异常与改配</h3>
+          <div className={styles.airItemHead}><h3>异常与改配 {openIssues.length > 0 && <Badge tone="danger">{openIssues.length} 项待处理</Badge>}</h3>
             <Button size="sm" variant="secondary" onClick={() => setEdit({ kind: "issue" })}>登记异常／改配</Button>
           </div>
-          {air.exceptions.map((issue, index) => <details key={index} className={styles.airIssue}>
+          {air.exceptions.map((issue, index) => <details key={index} className={styles.airIssue} data-open-issue={!issue.resolved}
+            ref={issue === openIssue ? issueDetails : undefined}>
             <summary>{airExceptionLabels[issue.kind]} · {issue.resolved ? "已解除" : "待处理"}</summary>
             <p>{issue.reason} · {issue.operator}</p>
             <p>{displayAirTime(issue.actual, pod, false)} · {air.demo ? "模拟凭据" : "凭据"} {issue.evidence}</p>

@@ -305,6 +305,62 @@ test("A05/A06 Offload and change keep original flight and do not expose stale mo
   assert.doesNotMatch(airCustomerDraft(order, contradiction).en, /Actual arrival/);
 });
 
+test("Air offload keeps the original schedule internal while awaiting reassignment", () => {
+  const order = airOrder();
+  const flight = { ...order.air!.flight, cutoff: null, etd: "2026-12-07T13:00:00+08:00", eta: "2026-12-08T01:00:00+08:00" };
+  const scheduled = saveAirFlight(order.air!, flight, undefined, airClock);
+  assert.match(airCustomerDraft(order, scheduled).en, /Estimated departure/);
+  const offloaded = saveAirFlight(scheduled, scheduled.flight, { kind: "offload", actual: mockEvidence.actual,
+    evidence: mockEvidence.evidence, nextUpdate: "2026-12-07T12:00:00+08:00", operator: "地面组", reason: "模拟拉货" }, airClock);
+  const draft = airCustomerDraft(order, offloaded);
+  assert.deepEqual(offloaded.exceptions.at(-1)?.previousFlight, scheduled.flight);
+  assert.match(draft.zh, /待改配/);
+  assert.doesNotMatch(draft.en + draft.zh, /ETD|ETA|2026-12-07T13:00|2026-12-08T01:00/);
+  const revised = saveAirFlight(offloaded, { ...flight, number: "SIM-NEW", etd: "2026-12-07T17:00:00+08:00" },
+    { kind: "rebook", actual: mockEvidence.actual, evidence: mockEvidence.evidence,
+      nextUpdate: "2026-12-07T18:00:00+08:00", operator: "地面组", reason: "模拟改配" }, airClock);
+  const pending = airCustomerDraft(order, revised);
+  assert.doesNotMatch(pending.en + pending.zh, /ETD|ETA|2026-12-07T17:00/);
+  const resolved = resolveAirIssue(resolveAirIssue(revised, 0, "模拟核对", "操作", airClock), 1, "模拟核对", "操作", airClock);
+  assert.match(airCustomerDraft(order, resolved).en, /2026-12-07T17:00/);
+});
+
+test("Air handover before arrival or terminal release blocks closure until corrected", () => {
+  const order = airOrder();
+  let base = weighed(order.air!);
+  for (const key of ["bk", "bookingReceipt", "warehouse", "exportRelease", "draft", "mawb", "handoff",
+    "loaded", "atd", "ata", "arrivalNotice", "terminalRelease"] as const) base = register(base, key);
+  for (const [scope, key] of [["airport", "airportHandover"], ["door", "pod"]] as const) {
+    const scoped = changeAirSettings(base, "partner", scope, "customer", base.roles, "");
+    const early = register(scoped, key, { actual: "2026-12-06T12:00:00+08:00" });
+    const releaseLater = register(register(scoped, key), "terminalRelease", { actual: "2026-12-06T14:00:00+08:00", reason: "更正放货时间" });
+    for (const invalid of [early, releaseLater]) {
+      assert.equal(airProgress(invalid).stages[4].timeConflict, true);
+      assert.equal(airProgress(invalid).complete, false);
+      assert.doesNotMatch(airCustomerDraft(order, invalid).zh, /机场交接已完成|派送签收已确认/);
+      const corrected = register(invalid, key, { actual: "2026-12-06T15:00:00+08:00", reason: "更正交接时间" });
+      assert.equal(airProgress(corrected).complete, true);
+      assert.match(airCustomerDraft(order, corrected).zh, /机场交接已完成|派送签收已确认/);
+    }
+  }
+});
+
+test("Air terminal release must follow ATA across time zones; correction preserves the original evidence", () => {
+  const order = airOrder();
+  let air = weighed(order.air!);
+  for (const key of ["bk", "bookingReceipt", "warehouse", "exportRelease", "draft", "mawb", "handoff",
+    "loaded", "atd", "ata", "arrivalNotice", "airportHandover"] as const) air = register(air, key);
+  // ATA = 05:00Z. Local calendar dates alone are not a valid comparison.
+  const early = register(air, "terminalRelease", { actual: "2026-12-05T20:59:00-08:00" });
+  assert.equal(airProgress(early).stages[3].timeConflict, true);
+  assert.equal(airProgress(early).complete, false);
+  assert.match(airCustomerDraft(order, early).zh, /交付结果待确认/);
+  assert.doesNotMatch(airCustomerDraft(order, early).en, /handover is complete/);
+  const equalTime = register(early, "terminalRelease", { actual: "2026-12-05T21:00:00-08:00", reason: "更正放货时间" });
+  assert.equal(airProgress(equalTime).complete, true);
+  assert.equal(equalTime.history.at(-1)?.record.actual, "2026-12-05T20:59:00-08:00");
+});
+
 test("A07/A08 Contract scope, POD, idempotent corrections, old order records and optional transit legs", () => {
   const order = airOrder();
   let air = weighed(order.air!);

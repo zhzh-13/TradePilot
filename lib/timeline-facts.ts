@@ -79,11 +79,14 @@ export function airCustomerDraft(order: DemoOrder, air: NonNullable<DemoOrder["a
       "订舱已确认，实际装机和起飞待核。"] : ["Awaiting written booking confirmation. Actual departure is pending.",
       "待承运人书面确认订舱，实际起飞待核。"]);
   }
-  if (!departed && air.flight.etd) lines.push([`Estimated departure (ETD): ${air.flight.etd}.`, `预计起飞 ETD ${air.flight.etd}。`]);
-  if (!arrived && air.flight.eta) lines.push([`Estimated arrival (ETA): ${air.flight.eta}.`, `预计到达 ETA ${air.flight.eta}。`]);
+  // Retain the original plan internally; neither old nor unconfirmed replacement times belong in this draft.
+  if (!state.awaitingFlight && !departed && air.flight.etd) lines.push([`Estimated departure (ETD): ${air.flight.etd}.`, `预计起飞 ETD ${air.flight.etd}。`]);
+  if (!state.awaitingFlight && !arrived && air.flight.eta) lines.push([`Estimated arrival (ETA): ${air.flight.eta}.`, `预计到达 ETA ${air.flight.eta}。`]);
   if (state.complete && !state.awaitingFlight) lines.push(airport
     ? ["Airport handover is complete.", "机场交接已完成。"] : ["Delivery has been confirmed by POD.", "派送签收已确认。"]);
-  else if (!state.awaitingFlight && arrived && !pendingHandoff && !actual(airport ? "airportHandover" : "pod")) lines.push(airport
+  else if (!state.awaitingFlight && arrived && state.stages.some(stage => stage.timeConflict)) {
+    lines.push(["We are checking the destination records before confirming handover.", "正在核对目的站记录，交付结果待确认。"]);
+  } else if (!state.awaitingFlight && arrived && !pendingHandoff && !actual(airport ? "airportHandover" : "pod")) lines.push(airport
     ? ["Airport handover is pending.", "机场交接待确认。"] : ["Delivery is pending confirmation.", "末端交付待确认。"]);
   if (air.nextUpdate && !state.complete) lines.push([`Next update by ${air.nextUpdate}.`, `下次更新时间 ${air.nextUpdate}。`]);
   return { en: lines.map(([en]) => en).join("\n"), zh: lines.map(([, zh]) => zh).join("\n") };
