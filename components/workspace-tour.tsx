@@ -17,7 +17,7 @@ const tours: Record<TourRoute, Tour> = {
     steps: [
       { title: "询盘原文与输入区", body: "粘贴客户邮件、切换测试询盘，或拖入 PDF 与截图。", target: "desk-inquiry" },
       { title: "解析与 AI 诊断", body: "解析后查看字段证据、待确认项和成单诊断。模型不可用时仍可用本地规则。", target: "desk-analysis" },
-      { title: "航线资源与内部策略", body: "这里查看航线、报价策略和内部协查或主管特批，内部信息不要直接发给客户。", target: "desk-routes" },
+      { title: "航线资源与内部策略", body: "查看航线与内部策略，切换到「前辈怎么说」可查本票相关话题。内部信息不要发给客户。", target: "desk-routes" },
       { title: "对外双语回信", body: "英文和中文草稿用于客户沟通，发送前核对确认条件，内部审批只留在工作流内。", target: "desk-reply" },
     ],
   },
@@ -37,7 +37,7 @@ const tours: Record<TourRoute, Tour> = {
       { title: "航线筛选与对比", body: "在航线资源视图按运输方式或关键词筛选，再对比时效和指导价。", target: "hub-compare", fallback: "hub-views" },
       { title: "录入外部航线", body: "点击这里打开录入表单，粘贴同行报价后让 AI 填表，再人工核对。", target: "hub-route-entry" },
       { title: "航线资源表", body: "在航线资源视图核对港口、服务、日期、箱型和费用。", target: "hub-route-table", fallback: "hub-views" },
-      { title: "前辈怎么说与知识卡", body: "在知识卡视图查看前辈经验，再回到工作台继续处理。", target: "hub-knowledge", fallback: "hub-views" },
+      { title: "前辈怎么说与知识卡", body: "按分类选卡，查看业务要点和相关经验，也可以用平铺或环形浏览。", target: "hub-knowledge", fallback: "hub-views" },
     ],
   },
   timeline: {
