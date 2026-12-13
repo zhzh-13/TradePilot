@@ -415,12 +415,13 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   }
 
   if (!route) return null;
+  const hasSimulatorHint = inSimulator && simulator !== null;
   if (collapsed && !touring) {
     return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" data-collapsed="true">
       <button ref={expandButton} type="button" className={styles.pill}
-        aria-label={inSimulator ? "展开 Docky · 本关提示" : "展开 Docky 桌宠"} onClick={inSimulator ? openPanel : expand}>
+        aria-label={hasSimulatorHint ? "展开 Docky · 本关提示" : "展开 Docky 桌宠"} onClick={hasSimulatorHint ? openPanel : expand}>
         <Image src="/assets/mascot/docky-3d.png" alt="" width={24} height={24} unoptimized />
-        <span>{inSimulator ? "Docky · 本关提示" : "Docky"}</span>
+        <span>{hasSimulatorHint ? "Docky · 本关提示" : "Docky"}</span>
       </button>
     </aside>;
   }
@@ -488,7 +489,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
       <span className={styles.notice} role="status">{notice}</span>
     </section>}
     <div className={styles.launcher} data-model={showModel}>
-      {inSimulator && !open && !touring && <button ref={guideButton} type="button" className={`${styles.bubble} ${styles.guideButton}`}
+      {hasSimulatorHint && !open && !touring && <button ref={guideButton} type="button" className={`${styles.bubble} ${styles.guideButton}`}
         data-emphasis={Boolean(simulator?.reminder)} aria-expanded={false} onClick={openPanel}>
         <Lightbulb size={16} aria-hidden="true" /><span>{guideLabel.includes("点我") ? guideLabel : `点我 · ${guideLabel}`}</span>
       </button>}

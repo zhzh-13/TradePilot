@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { BookOpen, ClipboardList, FilePenLine, MessageCircle, Send, ShieldAlert, Sparkles } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
+import { handoffOffer, mergeHandoff, NEGOTIATION_LIMIT, type NegotiationPort, type NegotiationSource } from "@/lib/rules/incotermsHandoff";
 import { Badge, Button, Textarea } from "@/components/ui";
 import { MascotBadge } from "@/components/mascot-badge";
 import { dockyOpenEvent, simulatorDockyKey, simulatorFillEvent, type SimulatorDockyUpdate } from "@/components/docky-context";
@@ -18,6 +19,9 @@ import type { KnowledgeCard } from "@/shared/schema";
 import styles from "./workspace.module.css";
 
 type Props = {
+  active?: boolean;
+  source: NegotiationSource;
+  handoff?: Ref<NegotiationPort>;
   opening: string;
   stages: { id: string; title: string }[];
   operationNames: Record<Operation, string>;
@@ -43,7 +47,7 @@ type CoachMode = "rewrite" | "review";
 type Rewrite = { rewrite: string; rewriteZh?: string | null };
 type CoachResponse = { ok: false; error: string } | ({ ok: true } & Rewrite) | { ok: true; coaching: SimulatorCoaching };
 
-export function SimulatorWorkspace({ opening, stages, operationNames, knowledge, reviewTags, initialHint, initialProgress }: Props) {
+export function SimulatorWorkspace({ active = true, source, handoff, opening, stages, operationNames, knowledge, reviewTags, initialHint, initialProgress }: Props) {
   const [exercise, setExercise] = useState<Exercise>("guide");
   const [actions, setActions] = useState<SimulatorAction[]>([]);
   const [session, setSession] = useState<SimulatorResult | null>(null);
@@ -72,7 +76,31 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
   const hint = session?.hint ?? initialHint;
   const canFill = !processing && !atLimit && !done && Boolean(hint.sampleEn);
 
+  // The action list is replaced on every submitted turn and on restart, even at the same stage.
+  const revision = useMemo(() => Symbol("negotiation-turn"), [actions, exercise]);
+  useImperativeHandle(handoff, () => {
+    const snapshot = () => pending.current || processing || atLimit || done ? null
+      : handoffOffer(source, revision, session?.state.known_fields);
+    return {
+      capture: () => active ? snapshot() : null,
+      adopt(offer) {
+        if (active) return "stale";
+        const { status, draft: next } = mergeHandoff(draft, offer, snapshot());
+        if (status === "inserted") {
+          setDraft(next);
+          setFillNotice("已追加同票补问，未发送。请核对后再发送。");
+        }
+        return status;
+      },
+    };
+  });
+
   useEffect(() => {
+    if (!active) {
+      try { sessionStorage.removeItem(simulatorDockyKey); } catch {}
+      window.dispatchEvent(new CustomEvent(simulatorDockyKey, { detail: null }));
+      return;
+    }
     const update: SimulatorDockyUpdate = {
       hint, progress: session?.progress ?? { ...initialProgress, exercise }, canFill,
     };
@@ -81,9 +109,10 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
       detail: { ...update, reminder: reminder.current || undefined },
     }));
     reminder.current = "";
-  }, [hint, session, initialProgress, exercise, canFill]);
+  }, [active, hint, session, initialProgress, exercise, canFill]);
 
   useEffect(() => {
+    if (!active) return;
     const fill = () => {
       if (!pending.current && canFill && hint.sampleEn) {
         setDraft(hint.sampleEn);
@@ -93,7 +122,7 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
     };
     window.addEventListener(simulatorFillEvent, fill);
     return () => window.removeEventListener(simulatorFillEvent, fill);
-  }, [hint, canFill]);
+  }, [active, hint, canFill]);
 
   useEffect(() => () => {
     try { sessionStorage.removeItem(simulatorDockyKey); } catch {}
@@ -217,7 +246,7 @@ export function SimulatorWorkspace({ opening, stages, operationNames, knowledge,
       {!done && <form className={styles.composer} onSubmit={(event) => { event.preventDefault(); void submit({ kind: "send", text: draft }); }}>
         <label htmlFor="learner-message">给 Jordan 的回复</label>
         <p id="simulator-next-step" className="muted" aria-live="polite">{session?.nextStep ?? "先和 Jordan 核对 12/02 的货好日及缺少的货况。"}</p>
-        <Textarea id="learner-message" ref={editor} rows={4} maxLength={1600} value={draft} disabled={busy || atLimit} data-tour-target="simulator-composer"
+        <Textarea id="learner-message" ref={editor} rows={4} maxLength={NEGOTIATION_LIMIT} value={draft} disabled={busy || atLimit} data-tour-target="simulator-composer"
           aria-describedby="simulator-next-step" onChange={(event) => { setDraft(event.target.value); setFillNotice(""); }} placeholder="可用中文或英文练习" />
         {fillNotice && <p className="muted" role="status">{fillNotice}</p>}
         {session?.status && <div className={styles.feedback} role="alert">

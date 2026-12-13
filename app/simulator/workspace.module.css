@@ -1,3 +1,23 @@
+.moduleBar { margin-bottom: 14px; }
+.moduleIntro, .lookup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px 20px;
+  margin-bottom: 14px;
+}
+.moduleIntro h2 { font-size: 19px; }
+.moduleTools { display: flex; align-items: center; gap: 8px 13px; flex-wrap: wrap; }
+.moduleTools :global(.workspace-tour) { margin: 0; }
+.toolsMenu { position: relative; }
+.toolsMenu summary { cursor: pointer; padding: 5px; }
+.toolsMenu a {
+  display: block; position: absolute; z-index: 2; inset-inline-end: 0; top: 100%; min-width: max-content;
+  padding: 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface);
+}
+.lookup { padding: 10px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+
 .workspace {
   display: grid;
   grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
