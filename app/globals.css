@@ -86,8 +86,9 @@ h1, h2, h3 { font-weight: 680; line-height: 1.35; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 138px; padding-block: 24px; }
 .page-heading:has(> h1) { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; }
 .page-heading h1 { margin: 0; font-size: 35px; line-height: 1.25; color: var(--navy); }
-.workspace-context { display: flex; gap: 8px; color: var(--muted); font-size: 11px; margin-bottom: 5px; }
-.workspace-context [lang], .workspace-stats b { font-family: ui-monospace, Consolas, monospace; }
+.workspace-heading { min-height: 112px; padding-block: 20px; }
+.workspace-heading h1 { font-size: 42px; line-height: 1.18; }
+.workspace-stats b { font-family: ui-monospace, Consolas, monospace; }
 .workspace-stats { display: flex; width: fit-content; overflow: hidden; border: 1px solid var(--edge); border-radius: 6px; background: #eff7fc75; backdrop-filter: blur(13px); }
 .workspace-stats a { display: grid; padding: 9px 18px; color: var(--navy); }
 .workspace-stats a + a { border-left: 1px solid var(--line); }
@@ -101,6 +102,9 @@ h1, h2, h3 { font-weight: 680; line-height: 1.35; }
 }
 .page-heading p { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
 .workspace-tour { margin-top: 9px; }
+.page-heading[data-compact] { min-height: 92px; padding-block: 12px; }
+.page-heading[data-compact] > div { flex: 1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.page-heading[data-compact] .workspace-tour { margin-top: 0; }
 .mascot-badge { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; max-inline-size: 100%; vertical-align: middle; }
 .mascot-badge:has(.mascot-bubble) { flex-shrink: 1; }
 .mascot-badge img { flex: none; object-fit: contain; }
@@ -168,6 +172,12 @@ h1, h2, h3 { font-weight: 680; line-height: 1.35; }
 .inline-action:hover { text-decoration: underline; }
 .empty-state { color: var(--muted); padding-block: 12px; }
 
+@media (min-width: 1101px) and (max-width: 1360px) {
+  body:has(.page-heading[data-compact]) .header-inner { gap: 14px; flex-wrap: wrap; }
+  body:has(.page-heading[data-compact]) .main-nav { gap: 12px; }
+  body:has(.page-heading[data-compact]) .nav-label { display: none; }
+  body:has(.page-heading[data-compact]) .nav-short-label { display: inline; }
+}
 @media (max-width: 1100px) {
   .header-inner { flex-wrap: wrap; gap: 0 16px; padding-top: 9px; }
   .main-nav { order: 3; width: 100%; min-height: 42px; margin-top: 4px; }
@@ -193,6 +203,7 @@ h1, h2, h3 { font-weight: 680; line-height: 1.35; }
   .nav-short-label { display: inline; }
   .page-heading { min-height: auto; padding-block: 20px 16px; align-items: flex-start; flex-direction: column; gap: 8px; }
   .page-heading h1 { font-size: 27px; }
+  .workspace-heading h1 { font-size: 32px; }
   .tour-card { max-height: max(70px, calc(100dvh - 152px)); }
   .tour-actions .tour-skip { margin-inline-start: 0; width: 100%; justify-content: flex-start; }
 }

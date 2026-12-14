@@ -1,12 +1,14 @@
 import { z } from "zod";
 import { parseCustomKnowledgeCards } from "@/lib/knowledge-rag";
 import { analyzeInquiry, replyToneSchema } from "@/lib/llm";
+import { buildPrecheck } from "@/lib/rules/compliance-precheck";
 import { InquiryInputSchema } from "@/shared/schema";
 
 const requestSchema = z.object({
   text: z.string().min(1).max(20_000),
   tone: replyToneSchema.optional(),
   knowledge_cards: z.unknown().optional(),
+  compliance: z.boolean().optional(),
 });
 
 export async function POST(request: Request) {
@@ -31,5 +33,6 @@ export async function POST(request: Request) {
     reply_to: header("reply-to"),
     subject: header("subject"),
   });
-  return Response.json(await analyzeInquiry(input, { request, tone, customCards }), { headers: { "Cache-Control": "no-store" } });
+  const precheck = parsed.data.compliance ? buildPrecheck({ text: input.body }) : undefined;
+  return Response.json(await analyzeInquiry(input, { request, tone, customCards, precheck }), { headers: { "Cache-Control": "no-store" } });
 }

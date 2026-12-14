@@ -27,11 +27,54 @@
 .form fieldset > label, .form fieldset > p { margin-top: 9px; }
 .form input[readonly] { background: #edf4f9; }
 .gallery { min-width: 0; }
-.library { display: grid; gap: 12px; }
-.toolbar[data-view="cards"] { justify-content: flex-start; }
+.library { display: grid; gap: 16px; grid-template-columns: minmax(190px, 18fr) minmax(0, 44fr) minmax(0, 39fr); height: clamp(520px, 100dvh - 265px, 780px); }
+.categories, .directory, .reading { min-height: 0; }
+.categories { padding: 0 12px 12px; overflow: auto; }
+.categories p { margin: 12px 0 0; padding: 12px 12px 4px; border-top: 1px solid var(--line); font-size: 13px; }
+.categories button, .article button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; margin-block: 4px; border-radius: 5px; text-align: left; }
+.categories button span, .article button svg { margin-left: auto; }
+.categories button span { font-variant-numeric: tabular-nums; }
+.categories button[aria-pressed="true"] { background: var(--selected); font-weight: 650; }
+.library :global(.panel-heading) { min-height: 60px; flex: none; }
+.directory, .reading { display: flex; flex-direction: column; }
+.directory > div:last-child { overflow: auto; padding: 0 14px 10px; }
+.directory > :global(.panel-heading) { border: 0; }
+.directory button { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; width: 100%; text-align: left; padding: 12px 14px; margin-bottom: 8px; min-height: 85px; background: var(--surface); border-radius: 6px; border: 1px solid var(--line); }
+.directory button svg { grid-column: 2; grid-row: 1 / 3; }
+.directory strong { font-size: 15px; overflow-wrap: anywhere; }
+.directory small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--muted); }
+.library button:hover { background: var(--canvas); }
+.directory button[aria-pressed="true"] { background: var(--selected); border-color: #88b2d4; }
+.reading { padding: 0 16px 14px; }
+.reading > :global(.panel-heading), .categories > :global(.panel-heading) { padding-inline: 4px; margin-bottom: 12px; }
+.article { overflow: auto; overflow-wrap: anywhere; padding: 4px; }
+.article h3 { font-size: 22px; }
+.article > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.article h4 { font-size: 15px; font-weight: 650; margin: 0 auto 0 0; }
+.article section { padding: 16px; margin-block: 18px; background: var(--surface); line-height: 1.85; border-radius: 6px; white-space: pre-wrap; }
+.article button { border: 1px solid var(--line); background: var(--surface); margin-bottom: 7px; }
+.article button svg { flex: none; }
+.article .sources { margin-top: 20px; justify-content: space-between; }
+@media (max-width: 1050px) {
+  .library { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); height: auto; }
+  .categories { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; padding: 6px; }
+  .categories p, .categories > :global(.panel-heading) { display: none; }
+  .categories button { width: auto; padding: 6px; margin: 0; min-height: 36px; font-size: 13px; }
+  .directory, .reading { height: 68dvh; }
+}
+@media (max-width: 740px) {
+  .library { grid-template-columns: minmax(0, 1fr); }
+  .directory { height: auto; max-height: 46dvh; }
+  .reading { height: auto; max-height: 82dvh; }
+  .galleryTools { flex-wrap: wrap; }
+  .toolbar .galleryTools input { flex-basis: 100%; }
+}
+.toolbar[data-view="cards"] { justify-content: flex-start; padding-block: 12px; margin-bottom: 16px; }
 .galleryTools { display: flex; align-items: center; margin-left: auto; gap: 8px; }
 .galleryTools:empty { display: none; }
-.galleryTools input { min-width: 0; width: 180px; min-height: 38px; padding: 6px 9px; border: 1px solid #a9c1d2; border-radius: 4px; background: var(--surface); }
+.galleryTools .segment button[aria-pressed="true"] { color: var(--navy); background: var(--selected); font-weight: 650; }
+.galleryTools input::placeholder { color: var(--muted); }
+.galleryTools input { order: -1; min-width: 0; width: clamp(185px, 18vw, 285px); min-height: 38px; padding: 6px 9px; border: 1px solid #a9c1d2; border-radius: 4px; background: var(--surface); }
 .stage { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-content: start; overflow: clip; isolation: isolate; overflow-anchor: none; }
 .topic { font-size: 12px; color: var(--muted); }
 .stage [data-front="true"] .topic::after { content: ""; display: block; width: 24px; height: 2px; margin-block: 8px; background: #145ca8; }

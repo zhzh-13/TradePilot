@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { createJiti } from "jiti";
 import { insertChineseSnippet, insertEnglishSnippet } from "../lib/desk-draft";
+import { cardGroups, matchesTopic, topicGroups } from "../lib/knowledge-index";
 import { cards, zhihuAnchors, zhihuCache } from "../lib/seed-data";
 import { readSimulatorCases, runSimulatorCase } from "../lib/simulator-cases";
 import { buildSimulatorReview } from "../lib/simulator-review";
@@ -572,6 +573,19 @@ test("Zhihu uses date-neutral and topic-specific adoption snippets in local and 
   const [requestUrl] = fetch.mock.calls[1].arguments;
   assert.ok(requestUrl instanceof URL);
   assert.equal(requestUrl.searchParams.get("Query"), cases[1].query);
+});
+
+test("each built-in card and topic appears in exactly one category", () => {
+  assert.deepEqual(Object.values(cardGroups).flat().sort(), cards.map(card => card.id).sort());
+  assert.deepEqual(Object.values(topicGroups).flat().sort(), zhihuAnchors.map(anchor => anchor.id).sort());
+});
+
+test("topic search combines aliases, questions and case-insensitive keywords", () => {
+  const search = (term: string) => zhihuAnchors.filter(anchor => matchesTopic(anchor, term));
+  assert.equal(search("  ").length, zhihuAnchors.length);
+  assert.deepEqual(search("货好日  crd").map(anchor => anchor.id), ["ambiguous_date"]);
+  assert.deepEqual(search("立方英尺 LBS").map(anchor => anchor.id), ["imperial_units"]);
+  assert.deepEqual(search("不存在的话题"), []);
 });
 
 test("knowledge assets include the M3 cards and cover all anchors and A2 review cards", () => {

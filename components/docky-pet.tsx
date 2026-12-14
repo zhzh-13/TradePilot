@@ -415,9 +415,10 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   }
 
   if (!route) return null;
+  const compact = (route === "desk" || route === "hub") && !touring && !open;
   const hasSimulatorHint = inSimulator && simulator !== null;
   if (collapsed && !touring) {
-    return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" data-collapsed="true">
+    return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" data-compact={compact || undefined} data-collapsed="true">
       <button ref={expandButton} type="button" className={styles.pill}
         aria-label={hasSimulatorHint ? "展开 Docky · 本关提示" : "展开 Docky 桌宠"} onClick={hasSimulatorHint ? openPanel : expand}>
         <Image src="/assets/mascot/docky-3d.png" alt="" width={24} height={24} unoptimized />
@@ -432,7 +433,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   const guideLabel = simulator?.reminder ?? hint?.bubble ?? "点我看本关提示与参考邮件";
 
   return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" aria-hidden={touring || undefined}
-    data-open={open} data-paused={paused} data-tour={touring || undefined}>
+    data-open={open} data-compact={compact || undefined} data-paused={paused} data-tour={touring || undefined}>
     {open && <section id={panelId} className={styles.panel} aria-label="向 Docky 提问" onKeyDown={(event) => {
       if (event.key === "Escape") { event.stopPropagation(); close(); }
     }}>

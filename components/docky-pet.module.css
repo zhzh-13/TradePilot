@@ -188,6 +188,13 @@
   @keyframes scan { to { transform: translateY(-5px); } }
 }
 
+@media (min-width: 641px) {
+  .dock[data-compact] { right: 3px; bottom: 8px; }
+  .dock[data-compact] .launcher { width: clamp(44px, 3.6vw, 54px); }
+  .dock[data-compact] .base { width: 23px; }
+  .dock[data-compact] .pill { padding: 6px; }
+  .dock[data-compact] .pill span { display: none; }
+}
 @media (max-width: 640px) {
   :global(body):has(.dock) :global(#main-content) { padding-bottom: 80px; }
   .dock { flex-direction: column; }
