@@ -16,7 +16,7 @@ const tours: Record<TourRoute, Tour> = {
     title: "询盘工作台",
     steps: [
       { title: "询盘原文与输入区", body: "粘贴客户邮件、切换测试询盘，或拖入 PDF 与截图。", target: "desk-inquiry" },
-      { title: "解析与 AI 诊断", body: "解析后查看字段证据、待确认项和成单诊断。模型不可用时仍可用本地规则。", target: "desk-analysis" },
+      { title: "成单诊断与风险", body: "解析后查看跟单建议、风险提示和原文证据。点击「查相关经验」可查看该项的处理方法。", target: "desk-analysis" },
       { title: "航线资源与内部策略", body: "查看航线与内部策略，切换到「前辈怎么说」可查本票相关话题。内部信息不要发给客户。", target: "desk-routes" },
       { title: "对外双语回信", body: "英文和中文草稿用于客户沟通，发送前核对确认条件，内部审批只留在工作流内。", target: "desk-reply" },
     ],

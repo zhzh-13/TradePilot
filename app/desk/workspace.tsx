@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, BookOpen, ChevronDown, Copy, Eraser, FileSearch, Inbox, Paperclip, ScanLine, Send, ShieldCheck, Ship, TriangleAlert } from "lucide-react";
+import { ArrowRight, BookOpen, ChevronDown, Copy, Eraser, FileSearch, Inbox, Paperclip, ScanLine, Send, ShieldCheck, Ship } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Card, Dialog, Tabs, Textarea } from "@/components/ui";
 import { MascotBadge } from "@/components/mascot-badge";
@@ -12,7 +12,7 @@ import { customerCopyIssue, deskStrategies, matchingApproval, routeOptions, type
 import { insertChineseSnippet, insertEnglishSnippet, readDeskSession, writeDeskSession, type AnalysisResult, type DraftSource, type ReplyDraft } from "@/lib/desk-draft";
 import { createOrder, inquiryScenes, matchingReviews } from "@/lib/fulfillment";
 import { addOrder, listExternalRoutes, listOrders, useLocalAssets } from "@/lib/local-store";
-import type { AiInsights, ReplyTone } from "@/lib/llm";
+import type { ReplyTone } from "@/lib/llm";
 import type { AttachmentResult } from "@/lib/attachment-extract";
 import { prepareAttachmentImage } from "@/lib/client-image";
 import { imageAccept } from "@/lib/image-format";
@@ -45,9 +45,11 @@ const warningNames = {
   transport_conflict: "运输方式冲突", origin_options: "多个起运机场", destination_area: "目的机场待确认",
   packing_confirmation: "件重尺待复核", packing_mismatch: "抬头与装箱明细不一致", past_schedule: "拟订船期已过期", stackability_conflict: "堆叠属性待确认",
 };
-const riskNames = {
-  free_mail_impersonation: "免费邮箱身份核验", reply_to_mismatch: "Reply-To 域名不同",
-  suspicious_link: "可疑外链", payment_change_pressure: "收款账户变更",
+const mailRisks = {
+  payment_change_pressure: { title: "收款账户变更", priority: 1 },
+  suspicious_link: { title: "可疑外链", priority: 2 },
+  reply_to_mismatch: { title: "Reply-To 域名不同", priority: 3 },
+  free_mail_impersonation: { title: "免费邮箱身份核验", priority: 4 },
 };
 const warningAnchors: Partial<Record<keyof typeof warningNames, string>> = {
   transport_conflict: "terminals", origin_options: "terminals", destination_area: "terminals",
@@ -76,22 +78,82 @@ function DraftLanguageBadge({ source, reason }: { source?: DraftSource; reason?:
   return <Badge tone="neutral">本地规则</Badge>;
 }
 
-function Diagnosis({ insights }: { insights: AiInsights }) {
-  return <section className={styles.diagnosis} aria-label="AI 询盘成单诊断卡">
+function Diagnosis({ result, followUp }: { result: AnalysisResult; followUp?: string }) {
+  const { ai_insights: insights, analysis } = result;
+  const { pol, pod, missing_fields: missing } = analysis;
+  return <section className={styles.diagnosis} aria-label="AI 询盘成单诊断卡" data-tour-target="desk-analysis">
     <div className={styles.diagnosisHeading}>
-      <h3>AI 询盘成单诊断卡</h3><p>{insights.score >= 80 && <MascotBadge pose="cheer" />} <strong>{insights.score}</strong> / 100</p>
+      <h2>AI 询盘成单诊断卡</h2>
+      {insights ? <p>{insights.score >= 80 && <MascotBadge pose="cheer" />} <strong>{insights.score}</strong> / 100</p>
+        : <Badge tone="neutral">本地规则 · 未评分</Badge>}
     </div>
-    <dl className={styles.dimensions}>
-      {(Object.keys(scoreLabels) as (keyof typeof scoreLabels)[]).map((key) => <div key={key}>
-        <dt>{scoreLabels[key]}</dt><dd>{insights.dimensions[key]} / 25</dd>
-      </div>)}
-    </dl>
-    <div><Badge tone="info" className={styles.profile}>{insights.profile_label}</Badge></div>
-    <p><strong>跟单建议</strong> {insights.strategy_tip}</p>
-    {insights.customer_questions.length > 0 && <div><h4>回信待确认问题</h4>
-      <ul className={styles.checks}>{insights.customer_questions.map((question, index) => <li key={index}>{question}</li>)}</ul>
-    </div>}
+    {insights ? <>
+      <dl className={styles.dimensions}>
+        {(Object.keys(scoreLabels) as (keyof typeof scoreLabels)[]).map((key) => <div key={key}>
+          <dt>{scoreLabels[key]}</dt><dd>{insights.dimensions[key]} / 25</dd>
+        </div>)}
+      </dl>
+      <div><Badge tone="info" className={styles.profile}>{insights.profile_label}</Badge></div>
+      <p><strong>跟单建议</strong> {insights.strategy_tip}</p>
+      {insights.customer_questions.length > 0 && <details>
+        <summary>回信待确认问题（{insights.customer_questions.length}）</summary>
+        <ul className={styles.checks}>{insights.customer_questions.map((question, index) => <li key={index}>{question}</li>)}</ul>
+      </details>}
+    </> : <>
+      <div className={styles.diagnosisHeading}>
+        <strong>{pol?.value ?? "起运地待确认"} → {pod?.value.join(" / ") ?? "目的地待确认"}</strong>
+        <span>待确认 {missing.length} 项</span>
+      </div>
+      {missing.length > 0 && <div className={styles.badgeRow}>
+        {missing.map(field => <Badge key={field} tone="info">{field}</Badge>)}
+      </div>}
+      <p><strong>跟单建议</strong> {followUp ?? (missing.length
+        ? "先向客户核实待确认项，再核对运价和舱位。"
+        : "核对货况、运价有效期和舱位后再回复客户。")}</p>
+      <p className="muted">{result.draft_fallback_reason === "AI 服务返回 HTTP 401。"
+        ? "AI 鉴权失败，请检查 API 设置后重新解析。"
+        : result.mode === "demo" && result.draft_source === "local"
+          ? "本次仅使用本地规则。配置 AI 后重新解析可获取评分。"
+          : "本次未获得有效的 AI 评分，可重新解析。"}</p>
+    </>}
   </section>;
+}
+
+function InquiryReview({ result, onOpen }: { result: AnalysisResult; onOpen: (id: string) => void }) {
+  const { analysis, risk } = result;
+  const mail = [...risk.findings].sort((a, b) => mailRisks[a.code].priority - mailRisks[b.code].priority);
+  const items = [
+    ...mail.map(item => ({
+      ...item, title: mailRisks[item.code].title, message: item.verification_action, anchor: item.code, level: risk.level,
+    })),
+    ...analysis.warnings.map(item => ({
+      ...item, title: warningNames[item.code], anchor: warningAnchors[item.code] ?? item.code, level: undefined,
+    })),
+  ];
+  return <>
+    <Diagnosis result={result} followUp={mail[0]?.verification_action} />
+    <section className={`panel ${styles.risks}`} aria-label="歧义与风险">
+      <div className="panel-heading">
+        <h2><ShieldCheck size={17} />歧义与风险 <small>{items.length} 项</small></h2>
+        <Badge tone={risk.level === "high" ? "danger" : risk.level === "medium" ? "warning" : "accent"}>
+          {risk.level === "high" && <MascotBadge pose="alert" />}
+          {{ high: "高风险", medium: "待人工核验", low: "低风险" }[risk.level]}
+        </Badge>
+      </div>
+      {!items.length ? <p className="section-body muted">本次未发现邮件风险或业务歧义。</p> :
+        <div className={styles.findings}>
+          {items.map(item => <article className={styles.finding} data-risk={item.level} key={item.code}>
+            <div className={styles.inquiryActions}>
+              <h3>{item.title}</h3>
+              <button className="inline-action" onClick={() => onOpen(item.anchor)}><BookOpen size={13} />查相关经验</button>
+            </div>
+            <p>{item.message}</p>
+            {item.evidence_text && <mark lang="en">{item.evidence_text}</mark>}
+            {item.code === "destination_area" && <Link href="/hub?card=nyc-arrival-airport" className="inline-action">查看纽约机场核对卡</Link>}
+          </article>)}
+        </div>}
+    </section>
+  </>;
 }
 
 function emailText(sample?: InquirySample) {
@@ -129,7 +191,6 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState("");
   const [reference, setReference] = useState("routes");
-  const [showRisks, setShowRisks] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [language, setLanguage] = useState<"en" | "zh">("en");
   const [anchorId, setAnchorId] = useState("");
@@ -142,6 +203,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
   const attachmentInput = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<RouteProduct | null>(null);
   const [orderError, setOrderError] = useState("");
+  const workspace = useRef<HTMLDivElement>(null);
   const knowledge = useRef<HTMLElement>(null);
   useEffect(() => {
     if (location.hash === "#topics") setReference("topics");
@@ -179,10 +241,6 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
     ...(analysis?.incoterm ? ["incoterm"] : []),
     ...strategyAnchors,
   ])].flatMap((id) => anchors.find((anchor) => anchor.id === id) ?? []);
-  const warning = analysis?.warnings[0];
-  const risk = result?.risk.findings[0];
-  const priority = risk ? { title: riskNames[risk.code], message: risk.verification_action, id: risk.code }
-    : warning && { title: warningNames[warning.code], message: warning.message, id: warningAnchors[warning.code] ?? warning.code };
   const activeAnchor = anchors.find(({ id }) => id === anchorId);
   const oceanBackup = analysis?.transport_mode?.value === "air" && /\bocean option\b/i.test(text)
     ? evaluateRouteStrategy({ transport_mode: "ocean", pol: "CNYTN", pod: "USLAX", cargo_ready_date: ready }).flatMap(routeOptions)
@@ -202,7 +260,6 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
     setCopyStatus("");
     setError("");
     setAnchorId("");
-    setShowRisks(false);
     setExpanded(false);
   }
 
@@ -264,10 +321,12 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
       if (data.attachment_results) setAttachments(attachments.map((item, index) => ({ ...item, result: data.attachment_results?.[index] })));
       setInquiryId((current) => current || crypto.randomUUID());
       setAnchorId("");
-      setShowRisks(false);
       setResult(data);
       setDraft(data.draft);
       setCopyStatus("");
+      if (workspace.current && workspace.current.getBoundingClientRect().top < 0 && matchMedia("(min-width: 741px)").matches) {
+        workspace.current.scrollIntoView({ block: "start" });
+      }
     } catch {
       setError("解析未完成，请重试。");
     } finally {
@@ -365,7 +424,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
   }
 
   return (
-    <div className={styles.grid}>
+    <div className={styles.grid} ref={workspace}>
       <div className={styles.stack}>
         <Card className={styles.reader}>
           <div className="panel-heading" data-tour-target="desk-inquiry">
@@ -437,33 +496,26 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
         </Card>
       </div>
 
+      {result && <InquiryReview result={result} onOpen={openKnowledge} key={inquiryId} />}
       <div className={styles.stack}>
         <Card className={styles.analysis}>
-          <div className="panel-heading" data-tour-target="desk-analysis"><h2><FileSearch size={17} />字段与证据</h2>
+          <div className="panel-heading" data-tour-target={result ? undefined : "desk-analysis"}><h2><FileSearch size={17} />字段与证据</h2>
             {analyzing && result && <MascotBadge pose="carry" animate />}
             {result && <Badge tone={result.mode === "demo" ? "warning" : "accent"}
               title={result.mode === "demo" ? "未配置模型或触发离线兜底，当前由本地规则引擎解析" : "已调用大模型结合知识库解析，关键字段已过原文证据校验"}>
               {result.mode === "demo" ? "本地规则解析" : "大模型+知识库解析"}
             </Badge>}
           </div>
-          <div className={styles.scroll} hidden={showRisks} key={inquiryId}>
+          <div className={styles.scroll} key={inquiryId}>
             {!analysis ? (
               <div className={styles.empty}>
                 <MascotBadge pose={analyzing ? "carry" : "wave"} size="md" animate={analyzing}
                   bubble={analyzing ? undefined : "贴入邮件，也可拖放 PDF 或截图。"} />
                 <p>{analyzing ? "正在核对询盘字段…" : "等待解析"}</p>
-                <span>起讫地 · 品名 · 件重尺 · 货好日 · 贸易条款</span>
+                <span>解析后可查看成单诊断、风险提示和字段原文。</span>
               </div>
             ) : (
               <>
-                {priority && <div className={styles.alert} data-risk={risk && result?.risk.level}>
-                  <div className={styles.inquiryActions}>
-                    <strong><TriangleAlert size={16} />{priority.title}</strong>
-                    <button className="inline-action" onClick={() => openKnowledge(priority.id)}>查相关经验 <ArrowRight size={13} /></button>
-                  </div>
-                  <p>{priority.message}</p>
-                </div>}
-                {result?.ai_insights && <Diagnosis insights={result.ai_insights} />}
                 <dl className={styles.fields}>
                   {(Object.keys(fieldNames) as (keyof typeof fieldNames)[]).map((key) => {
                     if (key === "dimensions" && analysis.dimension_groups) {
@@ -496,30 +548,6 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
               </>
             )}
           </div>
-          <div className={styles.scroll} hidden={!showRisks} key={"risk-" + inquiryId}>
-            <div className="panel-heading"><h2><ShieldCheck size={17} />歧义与风险 {result?.risk.level === "high" && <MascotBadge pose="alert" />}</h2>{result && <Badge tone={result.risk.level === "high" ? "danger" : result.risk.level === "medium" ? "warning" : "accent"}>{{ high: "高风险", medium: "待人工核验", low: "低风险" }[result.risk.level]}</Badge>}</div>
-            <div className="section-body">
-              {result && !result.risk.findings.length && !result.analysis.warnings.length && <p className="muted">暂无命中项。</p>}
-              {result?.risk.findings.map((item) => <article className={styles.finding} data-risk={result.risk.level} key={item.code}>
-                <h3>{riskNames[item.code]}</h3><p>{item.verification_action}</p><mark lang="en">{item.evidence_text}</mark>
-                <button className="inline-action" onClick={() => openKnowledge(item.code)}>查相关经验</button>
-              </article>)}
-              {analysis?.warnings.map((item) => <article className={styles.finding} key={item.code}>
-                <h3>{warningNames[item.code]}</h3><p>{item.message}</p>
-                {item.evidence_text && <mark lang="en">{item.evidence_text}</mark>}
-                <button type="button" className="inline-action" onClick={() => openKnowledge(warningAnchors[item.code] ?? item.code)}>
-                  <BookOpen size={13} />查相关经验
-                </button>
-                {item.code === "destination_area" && <Link href="/hub?card=nyc-arrival-airport" className="inline-action">查看纽约机场核对卡</Link>}
-              </article>)}
-            </div>
-          </div>
-          {result && <div className={styles.foot}>
-            <button className="inline-action" aria-pressed={!showRisks} onClick={() => setShowRisks(false)}>全部字段</button>
-            <button className="inline-action" aria-pressed={showRisks} onClick={() => setShowRisks(true)}>
-              <ShieldCheck size={15} />歧义与风险 {result.risk.findings.length + result.analysis.warnings.length}
-            </button>
-          </div>}
         </Card>
       </div>
 
