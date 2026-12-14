@@ -1,10 +1,13 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button, Dialog, Input, Textarea } from "@/components/ui";
 import {
   airCustomsLabels, airExceptionLabels, airRoleLabels, airStages, airStatus, changeAirSettings,
   recordAirEvent, resolveAirIssue, saveAirCargo, saveAirFlight, saveAirLeg,
 } from "@/lib/air-fulfillment";
 import { airRoleKeys, type AirCargo, type AirEvent, type AirEventKey, type AirException, type AirFulfillment } from "@/shared/air-fulfillment";
+import { airEvidenceScope, saveWithEvidence } from "@/lib/timeline-evidence";
+import type { DemoOrder } from "@/shared/schema";
+import { EvidencePicker } from "./evidence-files";
 import styles from "./timeline.module.css";
 
 export type AirEdit = { kind: "event"; key: AirEventKey } | { kind: "resolve"; index: number }
@@ -60,24 +63,32 @@ function cargoInput(read: Read): AirCargo {
   return { pieces: Number(read("pieces")), grossKg: Number(read("gross")), volumeM3: !groups.length && read("volume") ? Number(read("volume")) : null, groups };
 }
 
-export function AirEditor({ air: snapshot, edit, onClose, onSave }: {
+export function AirEditor({ order, air: snapshot, edit, onClose, onSave }: {
+  order: DemoOrder;
   air: AirFulfillment; edit: AirEdit; onClose: () => void; onSave: (update: (latest: AirFulfillment) => AirFulfillment) => void;
 }) {
   const [air] = useState(snapshot);
   const [error, setError] = useState("");
+  const [proof, setProof] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
   const task = edit.kind === "event" ? airStages.flatMap(({ tasks }) => tasks).find(({ key }) => key === edit.key) : undefined;
   const current = task ? air.events[task.key] : undefined;
   const isCargo = edit.kind === "observed" || edit.kind === "final";
   const isFlight = edit.kind === "flight" || edit.kind === "issue";
   const cargo = edit.kind === "final" ? air.final?.cargo ?? air.observed : air.observed ?? air.booked;
 
-  function save(event: FormEvent<HTMLFormElement>) {
+  async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
     const data = new FormData(event.currentTarget);
     const read: Read = (name) => String(data.get(name) ?? "").trim();
     try {
-      onSave((latest) => {
-        if (JSON.stringify(latest) !== JSON.stringify(air)) throw new RangeError("本票已在另一窗口更新，请关闭后重新打开表单。");
+      const proposed = (() => {
+        const latest = air;
         switch (edit.kind) {
           case "event":
             return recordAirEvent(latest, edit.key, recordInput(read, read("status") as AirEvent["status"]));
@@ -101,11 +112,20 @@ export function AirEditor({ air: snapshot, edit, onClose, onSave }: {
           case "resolve":
             return resolveAirIssue(latest, edit.index, read("evidence"), read("operator"));
         }
+      })();
+      const key = edit.kind === "event" ? edit.key : edit.kind === "observed" ? "weigh" : edit.kind === "final" ? "cargo-final" : null;
+      const record = edit.kind === "final" ? proposed.final?.record : edit.kind === "event" ? proposed.events[edit.key]
+        : edit.kind === "observed" ? proposed.events.weigh : undefined;
+      await saveWithEvidence(proof, key && record ? airEvidenceScope(order, key, record) : null, () => {
+        onSave(latest => {
+          if (JSON.stringify(latest) !== JSON.stringify(air)) throw new RangeError("本票已在另一窗口更新，请关闭后重新打开表单。");
+          return proposed;
+        });
       });
       onClose();
     } catch (cause) {
       setError(cause instanceof RangeError ? cause.message : "未保存，请核对表单格式或浏览器存储权限。");
-    }
+    } finally { pending.current = false; setBusy(false); }
   }
 
   let fields: ReactNode;
@@ -163,12 +183,14 @@ export function AirEditor({ air: snapshot, edit, onClose, onSave }: {
     {field(task?.key === "customsUpdate" ? "报关回执状态／更新原因" : "修改、异常或不适用原因", "reason", current?.reason)}
   </>;
 
-  return <Dialog open title={edit.kind === "event" ? task?.label ?? "登记空运子项" : titleByKind[edit.kind]} onClose={onClose}>
+  return <Dialog open title={edit.kind === "event" ? task?.label ?? "登记空运子项" : titleByKind[edit.kind]} onClose={() => { if (!pending.current) onClose(); }}>
     <form className={styles.routeForm} onSubmit={save}>
       {air.demo && <p className="muted">演示订单 · 请使用模拟凭据。</p>}
       {fields}
+      {(edit.kind === "event" || isCargo) &&
+        <EvidencePicker file={proof} pick={file => { setProof(file); setError(""); }} disabled={busy} />}
       {error && <p role="alert" className="error-text">{error}</p>}
-      <div><Button type="submit">保存</Button></div>
+      <div><Button type="submit" disabled={busy}>{busy ? "保存中…" : "保存"}</Button></div>
     </form>
   </Dialog>;
 }

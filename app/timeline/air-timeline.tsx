@@ -12,6 +12,8 @@ import { airCustomerDraft, airReview } from "@/lib/timeline-facts";
 import { airRoleKeys, type AirCargo, type AirEvent, type AirFlight, type AirFulfillment } from "@/shared/air-fulfillment";
 import type { DemoOrder, KnowledgeCard } from "@/shared/schema";
 import { AirEditor, scopeChoices, settlementChoices, warehouseChoices, type AirEdit } from "./air-editor";
+import { airEvidenceScope, clearAirDemoEvidence } from "@/lib/timeline-evidence";
+import { EvidenceFiles } from "./evidence-files";
 import styles from "./timeline.module.css";
 
 const stepNames = { booking: "订舱", cargo_acceptance: "入仓", departure: "起飞", arrival: "到达", delivery: "交付" };
@@ -39,6 +41,11 @@ function CargoCard({ title, cargo, divisor, approved }: { title: string; cargo?:
     {cargo.groups.map(({ pieces, length, width, height }, index) =>
       <p key={index}>{quantity(pieces, "件")} · {length} × {width} × {height} cm</p>)}
   </section>;
+}
+
+function AirDocuments({ order, task, record }: { order: DemoOrder; task: string; record: AirEvent }) {
+  const scope = airEvidenceScope(order, task, record);
+  return <EvidenceFiles key={scope} scope={scope} />;
 }
 
 function RecordDetails({ record, destination, pod, demo }: { record: AirEvent; destination: boolean; pod: string; demo: boolean }) {
@@ -110,6 +117,7 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
   const [edit, setEdit] = useState<AirEdit>();
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetCount, setResetCount] = useState(0);
+  const [resetting, setResetting] = useState(false);
   const [notice, setNotice] = useState("");
   const progress = airProgress(air);
   const { pol, pod } = order.product;
@@ -138,15 +146,18 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
     setNotice("空运订单已保存。");
   }
 
-  function reset() {
+  async function reset() {
+    if (resetting || !air.demo || order.id !== demo.id) return;
+    setResetting(true);
     try {
+      await clearAirDemoEvidence(order);
       resetAirDemo(demo);
       setConfirmReset(false);
       setResetCount((previous) => previous + 1);
       setNotice("AIR-01 已恢复到初始状态。");
     } catch {
       setNotice("重置失败，请检查浏览器存储权限。");
-    }
+    } finally { setResetting(false); }
   }
 
   return <>
@@ -255,7 +266,10 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
                       {task.stale ? "待复核" : airStatus[task.event?.status ?? "planning"]}
                     </Badge></div>
                     <p className="muted">分工 {airTaskOwner(air, task)}</p>
-                    {task.event && <RecordDetails record={task.event} destination={index >= 3} pod={pod} demo={air.demo} />}
+                    {task.event && <>
+                      <RecordDetails record={task.event} destination={index >= 3} pod={pod} demo={air.demo} />
+                      <AirDocuments order={order} task={task.key} record={task.event} />
+                    </>}
                     <Button size="sm" variant="secondary" aria-label={`登记 ${task.label}`}
                       onClick={() => setEdit(task.key === "weigh" ? { kind: "observed" } : { kind: "event", key: task.key })}>
                       {task.event ? "更新记录" : "登记"}
@@ -279,7 +293,10 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
             <CargoCard title="到仓复磅" cargo={air.observed} divisor={air.divisor} />
             <CargoCard title="最终确认" cargo={air.final?.cargo} divisor={air.divisor} approved={air.final?.approvedChargeableKg} />
           </div>
-          {air.final && <details><summary>最终确认凭据</summary><RecordDetails record={air.final.record} destination={false} pod={pod} demo={air.demo} /></details>}
+          {air.final && <details><summary>最终确认凭据</summary>
+            <RecordDetails record={air.final.record} destination={false} pod={pod} demo={air.demo} />
+            <AirDocuments order={order} task="cargo-final" record={air.final.record} />
+          </details>}
           {air.cargoVersion > 0 && <p className="muted">件重尺或计泡口径有变更，请复核运价、补料及已发运单并同步相关责任方。</p>}
           <div className={styles.airActions}>
             <Button size="sm" variant="secondary" onClick={() => setEdit({ kind: "observed" })}>录入到仓复磅</Button>
@@ -307,11 +324,15 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
           {air.history.map(({ key, record }, index) => <details key={index}><summary>
             {progress.stages.flatMap(({ tasks }) => tasks).find((task) => task.key === key)?.label} · {record.recorded}</summary>
             <RecordDetails record={record} pod={pod} destination={progress.stages.slice(3).some(({ tasks }) => tasks.some((task) => task.key === key))} demo={air.demo} />
+            <AirDocuments order={order} task={key} record={record} />
           </details>)}
           {air.cargoHistory.map(({ observed, final, divisor }, index) => <details key={index}><summary>历史件重尺 {index + 1}</summary>
             <div className={styles.airCargo}><CargoCard title="到仓复磅" cargo={observed} divisor={divisor} />
               <CargoCard title="最终确认" cargo={final?.cargo} divisor={divisor} approved={final?.approvedChargeableKg} /></div>
-            {final && <RecordDetails record={final.record} pod={pod} destination={false} demo={air.demo} />}
+            {final && <>
+              <RecordDetails record={final.record} pod={pod} destination={false} demo={air.demo} />
+              <AirDocuments order={order} task="cargo-final" record={final.record} />
+            </>}
           </details>)}
         </details>}
         <section className={styles.airSection}>
@@ -328,10 +349,10 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
       </section>
       <AirDrafts order={order} air={air} review={review} />
     </div>
-    {edit && <AirEditor air={air} edit={edit} onSave={update} onClose={() => setEdit(undefined)} />}
-    <Dialog open={confirmReset} title="重置 AIR-01" onClose={() => setConfirmReset(false)}>
-      <div className={styles.routeForm}><p>恢复演示单的初始状态，清除本次 AIR-01 登记和复盘。</p>
-        <div><Button onClick={reset}>确认重置 AIR-01</Button></div>
+    {edit && <AirEditor order={order} air={air} edit={edit} onSave={update} onClose={() => setEdit(undefined)} />}
+    <Dialog open={confirmReset} title="重置 AIR-01" onClose={() => { if (!resetting) setConfirmReset(false); }}>
+      <div className={styles.routeForm}><p>恢复演示单的初始状态，清除本次 AIR-01 的登记、复盘与本地附件。其他订单不受影响。</p>
+        <div><Button onClick={reset} disabled={resetting}>{resetting ? "重置中…" : "确认重置 AIR-01"}</Button></div>
       </div>
     </Dialog>
   </>;

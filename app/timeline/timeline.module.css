@@ -235,3 +235,26 @@ details[open] > .airStageHead > svg { transform: rotate(180deg); }
   .parts { grid-template-columns: minmax(0, 1fr); }
   .node button, .reviewBody button, .reviewBody input, .routeForm input { min-height: 40px; }
 }
+
+.localFile {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+}
+.localFile input { width: 100%; min-width: 0; font-size: 13px; }
+.localFile p { margin: 0; font-size: 13px; }
+.localFileItem, .localFileItem > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.localFileItem span { min-width: 0; overflow-wrap: anywhere; }
+.localFileItem a { text-decoration: underline; }
+.localDocList, .supplement { margin-top: 6px; }
+.localDocList > ul { padding: 0; list-style: none; }
+.localDocList li + li { margin-top: 5px; }
+.supplement button { margin-top: 6px; }

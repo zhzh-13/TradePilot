@@ -14,6 +14,7 @@ import {
   recordAirEvent, resolveAirIssue, saveAirCargo, saveAirFlight, saveAirLeg, showsRevisedFlight,
 } from "../lib/air-fulfillment";
 import { airCustomerDraft, airReview } from "../lib/timeline-facts";
+import { airEvidenceScope, inspectEvidence, MAX_EVIDENCE_BYTES, oceanEvidenceScope, saveWithEvidence } from "../lib/timeline-evidence";
 import type { AirEventKey, AirFulfillment } from "../shared/air-fulfillment";
 
 const asOf = "2026-12-02";
@@ -499,4 +500,38 @@ test("P2: confirmed rebooking restores only the new time; a second offload inval
   assert.equal(airProgress(resolved).awaitingFlight, true);
   assert.doesNotMatch(airCustomerDraft(order, resolved).en, /2026-12-07T12:00|ETD|ETA/);
   assert.equal(resolved.exceptions[2].previousFlight.etd, confirmed.flight.etd);
+});
+
+test("fulfillment evidence accepts only small PDF/JPEG/PNG files with matching MIME and signature", async () => {
+  const pdf = new Uint8Array([37,80,68,70,45,49,46,52,10]);
+  const png = new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]);
+  assert.equal(await inspectEvidence(new File([pdf], "SIM-booking.PDF", { type: "application/pdf" })), "application/pdf");
+  assert.equal(await inspectEvidence(new File([png], "SIM-doc.png")), "image/png");
+  assert.equal(await inspectEvidence(new File([new Uint8Array([0xff,0xd8,0xff,0xe0])], "SIM-doc.jpeg", { type: "image/jpeg" })), "image/jpeg");
+  await assert.rejects(inspectEvidence(new File([pdf], "SIM-booking.svg", { type: "image/svg+xml" })), /只支持/);
+  await assert.rejects(inspectEvidence(new File([pdf], "SIM-booking.pdf", { type: "text/html" })), /只支持/);
+  await assert.rejects(inspectEvidence(new File(["<html>spoof</html>"], "SIM-fake.png", { type: "image/png" })), /内容与格式不符/);
+  await assert.rejects(inspectEvidence(new File([], "SIM-empty.jpg", { type: "image/jpeg" })), /不能为空/);
+  await assert.rejects(inspectEvidence(new File([new Uint8Array(MAX_EVIDENCE_BYTES + 1)], "SIM-tall.png")), /5 MB/);
+});
+
+test("fulfillment attachments bind to order, precise subitem and flight history without touching the receipt shape", async () => {
+  const order = { id:"SIM-ONE", confirmed_at:"2026-12-03T10:00:00+08:00" };
+  const receipt = { confirmed_at:"2026-12-05T10:00:00+08:00", evidence_reference:"SIM-DOC" };
+  const scope = oceanEvidenceScope(order, "isf_ams", receipt, "isf");
+  assert.notEqual(scope, oceanEvidenceScope(order, "isf_ams", receipt, "ams"));
+  assert.notEqual(scope, oceanEvidenceScope(order, "isf_ams", receipt));
+  assert.notEqual(scope, oceanEvidenceScope({ ...order, id:"SIM-TWO" }, "isf_ams", receipt, "isf"));
+  assert.notEqual(scope, oceanEvidenceScope({ ...order, confirmed_at:"2026-12-04T10:00:00+08:00" }, "isf_ams", receipt, "isf"));
+  assert.ok(!scope.includes(receipt.evidence_reference));
+  const air = { recorded:"2026-12-06T03:00:00Z", cargoVersion:1, flightVersion:1 };
+  const flight = airEvidenceScope(order, "mawb", air);
+  assert.notEqual(flight, airEvidenceScope(order, "hawb", air));
+  assert.notEqual(flight, airEvidenceScope(order, "mawb", { ...air, recorded:"2026-12-06T08:00:00Z" }));
+  assert.notEqual(flight, airEvidenceScope(order, "mawb", { ...air, flightVersion:2 }));
+  let confirmed = 0;
+  await saveWithEvidence(null, null, () => { confirmed++; });
+  assert.equal(confirmed, 1);
+  await assert.rejects(saveWithEvidence(new File(["bad"], "SIM-invalid.pdf"), scope, () => { confirmed++; }), /内容与格式不符/);
+  assert.equal(confirmed, 1);
 });
