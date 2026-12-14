@@ -68,6 +68,9 @@ export function airCustomerDraft(order: DemoOrder, air: NonNullable<DemoOrder["a
   if (state.awaitingFlight) {
     lines.push(["The shipment is awaiting flight reassignment or confirmation of loading on the revised flight.",
       "本票待改配或待核实改配航班上的实际装机。"]);
+  } else if (state.exportOrderConflict) {
+    lines.push(["We are checking the export release and departure records before confirming shipment progress.",
+      "正在核对出口放行和实际起飞凭据，运输与交付结果待确认。"]);
   } else if (arrived) {
     lines.push([`Actual arrival (ATA): ${arrived}.`, `实际到达 ATA ${arrived}。`]);
     if (pendingHandoff) lines.push(["Destination clearance or terminal release is still pending.",
@@ -80,8 +83,8 @@ export function airCustomerDraft(order: DemoOrder, air: NonNullable<DemoOrder["a
       "待承运人书面确认订舱，实际起飞待核。"]);
   }
   // Retain the original plan internally; neither old nor unconfirmed replacement times belong in this draft.
-  if (!state.awaitingFlight && !departed && air.flight.etd) lines.push([`Estimated departure (ETD): ${air.flight.etd}.`, `预计起飞 ETD ${air.flight.etd}。`]);
-  if (!state.awaitingFlight && !arrived && air.flight.eta) lines.push([`Estimated arrival (ETA): ${air.flight.eta}.`, `预计到达 ETA ${air.flight.eta}。`]);
+  if (!state.awaitingFlight && !state.exportOrderConflict && !departed && air.flight.etd) lines.push([`Estimated departure (ETD): ${air.flight.etd}.`, `预计起飞 ETD ${air.flight.etd}。`]);
+  if (!state.awaitingFlight && !state.exportOrderConflict && !arrived && air.flight.eta) lines.push([`Estimated arrival (ETA): ${air.flight.eta}.`, `预计到达 ETA ${air.flight.eta}。`]);
   if (state.complete && !state.awaitingFlight) lines.push(airport
     ? ["Airport handover is complete.", "机场交接已完成。"] : ["Delivery has been confirmed by POD.", "派送签收已确认。"]);
   else if (!state.awaitingFlight && arrived && state.stages.some(stage => stage.timeConflict)) {

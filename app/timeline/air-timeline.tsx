@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { ReviewCardForm } from "@/components/review-card";
 import { Badge, Button, Dialog, Textarea } from "@/components/ui";
 import {
-  airCustomsLabels, airExceptionLabels, airProgress, airRoleLabels, airStatus, airTaskOwner, airWeight, createAirSnapshot, displayAirTime,
+  airCustomsLabels, airExceptionLabels, airProgress, airRoleLabels, airStatus, airTaskOwner, airWeight, createAirSnapshot, displayAirTime, showsRevisedFlight,
 } from "@/lib/air-fulfillment";
 import { addOrder, listOrders, resetAirDemo } from "@/lib/local-store";
 import { airCustomerDraft, airReview } from "@/lib/timeline-facts";
@@ -124,7 +124,8 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
   const lateWarehouse = Boolean(air.flight.cutoff && air.flight.cargoExpected
     && Date.parse(air.flight.cargoExpected) > Date.parse(air.flight.cutoff));
   const nextLabel = openIssue ? `处理${airExceptionLabels[openIssue.kind]}`
-    : currentStage?.conflictReason ?? next?.label ?? (progress.complete ? "物流结案" : "确认交付委托范围");
+    : currentStage?.conflictReason ?? (progress.awaitingFlight ? "核实改配计划或原航班重承运" : next?.label)
+      ?? (progress.complete ? "物流结案" : "确认交付委托范围");
   const nextOwner = openIssue ? openIssue.operator : currentStage?.timeConflict ? null
     : next ? airTaskOwner(air, next) : progress.complete ? null : "业务／客户";
 
@@ -169,7 +170,7 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
             </div>
             <strong>{nextLabel}</strong>
             {currentStage?.timeConflict && !openIssue && <p>请核对原始时区和凭据，更新记录后复查。</p>}
-            {progress.awaitingFlight && <p>改配未确认，原计划仅供内部核对，不写入对客播报。</p>}
+            {progress.awaitingFlight && <p>改配未确认，原计划仅供内部核对，不写入对客播报。若仍走原航班，请登记本次拉货后的实际装机凭据。</p>}
             {nextOwner && <p>责任人 · {nextOwner}</p>}
             {currentUpdate && <p>下次更新 · {displayAirTime(currentUpdate, pod, false)}</p>}
           </div>
@@ -296,7 +297,8 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
             <p>{displayAirTime(issue.actual, pod, false)} · {air.demo ? "模拟凭据" : "凭据"} {issue.evidence}</p>
             <p>下次跟进 {displayAirTime(issue.nextUpdate, pod, false)}</p>
             <h4>原航班</h4><FlightDetails flight={issue.previousFlight} pod={pod} />
-            <h4>调整后</h4><FlightDetails flight={issue.revisedFlight} pod={pod} />
+            <h4>调整后</h4>{showsRevisedFlight(issue) ? <FlightDetails flight={issue.revisedFlight} pod={pod} />
+              : <p className="muted">{issue.kind === "offload" ? "新航班及预计时间待确认" : "未登记新航班计划"}</p>}
             {issue.resolved ? <p>{issue.resolution} · {issue.resolutionOperator} · {displayAirTime(issue.resolved, pod, false)}</p>
               : <Button size="sm" variant="secondary" onClick={() => setEdit({ kind: "resolve", index })}>解除异常</Button>}
           </details>)}

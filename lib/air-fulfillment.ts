@@ -73,6 +73,15 @@ const emptyCargo: AirCargo = { pieces: null, grossKg: null, volumeM3: null, grou
 const timestamp = z.iso.datetime({ offset: true });
 const shortNote = z.string().trim().min(1).max(160);
 
+function customerHandlesExport(inquiry: string) {
+  // A request to the recipient is not a confirmation from the sender.
+  const direct = /^(?:we\s+(?:(?:will|shall)\s+)?|our\s+(?:team|company|broker|customs broker)\s+(?:(?:will|shall)\s+)?)(?:(?:deliver|send|bring|collect)\b(?:(?!\b(?:please|you|they|forwarder)\b).)*?\band\s+)?(?:arrange|handle|perform|take care of)\s+(?:(?:our own|the)\s+)?export customs clearance\b/i;
+  const chinese = /^(?:我司|我方|我们|客户)\s*(?:将|会|自行|自己|负责|安排|办理|\s)+\s*(?:出口)?(?:报关|清关)/;
+  const recipientRequest = /\b(?:please|could you|can you|would you|you will|you to|the forwarder will)\s+(?:please\s+)?(?:arrange|handle|perform|take care of)\s+(?:(?:our|the)\s+)?export customs clearance\b|请(?:贵司|你方|货代|客户)(?:安排|办理|负责)(?:出口)?(?:报关|清关)/i;
+  return !recipientRequest.test(inquiry) && inquiry.split(/[.!?;。！？；\n]+/)
+    .some(part => !/\b(?:if|unless|subject to)\b|如果|除非|待确认/i.test(part) && (direct.test(part.trim()) || chinese.test(part.trim())));
+}
+
 export function airTime(value: string, actualAt?: Date) {
   if (!value.trim()) return null;
   const result = timestamp.safeParse(value.trim());
@@ -151,7 +160,7 @@ export function createAirSnapshot(order: DemoOrder, analysis?: InquiryAnalysis, 
   const airport = /\bairport[- ]to[- ]airport\b|机场到机场/.test(inquiry.toLowerCase());
   const self = /\b(?:self[- ]arranged warehouse|our own warehouse|self[- ]deliver to (?:the )?terminal)\b|自报自进|自行入仓/i.test(inquiry);
   const partner = /\b(?:your designated warehouse|your nominated warehouse)\b|指定合作仓|你司指定仓/i.test(inquiry);
-  const customerCustoms = /\b(?:we will |and )arrange (?:our own )?export customs clearance\b|客户(?:自行)?报关/i.test(inquiry);
+  const customerCustoms = customerHandlesExport(inquiry);
   const warehouseMode = demo ? "partner" : self === partner ? null : self ? "self" : "partner";
   const customsArrangement = demo || customerCustoms ? "customer" : null;
   const source = (label: string, excerpt?: string) => excerpt?.trim() ? [{ label, excerpt: excerpt.trim().slice(0, 240) }] : [];
@@ -247,6 +256,25 @@ export function saveAirCargo(air: AirFulfillment, kind: "observed" | "final", en
   return { ...revised, final: { cargo, approvedChargeableKg: entry.approvedWeight, record }, cargoHistory: history };
 }
 
+const instant = (value: string | null) => value ? Date.parse(value) : null;
+
+export function showsRevisedFlight(issue: AirException) {
+  const { previousFlight: prior, revisedFlight: next } = issue;
+  // A new warehouse cutoff alone is not a revised operating flight.
+  return (prior.number ?? "").toUpperCase() !== (next.number ?? "").toUpperCase()
+    || instant(prior.etd) !== instant(next.etd) || instant(prior.eta) !== instant(next.eta);
+}
+
+function sameDeparture(prior: AirFlight, next: AirFlight) {
+  return (prior.number ?? "").toUpperCase() === (next.number ?? "").toUpperCase()
+    && instant(prior.etd) === instant(next.etd);
+}
+
+function validRebook(prior: AirFlight, next: AirFlight, reportedAt: string) {
+  return Boolean(next.number && next.etd && next.eta && !sameDeparture(prior, next)
+    && Date.parse(next.etd) >= Date.parse(reportedAt) && Date.parse(next.eta) >= Date.parse(next.etd));
+}
+
 type IssueInput = Pick<AirException, "kind"> & { reason: string; evidence: string; operator: string; actual: string; nextUpdate: string };
 export function saveAirFlight(air: AirFulfillment, input: AirFlight, issue?: IssueInput, now = new Date()) {
   const flight = { number: note(input.number ?? "", "航班号"), cutoff: airTime(input.cutoff ?? ""),
@@ -266,7 +294,11 @@ export function saveAirFlight(air: AirFulfillment, input: AirFlight, issue?: Iss
   const actual = airTime(issue.actual, now);
   const nextUpdate = airTime(issue.nextUpdate);
   if (!actual || !nextUpdate || Date.parse(nextUpdate) <= Date.parse(actual)) throw new RangeError("请填异常发生时间及其后的下次更新时间。");
-  if (issue.kind === "rebook" && (!flight.number || !etd || !eta || !changed)) throw new RangeError("改配时请填写新航班、ETD 和 ETA。");
+  const lastOffload = air.exceptions.findLast(item => item.kind === "offload");
+  if (issue.kind === "rebook" && (!validRebook(air.flight, flight, actual)
+    || lastOffload && Date.parse(actual) < Date.parse(lastOffload.actual))) {
+    throw new RangeError("改配须填写有效的新航班计划，改配时间不得早于本次拉货，预计起飞不得早于改配。");
+  }
   const item: AirException = { kind: issue.kind, reason: note(issue.reason, "异常原因", true)!,
     evidence: note(issue.evidence, "异常凭据", true)!, operator: note(issue.operator, "操作人或岗位", true)!,
     actual, nextUpdate, previousFlight: air.flight, revisedFlight: flight, resolved: null, resolution: null, resolutionOperator: null };
@@ -304,6 +336,24 @@ export function currentAirEvent(air: AirFulfillment, key: AirEventKey) {
   return { event, stale, confirmed: Boolean(event?.status === "confirmed" && !stale && event.actual && event.evidence) };
 }
 
+function awaitingFlightConfirmation(air: AirFulfillment, loaded: string | null) {
+  const recovery = air.exceptions.filter(item => item.kind === "offload" || item.kind === "rebook");
+  const latest = recovery.at(-1);
+  if (!latest) return false;
+  if (recovery.some(item => !item.resolved)) return true;
+  if (latest.kind === "rebook") {
+    const lastOffload = recovery.findLast(item => item.kind === "offload");
+    // Releasing a flag or editing a text field is not an approved replacement schedule.
+    return !validRebook(latest.previousFlight, latest.revisedFlight, latest.actual)
+      || Boolean(lastOffload && Date.parse(latest.actual) < Date.parse(lastOffload.actual))
+      || !sameDeparture(air.flight, latest.revisedFlight) || instant(air.flight.eta) !== instant(latest.revisedFlight.eta);
+  }
+  // Confirm original-flight reacceptance only with a post-offload actual load record tied to this flight version.
+  return !air.flight.number || !sameDeparture(air.flight, latest.previousFlight)
+    || instant(air.flight.eta) !== instant(latest.previousFlight.eta)
+    || !loaded || Date.parse(loaded) < Date.parse(latest.actual);
+}
+
 const issueStages = { delay: 2, offload: 2, rebook: 2, cargo_conflict: 1, customs_hold: 1, delivery_issue: 4 } as const;
 export function airProgress(air: AirFulfillment) {
   const actual = (key: AirEventKey) => {
@@ -317,12 +367,15 @@ export function airProgress(air: AirFulfillment) {
   const before = (time: string | null, prior: string | null) => Boolean(time && prior && Date.parse(time) < Date.parse(prior));
   const flightOrderConflict = before(atd, loaded);
   const arrivalOrderConflict = before(ata, atd);
+  // Keep both uploaded references unchanged for audit. Compare their actual instants, not display time.
+  const exportOrderConflict = before(atd, actual("exportRelease"));
+  const awaitingFlight = awaitingFlightConfirmation(air, loaded);
   const delivery = air.scope === "airport" ? "机场交接" : "派送签收";
   const conflicts = {
     departure: flightOrderConflict ? "实际起飞早于实际装机" : null,
     arrival: arrivalOrderConflict ? "实际到达早于实际起飞" : before(release, ata) ? "货站放货早于实际到达" : null,
     delivery: before(handover, ata) ? delivery + "早于实际到达" : before(handover, release) ? delivery + "早于货站放货" : null,
-    booking: null, cargo_acceptance: null,
+    booking: null, cargo_acceptance: exportOrderConflict ? "出口实际放行晚于起飞" : null,
   };
   const states = airStages.map((stage, index) => {
     const items = stage.tasks.filter((task) => !task.scope || task.scope === air.scope)
@@ -333,15 +386,15 @@ export function airProgress(air: AirFulfillment) {
     const issues = air.exceptions.filter((issue) => !issue.resolved && issueStages[issue.kind] === index);
     const conflictReason = conflicts[stage.key];
     const timeConflict = Boolean(conflictReason);
-    const blocked = timeConflict || issues.length > 0 || active.some(({ event }) => event?.status === "exception");
+    const blocked = timeConflict || issues.length > 0 || active.some(({ event }) => event?.status === "exception")
+      || stage.key === "departure" && awaitingFlight;
     return { ...stage, items, pending, active, issues, blocked, timeConflict, conflictReason,
       complete: !blocked && !pending && active.some(({ confirmed }) => confirmed) };
   });
   return { stages: states, complete: states.every(({ complete }) => complete),
-    departed: loaded && atd && !flightOrderConflict ? atd : null,
-    arrived: loaded && atd && ata && !flightOrderConflict && !arrivalOrderConflict ? ata : null,
-    next: states.find(({ complete }) => !complete), awaitingFlight: air.exceptions.some((item) =>
-      !item.resolved && (item.kind === "offload" || item.kind === "rebook")) };
+    departed: loaded && atd && !flightOrderConflict && !exportOrderConflict && !awaitingFlight ? atd : null,
+    arrived: loaded && atd && ata && !flightOrderConflict && !arrivalOrderConflict && !exportOrderConflict && !awaitingFlight ? ata : null,
+    next: states.find(({ complete }) => !complete), awaitingFlight, exportOrderConflict };
 }
 
 export function displayAirTime(value: string, pod: string, atDestination: boolean) {
