@@ -3,15 +3,14 @@
 import { useEffect, useState } from "react";
 import { Badge, Button, Card } from "@/components/ui";
 import type { PublicCompliance } from "@/lib/compliance-kb";
-import type { AiInsights } from "@/lib/llm";
 import { fileStates, findingFingerprint, stages, type Precheck, type ReviewRecord, type Stage } from "@/lib/rules/compliance-precheck";
 import styles from "./compliance-panel.module.css";
 
 const groups = ["中国出口", "运输要求", "美国进口"] as const;
 
-export function CompliancePanel({ check, entries, stage, onStage, onReview, onAdopt, insights, mode, edited }: {
+export function CompliancePanel({ check, entries, stage, onStage, onReview, onAdopt, autoOpen, mode, edited }: {
   check: Precheck; entries: PublicCompliance[]; stage: Stage; onStage: (stage: Stage) => void;
-  onReview: (id: string, record: ReviewRecord) => void; onAdopt?: () => void; insights?: AiInsights | null;
+  onReview: (id: string, record: ReviewRecord) => void; onAdopt?: () => void; autoOpen: boolean;
   mode: "demo" | "live"; edited: boolean;
 }) {
   const { readiness, findings, facts } = check;
@@ -25,8 +24,8 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
   useEffect(() => {
     if (!newFinding) return;
     setSeen(current => [...new Set([...current, ...keys])]);
-    setSelection(ranked[keys.indexOf(newFinding)].id);
-  }, [newFinding]);
+    if (autoOpen) setSelection(ranked[keys.indexOf(newFinding)].id);
+  }, [newFinding, autoOpen]);
   useEffect(() => setReasons({}), [check.inputVersion]);
   const selected = findings.find(finding => finding.id === selection);
   const related = entries.filter(entry => selected?.refs.includes(entry.id));
@@ -42,7 +41,6 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
       <p>{readiness.earned} / {readiness.max} · {readiness.count} 项适用</p>
       <p><strong>{readiness.action}</strong>　{check.next}</p>
       <p className="muted">{mode === "live" ? "AI 辅助提取 · 合规事实、适用性与计分由本地规则判定" : "本地规则 · 已核验知识快照"} · {check.as_of_date}</p>
-      {insights && <p>{insights.profile_label} · 时效 {insights.dimensions.timing}/25 · 跟单建议 {insights.strategy_tip}</p>}
       {readiness.dimensions.map(({ label, items }) => <details key={label}>
         <summary>{label} · {items.reduce((sum, item) => sum + (item.earned ?? 0), 0)} / {items.filter(item => item.earned !== null).length * 5}</summary>
         <ul>{items.map(item => <li key={item.id}>{item.label} · {item.earned === null ? "排除：" + item.reason : item.earned + "/5"}</li>)}</ul>

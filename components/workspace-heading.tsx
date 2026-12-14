@@ -9,7 +9,7 @@ export function WorkspaceHeading({ title, children }: { english?: string; title:
     { label: "航线产品", value: products.length, href: "/hub?view=routes" },
     { label: "知识卡", value: cards.length, href: "/hub?view=cards" },
   ];
-  return <header className="page-heading workspace-heading">
+  return <header className="page-heading workspace-heading" data-compact={!children || undefined}>
     <div>
       <h1>{title}</h1>{children}<WorkspaceTour />
     </div>

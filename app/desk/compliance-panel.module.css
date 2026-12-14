@@ -1,4 +1,16 @@
-.stack { display: grid; min-width: 0; gap: 14px; overflow-wrap: anywhere; }
+.stack { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); font-size: 13px; min-width: 0; gap: 14px; overflow-wrap: anywhere; }
+.card { align-content: start; grid-template-columns: minmax(0, 1fr); }
+.card h2 { font-size: 16px; }
+.card h3 { font-size: 14px; }
+.card > .heading { min-height: 41px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.card > details { padding-block: 4px; }
+@media (min-width: 900px) {
+  .stack { grid-template-columns: minmax(0, 28fr) minmax(0, 35fr) minmax(0, 37fr); }
+  .card { max-height: clamp(480px, 72dvh, 720px); overflow: auto; }
+}
+@media (min-width: 1101px) {
+  .stack { grid-template-columns: subgrid; column-gap: inherit; }
+}
 .card, .evidence { display: grid; gap: 9px; padding: 14px; min-width: 0; }
 .heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px; }
 .score { font-size: 1.65rem; font-weight: 750; color: var(--accent); font-variant-numeric: tabular-nums; }
@@ -8,14 +20,14 @@
 .stack summary, .hub summary { cursor: pointer; color: var(--navy); font-weight: 650; }
 .stack blockquote { margin-block: 4px; padding-inline-start: 7px; border-inline-start: 2px solid var(--line); }
 .table { max-width: 100%; overflow-x: auto; }
-.table table { width: 100%; border-collapse: collapse; text-align: left; }
+.table table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; }
 .table td, .table th { padding: 6px; border-block-end: 1px solid var(--line); vertical-align: top; }
 .table td small { display: block; }
 .table input, .stack select { min-width: 0; max-width: 100%; border: 1px solid var(--line); border-radius: 4px; padding: 4px; background: var(--surface); }
 .table input { display: block; width: 100%; }
 .evidence { z-index: 43; position: fixed; top: 88px; right: 16px; width: min(420px, calc(100% - 32px)); max-height: calc(100dvh - 108px); overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 12px 30px #1238543d; }
 .reference a, .hub a { display: inline-block; margin-inline-end: 10px; }
-.hub { margin-block: 14px; }
+.hub { margin-block: 14px; overflow-wrap: anywhere; }
 .hub details, .hub article { padding: 8px; border-block-start: 1px solid var(--line); }
 @media (max-width: 640px) {
   .evidence { inset: auto 8px 8px; width: auto; max-height: 68dvh; }
