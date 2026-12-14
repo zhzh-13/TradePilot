@@ -5,17 +5,14 @@ import { ClipboardList, MessageCircle } from "lucide-react";
 import { Badge, Button, Textarea } from "@/components/ui";
 import { insertEnglishSnippet } from "@/lib/desk-draft";
 import { getUserAiHeaders } from "@/lib/client-ai";
-import { getFees, getRule, type FeeId } from "@/lib/rules/incoterms";
+import { getFees, type FeeId } from "@/lib/rules/incoterms";
+import { localPractice, type PracticeFeedback } from "@/lib/rules/incotermsOffline";
 import type { TrainingCase } from "@/lib/data/incotermsCases";
 import { choiceLabel, type Choice, type Row } from "./presentation";
 import styles from "./workspace.module.css";
 
-type Feedback = {
-  id: string; risk: string; correct: Choice; explanation: string; evidence: string; nodeEvidence: string;
-  details?: { missingFees: FeeId[]; extra: FeeId[]; checks: string[]; reply: string; focus: number | null };
-};
 export type Attempt = {
-  point?: Choice; result?: Feedback; fees: FeeId[]; draft: string; hint: boolean;
+  point?: Choice; result?: PracticeFeedback; fees: FeeId[]; draft: string; hint: boolean;
 };
 export const emptyAttempt: Attempt = { fees: [], draft: "", hint: false };
 
@@ -60,6 +57,11 @@ export function Exercise({ item, attempt, update, returnToGraph }: {
   const labels = (ids: FeeId[]) => menu.filter(fee => ids.includes(fee.id)).map(fee => fee.label).join("、");
   async function submit(stage: "risk" | "fees" | "coach") {
     if (!point || busy) return;
+    const recover = () => {
+      if (stage !== "coach") update({ result: localPractice(item.id, point, stage === "fees" ? fees : undefined) });
+      setNotice(stage === "coach" ? "AI 不可用，保留已有规则反馈。" : "已使用本地规则，无需联网。");
+    };
+    if (!navigator.onLine) { recover(); return; }
     const req = new AbortController();
     task.current = req;
     setBusy(true);
@@ -72,19 +74,13 @@ export function Exercise({ item, attempt, update, returnToGraph }: {
         signal: req.signal,
       });
       if (!res.ok) throw new Error("feedback");
-      const response: Feedback = await res.json();
+      const response: PracticeFeedback = await res.json();
       if (req.signal.aborted || response.id !== item.id) return;
       update({ result: response });
       if (stage === "coach" && response.details?.focus == null) setNotice("AI 未配置或响应不可用，保留预设反馈。");
     } catch {
       if (req.signal.aborted) return;
-      if (stage === "risk") {
-        const rule = getRule(item.rawTerm, { mode: item.mode });
-        const correct = rule.risk?.id ?? "clarify";
-        update({ result: { id: item.id, risk: point === correct ? "正确" : "错误", correct, explanation: rule.basis,
-          evidence: item.rawTerm, nodeEvidence: rule.risk?.evidence ?? rule.warning } });
-      }
-      setNotice("当前使用本地规则。选项和草稿已保留，可重试提交。");
+      recover();
     } finally { if (!req.signal.aborted) setBusy(false); }
   }
   function adopt() {
@@ -96,7 +92,7 @@ export function Exercise({ item, attempt, update, returnToGraph }: {
   }
   return <section className="panel" aria-label="术语练习">
     <div className="panel-heading"><h2><MessageCircle size={17} aria-hidden="true" /> {item.id} · 单票练习</h2>
-      <Badge>{details?.focus != null ? "AI 选取核对重点" : "本地规则 · 预设反馈"}</Badge></div>
+      <Badge>{details?.focus != null ? "AI 选取核对重点" : result?.source === "local" ? "本地规则 · 可离线" : "规则反馈"}</Badge></div>
     <div className={styles.body}>
       <h3>1. 确认风险交接</h3>
       <div className={styles.options}>

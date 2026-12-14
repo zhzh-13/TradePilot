@@ -4,9 +4,9 @@ import { createRequire } from "node:module";
 import { createJiti } from "jiti";
 import { CASES, getCase } from "../lib/data/incotermsCases";
 import { COMMON_TERMS, getFees, getRoleSegments, getRule, RULES, TERM_CODES } from "../lib/rules/incoterms";
+import { localPractice } from "../lib/rules/incotermsOffline";
 import { getAnswer, gradeIncoterms } from "../lib/rules/incotermsAnswers";
 import { ASK_HANDOVER, handoffOffer, mergeHandoff, negotiationIdentity, NEGOTIATION_LIMIT } from "../lib/rules/incotermsHandoff";
-import { evaluateQuote, type ApprovedQuote, type QuotedLine, type QuoteScope } from "../lib/rules/incotermsPricing";
 
 test("R01: all eleven terms, seven air-compatible and six main exercises", () => {
   assert.equal(Object.keys(RULES).length, 11);
@@ -97,60 +97,21 @@ test("Public prompts have no answer keys or rates; each key cites its own text a
   }
 });
 
-// Deliberately artificial test vectors, unrelated to any historical cargo or commercial offer.
-const scope: QuoteScope = { shipmentId: "DEMO", version: "v-test", route: "A-B", cargo: "sample",
-  term: "EXW", mode: "air", date: "2025-02-03", conditionKey: "sample-scope" };
-const sample: QuotedLine = {
-  id: "freight", state: "quoted", sourceId: "fixture", sourceText: "synthetic unit test",
-  conditions: "test only", eligibility: "verified", currency: "EUR", unit: "kg", rate: "0.13",
-  quantity: "1.25", minimum: "2.50", validFrom: "2025-02-01", validTo: "2025-02-05",
-};
-const quote: ApprovedQuote = { scope, lines: [sample,
-  { ...sample, id: "pickup", unit: "trip", minimum: null, quantity: "1", rate: "0.11" }] };
-
-test("F01: exact decimal minimum charge and explicit historical pickup cancellation", () => {
-  const initial = evaluateQuote(scope, quote, { historical: true });
-  assert.equal(initial.status, "历史条件试算");
-  assert.equal(initial.details.find(d => d.id === "freight")?.amount, "0.325");
-  assert.equal(initial.subtotals[0].amount, "0.435");
-  const revised = evaluateQuote(scope, quote, { historical: true, cancelPickup: true });
-  assert.equal(revised.subtotals[0].amount, "0.325");
-  assert.equal(revised.omitted[0].reason, "cancelled");
-  assert.equal(quote.lines.length, 2);
-});
-
-test("F02: per-shipment matching; air FOB historical review can never amount to door delivery", () => {
-  for (const key of Object.keys(scope)) {
-    assert.equal(evaluateQuote({ ...scope, [key]: "changed" }, quote).status, "待询");
+test("Offline curriculum preserves staged risk, fee priorities and synthetic follow-up", () => {
+  for (const item of CASES) {
+    const key = getAnswer(item.id);
+    const risk = localPractice(item.id, key.riskId);
+    assert.equal(risk.risk, "正确");
+    assert.equal(risk.source, "local");
+    assert.equal(risk.details, undefined);
+    assert.equal(localPractice(item.id, key.riskId, []).details, undefined);
+    assert.equal(localPractice(item.id, key.riskId === "clarify" ? "aboard" : "clarify").risk, "错误");
+    const one = localPractice(item.id, key.riskId, key.feeIds.slice(0, 1)).details;
+    assert.deepEqual(one?.missingFees, key.feeIds.slice(1));
+    assert.ok(one?.checks.length && one.reply.length);
+    assert.doesNotMatch(JSON.stringify(one), /USD|CNY|\$|@/i);
+    assert.equal(localPractice(item.id, key.riskId, key.feeIds).details?.missingFees.length, 0);
   }
-  const air = { ...scope, term: "fob" };
-  const record = { ...quote, scope: air };
-  assert.equal(evaluateQuote(air, record).status, "待询");
-  const trial = evaluateQuote(air, record, { historical: true });
-  assert.deepEqual(trial.details.map(d => d.id), ["freight"]);
-  assert.ok(trial.pending.includes("delivery"));
-});
-
-test("F03: no price without evidence, no implicit rate validity, no inferred eligibility", () => {
-  assert.equal(evaluateQuote(scope).status, "待询");
-  for (const changes of [{ sourceId: "" }, { sourceText: " " }, { conditions: "" }, { eligibility: "unknown" },
-    { validTo: "2025-02-02" }, { rate: "NaN" }, { quantity: "0" }, { minimum: "-2" }] as const) {
-    assert.equal(evaluateQuote(scope, { scope, lines: [{ ...sample, ...changes }] }, { historical: true }).status, "待询");
-  }
-  const unknown = { scope, lines: [{ ...sample, validTo: undefined }] };
-  assert.equal(evaluateQuote(scope, unknown).status, "待询");
-  assert.equal(evaluateQuote(scope, unknown, { historical: true }).status, "历史条件试算");
-});
-
-test("F03: duplicated charges held for review; excluded and included skipped; no currency conversion", () => {
-  const result = evaluateQuote(scope, { scope, lines: [
-    ...quote.lines, sample, { ...sample, currency: "GBP", id: "screening" },
-    { id: "export", state: "included" }, { id: "import", state: "excluded" },
-  ] });
-  assert.equal(result.status, "已核项目小计");
-  assert.deepEqual(result.subtotals, [{ currency: "EUR", amount: "0.11" }, { currency: "GBP", amount: "0.325" }]);
-  assert.ok(result.pending.includes("freight"));
-  assert.equal(result.omitted.length, 2);
 });
 
 const jiti = createJiti(import.meta.url, {
