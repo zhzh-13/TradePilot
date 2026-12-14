@@ -8,7 +8,7 @@ export const metadata = { title: "询盘工作台" };
 export default function DeskPage() {
   return (
     <>
-      <WorkspaceHeading english="Inquiry desk" title="询盘工作台" />
+      <WorkspaceHeading title="询盘工作台" />
       <DeskWorkspace inquiries={inquiries} products={products} anchors={zhihuAnchors} complianceEntries={publicCompliance} />
       <WorkspaceFooter />
     </>

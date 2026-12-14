@@ -18,7 +18,7 @@ export default async function HubPage({ searchParams }: { searchParams: Promise<
   const initialView = query.view === "routes" ? "routes" : query.view === "cards" || initialCard ? "cards" : "routes";
   return (
     <>
-      <WorkspaceHeading english="Resource hub" title="知识与外部资源库" />
+      <WorkspaceHeading title="知识与外部资源库" />
       <HubWorkspace key={JSON.stringify([initialCard, prefill, query.view, initialMode, initialSearch])}
         products={products} cards={cards} anchors={zhihuAnchors}
         {...{ initialCard, initialView, initialMode, initialSearch, prefill }} />
