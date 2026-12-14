@@ -14,6 +14,7 @@ export type AnalysisResult = {
   draft_fallback_reason?: string;
   draft_fallback_reasons?: { en?: string; zh?: string };
   ai_insights?: AiInsights | null; attachment_results?: AttachmentResult[];
+  compliance_texts?: string[];
 };
 type DeskSession = {
   sampleId: string; text: string; result: AnalysisResult | null; draft: ReplyDraft | null;

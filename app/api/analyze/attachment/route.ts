@@ -4,6 +4,7 @@ import { parseCustomKnowledgeCards } from "@/lib/knowledge-rag";
 import { analyzeInquiry, replyToneSchema } from "@/lib/llm";
 import { analyzeLocally } from "@/lib/rules/inquiry-check";
 import { draftInquiryReply } from "@/lib/rules/inquiry-reply";
+import { buildPrecheck } from "@/lib/rules/compliance-precheck";
 import { InquiryInputSchema } from "@/shared/schema";
 
 const MAX_INPUT = 20_000;
@@ -47,6 +48,8 @@ export async function POST(request: Request) {
 
   try {
     const extracted = await extractAttachments(files, request, manualTexts);
+    const compliance = form.get("compliance") === "true";
+    const complianceTexts = extracted.map(({ text: value }) => value);
     let assembled = text.trim();
     const attachment_results = extracted.map(({ text: value, result }) => {
       if (!value) return result;
@@ -63,7 +66,7 @@ export async function POST(request: Request) {
     if (!assembled) {
       const analysis = analyzeLocally({ body: "" });
       return respond({ mode: "demo", analysis, risk: { level: "low", findings: [] },
-        draft: draftInquiryReply(analysis), draft_source: "local", draft_sources: { en: "local", zh: "local" }, ai_insights: null, attachment_results });
+        draft: draftInquiryReply(analysis), draft_source: "local", draft_sources: { en: "local", zh: "local" }, ai_insights: null, attachment_results, ...(compliance && { compliance_texts: complianceTexts }) });
     }
     // Read mail headers only from the user's message. Attachment headers remain cargo evidence.
     const heading = /^(From|Reply-To|Subject):([^\r\n]*)\r?\n?/i;
@@ -82,7 +85,12 @@ export async function POST(request: Request) {
     if (typeof customCardsRaw === "string" && customCardsRaw.trim()) {
       try { customCards = parseCustomKnowledgeCards(JSON.parse(customCardsRaw)); } catch {}
     }
-    return respond({ ...await analyzeInquiry(input, { request, tone, customCards }), attachment_results });
+    const precheck = compliance ? buildPrecheck({
+      text, attachments: extracted.map(({ text: value, result }, index) => ({ id: String(index), name: result.name, text: value })),
+    }) : undefined;
+    const scopedBody = precheck?.separate.length ? precheck.sources.map(source => source.text.trim()).filter(Boolean).join("\n\n").slice(0, MAX_INPUT) : null;
+    return respond({ ...await analyzeInquiry(scopedBody ? { ...input, body: scopedBody } : input, { request, tone, customCards, precheck }), attachment_results,
+      ...(compliance && { compliance_texts: complianceTexts }) });
   } catch (error) {
     if (error instanceof AttachmentValidationError) return respond({ error: error.message }, 400);
     return respond({ error: "附件解析未完成，请改为手动补录或重试。" }, 500);
