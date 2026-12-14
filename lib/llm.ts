@@ -15,6 +15,7 @@ import {
 } from "@/lib/rules/inquiry-check";
 import { draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
 import { checkRisk } from "@/lib/rules/risk-check";
+import { extractHsCodes, mainHs6 } from "@/lib/rules/hs-commodity";
 import { simulatorIntent } from "@/lib/simulator-intent";
 
 export const isLlmConfigured = () => Boolean(process.env.OPENAI_API_KEY?.trim());
@@ -43,6 +44,11 @@ const detailSchema = InquiryDetailsSchema.omit({ ocean_load: true }).extend({
   volume: candidate(z.object({ amount: z.number().positive(), unit: z.enum(["cbm", "cft"]) })),
   dimensions: candidate(z.object({ length: z.number().positive(), width: z.number().positive(), height: z.number().positive(), unit: z.enum(["cm", "in"]) })),
   commodity: InquiryAnalysisSchema.shape.commodity.optional(),
+  hs_reference: z.object({
+    hs6: z.array(z.string().catch("")),
+    rationale_zh: z.string().optional(),
+    declaration_elements: z.array(z.string()).optional(),
+  }).optional(),
   reply_priority: z.enum(replyPriorities).nullish(),
 });
 const modelSchema = detailSchema.extend({
@@ -424,6 +430,7 @@ export async function analyzeInquiry(
     request: request ?? new Request("http://localhost"),
     system: [
       a1ReplyPrompt,
+      "Only for clearly identified goods with no valid explicit code or local reference, hs_reference may list 1–3 international six-digit HS candidates (chapters 01–97) and short declaration element names. Never guess for vague goods. Never state a final classification, ten-digit code, duty rate or customs clearance guarantee. Keep candidate codes out of customer drafts. Never accuse the customer or cite penalties.",
       toneInstructions[tone],
       `Include these confirmation sentences verbatim: "${conditionEn}" and "${conditionZh}".`,
       ragContext ? `<knowledge_reference>\n${ragContext}\n</knowledge_reference>` : "",
@@ -515,6 +522,19 @@ export async function analyzeInquiry(
   }
 
   const analysis = InquiryAnalysisSchema.parse(completeInquiry(input, fields));
+  const hs = parsedDetails.hs_reference;
+  if (hs && analysis.hs_assessment?.source === "missing" && analysis.commodity_clarity?.status === "specific"
+    && analysis.commodity && text.includes(analysis.commodity.evidence_text)) {
+    const codes = [...new Set(hs.hs6.filter(code => mainHs6.test(code)))].slice(0, 3);
+    if (codes.length) {
+      analysis.hs6_candidates = { value: codes, evidence_text: analysis.commodity.evidence_text };
+      analysis.hs_assessment.source = "ai_reference";
+      const elements = hs.declaration_elements?.map(item => item.trim()).filter(item =>
+        /^[\p{L} /、（）()-]{1,48}$/u.test(item) && !hasInternalLeak(item, inquiryForbiddenTerms)
+        && !/归类|税率|保证|清关|罚款|走私|违法|duty|clearance|penalt|smuggl/i.test(item));
+      if (elements?.length) analysis.hs_assessment.declaration_elements = [...new Set(elements)].slice(0, 10);
+    }
+  }
   const mismatch = packingMismatchQuestion(analysis);
 
   const hasSourceCargo = Boolean(analysis.pieces || analysis.gross_weight || analysis.volume || analysis.dimensions
@@ -528,6 +548,14 @@ export async function analyzeInquiry(
     if (!cleaned) return { reason: missingDraft };
     const safetyIssue = customerSafetyIssue(cleaned, text, inquiryForbiddenTerms);
     if (safetyIssue) return { reason: safetyIssue };
+    const normalized = cleaned.normalize("NFKC");
+    const unverifiedCode = extractHsCodes(normalized).some(code =>
+      (code.digits.length > 6 || analysis.commodity_clarity?.status === "vague")
+      && !analysis.hs_assessment?.codes.some(original => original.digits === code.digits));
+    const claim = /走私|违法|罚款|罚金|保证清关|包清关|(?:最终|确定|已自动)(?:归类|税号)|税率.{0,20}%|\b(?:smuggl\w*|illegal|penalt(?:y|ies)|fines?|guarantee\w* (?:customs )?clearance|final (?:classification|HS code))\b|(?:duty|tariff|tax).{0,20}%/i;
+    if (unverifiedCode || claim.test(normalized)) {
+      return { reason: "AI 草稿包含未经核定的归类、税费或合规结论。" };
+    }
     if (promisesDeparture(cleaned.normalize("NFKC"))) return { reason: "AI 草稿包含未经确认的舱位或班期承诺。" };
     if (!hasSourceCargo && hasCargoQuantity(cleaned)) return { reason: "AI 草稿包含原文未提供的货况数量。" };
     if (hasSourceCargo && !cargoNumbersGrounded(cleaned, allowedCargo)) {
@@ -551,7 +579,9 @@ export async function analyzeInquiry(
   };
   const fallbackReason = [en.reason, zh.reason].find(reason => reason && reason !== missingDraft) ?? missingDraft;
   const localDraft = !en.text || !zh.text ? draftInquiryReply(analysis, reply_priority) : undefined;
-  const draft = restrictedDraft ? ruleDraft(analysis) : { en: en.text ?? localDraft!.en, zh: zh.text ?? localDraft!.zh };
+  const reply = restrictedDraft ? ruleDraft(analysis) : { en: en.text ?? localDraft!.en, zh: zh.text ?? localDraft!.zh };
+  const followUp = analysis.commodity_clarity?.follow_up;
+  const draft = followUp ? adoptPrecheck(reply, [{ id: "commodity-clarity", ...followUp }]) : reply;
   const parsedInsights = insightsSchema.safeParse(raw.ai_insights).data;
   const aiInsights = parsedInsights ? {
     ...parsedInsights,
@@ -563,7 +593,7 @@ export async function analyzeInquiry(
   } : null;
 
   const modelSupplemented = Boolean(
-    usedModelDraft || aiInsights || reply_priority || groundedCommodity || Object.values(details).some(Boolean)
+    usedModelDraft || aiInsights || reply_priority || groundedCommodity || analysis.hs_assessment?.source === "ai_reference" || Object.values(details).some(Boolean)
     || fields.transport_mode !== local.transport_mode || fields.pol !== local.pol || fields.pod !== local.pod
     || fields.incoterm !== local.incoterm || fields.pieces !== local.pieces || fields.gross_weight !== local.gross_weight
     || fields.volume !== local.volume || fields.dimensions !== local.dimensions || fields.container !== local.container,

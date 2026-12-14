@@ -88,7 +88,8 @@ export async function POST(request: Request) {
     const precheck = compliance ? buildPrecheck({
       text, attachments: extracted.map(({ text: value, result }, index) => ({ id: String(index), name: result.name, text: value })),
     }) : undefined;
-    const scopedBody = precheck?.separate.length ? precheck.sources.map(source => source.text.trim()).filter(Boolean).join("\n\n").slice(0, MAX_INPUT) : null;
+    const scopedBody = precheck?.separate.length ? precheck.sources.map((source, index) => index
+      ? "--- Attachment: " + source.label + " ---\n" + source.text : source.text).join("\n\n").slice(0, MAX_INPUT) : null;
     return respond({ ...await analyzeInquiry(scopedBody ? { ...input, body: scopedBody } : input, { request, tone, customCards, precheck }), attachment_results,
       ...(compliance && { compliance_texts: complianceTexts }) });
   } catch (error) {

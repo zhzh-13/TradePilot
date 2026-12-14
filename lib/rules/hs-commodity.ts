@@ -1,0 +1,204 @@
+import type { InquiryAnalysis } from "../../shared/schema";
+
+type Assessment = NonNullable<InquiryAnalysis["hs_assessment"]>;
+type Clarity = NonNullable<InquiryAnalysis["commodity_clarity"]>;
+type Documents = string | readonly string[];
+
+export const mainHs6 = /^(?:0[1-9]|[1-8]\d|9[0-7])\d{4}$/;
+const crossBorder = "前 6 位国际通用；中国出口 10 位编码（退税与监管条件）与美国进口 10 位 HTSUS（基础税率/301/232/双反/PGA）后 4 位不可直接互换，请分别交出口报关行与美国进口侧（IOR）核定。";
+
+export function usDestination(mail: string, destinations?: string[]) {
+  if (destinations?.length) return destinations.some(code => /^(?:US[A-Z]{3}|LAX|JFK|LGA|ORD|DFW|MIA|ATL|SFO|ONT|SEA|EWR|IAH)$/.test(code));
+  return /(?:\b(?:to|POD|destination|DDP|DAP)\b|→|->|目的(?:港|地|国)|至|到)[ \t:：]*(?:[^.;\n]{0,45},\s*)?(?:\b(?:US|USA|United States|Los Angeles|New York|Savannah|Chicago|Seattle|Houston)\b|U\.S\.|美国|洛杉矶|纽约)|美国进口|赴美/i.test(mail);
+}
+
+export function orderNumber(text: string) {
+  return text.match(/\bP\.?O\.?(?:[ \t]*(?:no\.?|number))?[ \t:#：]+([A-Z0-9]+(?:[-_/][A-Z0-9]+)*)\b/i)?.[1].toUpperCase() ?? null;
+}
+
+function currentDocuments(input: Documents) {
+  const [mail = "", ...attachments] = typeof input === "string"
+    ? input.split(/^[ \t]*---[ \t]*(?:attachment|附件)[:：][^\r\n]*?---[ \t]*\r?$/gim) : input;
+  const po = orderNumber(mail) ?? (!mail.trim() ? attachments.map(orderNumber).find(Boolean) ?? null : null);
+  return [mail, ...attachments.filter(text => orderNumber(text) === po)];
+}
+
+// A second code may share the first code's label. Never scan unlabeled weights, dates or PO numbers.
+const hsLabel = /(?:\b(?:HS6?|HTS(?:US)?|tariff|commodity[ \t]+codes?)(?:[ \t]*codes?)?\b|税号|海关编码|商品编码)[ \t]*[:：#-]?[ \t]*/gi;
+const hsNumber = /(?:\d{4}[. \t]+\d{1,2}(?:[. \t]+\d{1,4}(?![ \t]*(?:cartons?|ctns?|pcs|kg|cbm|件|箱|托)))?|\d{6}[. \t]+\d{2,4}(?![ \t]*(?:cartons?|ctns?|pcs|kg|cbm|件|箱|托))|\d{4,})(?![A-Za-z0-9]|\.\d)/iy;
+
+export function stripHsSuffix(name: string) {
+  const label = name.search(hsLabel);
+  return label > 0 ? name.slice(0, label).replace(/[.。 \t]+$/, "") : name;
+}
+
+export function extractHsCodes(input: Documents) {
+  const codes: Assessment["codes"] = [];
+  for (const text of currentDocuments(input)) {
+    for (const match of text.matchAll(hsLabel)) {
+      let start = match.index;
+      let offset = start + match[0].length;
+      while (offset < text.length) {
+        hsNumber.lastIndex = offset;
+        const raw = hsNumber.exec(text)?.[0];
+        if (!raw) break;
+        const digits = raw.replace(/\D/g, "");
+        const prefix = digits.slice(0, 6);
+        const chapter = Number(digits.slice(0, 2));
+        let issue: string | undefined;
+        if (![6, 8, 10].includes(digits.length)) issue = digits.length + " 位编码不完整或位数异常，请核对 6、8 或 10 位原码。";
+        else if (chapter >= 98) issue = "美国 98/99 章为特殊或附加章号，请同时核对 01–97 章主商品编码。";
+        else if (!mainHs6.test(prefix)) issue = "章号异常，请核对 01–97 章主商品编码。";
+        const end = offset + raw.length;
+        codes.push({ raw, digits, hs6: issue ? null : prefix, evidence_text: text.slice(start, end), issue });
+        const separator = text.slice(end).match(/^[ \t]*(?:[,，、/;；&]|\band\b)[ \t]*(?=\d{4,10}(?!\d)(?![ \t]*(?:kg|cbm|pcs|cartons?|件|箱)))/i);
+        if (!separator) break;
+        start = end + separator[0].length;
+        offset = start;
+      }
+    }
+  }
+  return codes;
+}
+
+const categories = [
+  {
+    category: "家具", pattern: /\bfurniture(?: parts?)?\b|家具(?:配件)?/i,
+    related: /cabinet|chair|table|wardrobe|橱柜|木柜|餐椅|桌|衣柜/i,
+    elements: ["具体家具或部件名称", "板材及木种", "结构、用途与安装方式"],
+    en: "What furniture or component is it, what materials and wood species are used, and how will it be used and installed?",
+    zh: "请确认具体家具或部件名称、板材和木种、结构、用途及安装方式。",
+  },
+  {
+    category: "服装鞋类", pattern: /\b(?:apparel|clothes|clothing|garments?|shoes)\b|服装|衣服|成衣/i,
+    related: /shirt|trousers|shoes|dress|jacket|T恤|针织衫|鞋|裤/i,
+    elements: ["款式及适用人群", "纤维成分与占比或鞋面鞋底材质", "织造方式及用途"],
+    en: "Please specify the garment or shoe type, intended wearer and use, and the fiber percentages and knit or weave, or upper and sole materials for shoes.",
+    zh: "请确认服装或鞋的具体款式、适用人群和用途，并提供纤维成分占比及针织或梭织方式，鞋类请注明鞋面和鞋底材质。",
+  },
+  {
+    category: "零配件", pattern: /\b(?:(?:spare |auto |machinery )?parts|accessories|hardware|components)\b|机械配件|配件|零件|五金件?|汽配/i,
+    related: /parts|brackets?|hinges?|fasteners?|screws?|bolts?|bearings?|plugs?|sockets?|brake pads?|零件|支架|螺栓|轴承|插头|插座/i,
+    elements: ["零件名称及型号", "材质与结构", "适配设备及功能"],
+    en: "Please specify each part's name, model, material and construction, the equipment it fits and its function.",
+    zh: "请逐项确认零件名称、型号、材质和结构，以及适配设备和具体功能。",
+  },
+  {
+    category: "电子电器", pattern: /\b(?:(?:consumer )?electronics|appliances|electronic goods)\b|电子产品|电器|家电/i,
+    elements: ["产品名称及型号", "主要部件及供电方式", "功能、用途及无线属性"],
+    en: "Please confirm the product name and model, main components, power supply, intended function and any wireless features.",
+    zh: "请确认产品名称和型号、主要部件、供电方式、功能用途及是否具备无线功能。",
+  },
+  {
+    category: "化工品", pattern: /\b(?:(?:(?:non[- ]?)?hazardous )?chemicals|chemical products)\b|化工品|化工原料/i,
+    related: /alcohol|chloride|氯化钠|乙醇/i,
+    elements: ["化学名称及 CAS 号", "成分占比与物态", "用途"],
+    en: "Please provide the chemical name, CAS number if available, composition percentages, physical form and intended use.",
+    zh: "请提供化学名称、可用的 CAS 号、成分占比、物态及具体用途。",
+  },
+  {
+    category: "通用杂项", pattern: /\b(?:gifts?|samples?|general cargo|general merchandise|daily necessities|personal effects|plastic products|metal|iron|as per attached|see bill of lading|see B\/L|consolidated|FAK)\b|日用品|礼品|样品|普货|塑料制品|杂货/i,
+    elements: ["逐项具体名称", "材质与规格", "实际用途"],
+    en: "Please list each actual product, its material and specifications, and what it will be used for.",
+    zh: "请逐项列明实际产品名称、材质、规格及具体用途。",
+  },
+];
+
+const references: [RegExp, string][] = [
+  [/\b(?:(?:wi[- ]?fi|wireless) routers?|network(?:ing)? switches)\b|路由器|(?:网络)?交换机/i, "851762"],
+  [/\b(?:flat[- ]packed )?(?:(?:wooden|wood|MDF) )?kitchen cabinet(?: sets?|s)?\b|木制橱柜|厨房木柜/i, "940340"],
+  [/\b(?:li[- ]?ion|lithium[- ]ion) batter(?:y|ies)\b|锂离子电池/i, "850760"],
+  [/\blead[- ]acid batter(?:y|ies)\b|铅酸电池/i, "850720"],
+  [/\b(?:cordless|electric|power) drills?\b|\bhand[- ]held power tools?\b|电动手钻|手持电动工具/i, "846721"],
+  [/\b(?:LED (?:lights?|fixtures?|luminaires?)|(?:ex|explosion)[- ]proof flood ?lights?)\b|LED灯具|防爆泛光灯/i, "940542"],
+  [/\b(?:loud)?speakers?\b|音箱|扬声器/i, "851822"],
+  [/\b(?:bluetooth )?(?:headsets?|earphones?|headphones?|earbuds?)\b|蓝牙耳机/i, "851830"],
+  [/\bpower adapt[eo]rs?\b|电源适配器/i, "850440"],
+  [/\b(?:laptops?|tablet computers?|tablets?|notebook computers?)\b|笔记本电脑|平板电脑/i, "847130"],
+  [/\b(?:injection )?steel mou?lds?\b|\binjection mou?lds?\b|注塑钢模具/i, "848071"],
+  [/\b(?:travel cases?|suitcases?)\b|旅行箱|行李箱/i, "420212"],
+  [/\b(?:100% |pure )?cotton yarn\b|纯棉纱线/i, "520511"],
+  [/\bfloor lamps?\b|落地灯/i, "940521"],
+  [/\blamp ?shades?\b|灯罩/i, "940599"],
+  [/\b(?:electrical |power )?(?:plugs?|sockets?)\b|插头|插座/i, "853669"],
+  [/\bstainless steel (?:vacuum |insulated )*(?:flasks?|tumblers?|mugs?)\b|不锈钢保温杯/i, "961700"],
+  [/\bprinted circuit boards?\b|印刷电路板/i, "853400"],
+  [/\bsmartphones?\b|智能手机/i, "851713"],
+  [/\bcomputer keyboards?\b|电脑键盘/i, "847160"],
+  [/\bUSB flash drives?\b|U盘/i, "852351"],
+  [/\bsolar panels?\b|光伏组件/i, "854143"],
+  [/\bball bearings?\b|滚珠轴承/i, "848210"],
+  [/\b(?:steel |iron )?screws? and bolts?\b|钢制螺栓/i, "731815"],
+  [/\bcotton (?:knitted )?t[- ]shirts?\b|纯棉T恤/i, "610910"],
+  [/\b(?:electric )?vacuum cleaners?\b|家用吸尘器/i, "850811"],
+];
+const specificProduct = /\b(?:(?:stainless )?steel parts|(?:metal|iron|steel) (?:brackets?|hinges?|fasteners?|doors?|frames?)|(?:vacuum )?insulated water bottles?|(?:knitted |woven )?t[- ]shirts?|(?:stainless )?steel screws?|brake pads?|wooden chairs?|(?:cotton|denim) trousers?|(?:leather|running) shoes|(?:industrial|electronic) (?:controllers|sensors)|ethyl alcohol|sodium chloride)\b|钢制零件|铁制支架|纯棉针织衫|木制餐椅|充电器|氯化钠/i;
+
+function productIn(text: string) {
+  for (const [pattern, hs6] of references) {
+    const name = text.match(pattern)?.[0];
+    if (!name) continue;
+    if (hs6 === "940340" && !/\b(?:wood(?:en)?|oak|MDF|plywood|particle ?board)\b|木制橱柜|厨房木柜/i.test(text)) return { name };
+    return { name, hs6 };
+  }
+  const name = text.match(specificProduct)?.[0];
+  return name ? { name } : null;
+}
+
+export function assessCommodityClarity(input: Documents): Clarity {
+  const documents = currentDocuments(input);
+  const [mail] = documents;
+  const text = documents.join("\n");
+  const category = categories.find(item => item.pattern.test(mail)) ?? categories.find(item => item.pattern.test(text));
+  const specific: Clarity = { status: "specific", risks: [], required_elements: [] };
+  if (!category) return specific;
+  const matched_term = text.match(category.pattern)![0];
+  const details = { matched_term, category: category.category, required_elements: category.elements };
+  const placeholder = /\b(?:as per attached|see bill of lading|see B\/L|FAK|consolidated)\b/i.test(mail);
+  const product = productIn(text);
+  if (product && (!category.related || category.related.test(product.name))) {
+    if (!mail.includes(product.name) && category.pattern.test(mail)) {
+      return { ...details, status: "clarified_by_attachment", risks: [] };
+    }
+    if (!placeholder) return { ...specific, ...details };
+  }
+  const risks = ["笼统品名可能导致 CBP AMS/ACAS 舱单拒收，也会影响中国出口规范申报和监管条件核对。"];
+  if (/\bconsolidated\b/i.test(text)) risks.push("分单（HBL）不可仅写 consolidated。");
+  return { ...details, status: "vague", risks, follow_up: { en: category.en, zh: category.zh } };
+}
+
+export function suggestLocalHs6(input: Documents, codes = extractHsCodes(input), clarity = assessCommodityClarity(input)) {
+  if (codes.some(code => code.hs6) || clarity.status === "vague") return null;
+  const product = productIn(currentDocuments(input).join("\n"));
+  return product?.hs6 ? { source: "local_reference" as const, hs6: product.hs6,
+    evidence_text: product.name, note: "参考 HS6 · 待报关行/IOR 核定" } : null;
+}
+
+export function reviewCommodity(input: Documents, us: boolean) {
+  const documents = currentDocuments(input);
+  const codes = extractHsCodes(documents);
+  const clarity = assessCommodityClarity(documents);
+  const valid = codes.filter(code => code.hs6);
+  const reference = suggestLocalHs6(documents, codes, clarity);
+  const assessment: Assessment = {
+    source: valid.length ? "explicit" : reference?.source ?? "missing",
+    codes, declaration_elements: clarity.required_elements,
+    cross_border_note: us && codes.some(code => [8, 10].includes(code.digits.length)) ? crossBorder : undefined,
+  };
+  const candidates = valid.length ? {
+    value: [...new Set(valid.map(code => code.hs6!))], evidence_text: valid[0].evidence_text,
+  } : reference ? { value: [reference.hs6], evidence_text: reference.evidence_text } : null;
+  const warnings: InquiryAnalysis["warnings"] = [];
+  if (clarity.status === "vague") warnings.push({
+    code: "vague_commodity", message: clarity.risks.join("") + "请补充" + clarity.required_elements.join("、") + "。",
+    evidence_text: clarity.matched_term ?? null,
+  });
+  const issues = codes.filter(code => code.issue);
+  if (issues.length || assessment.cross_border_note) warnings.push({
+    code: "hs_code_review", message: [...new Set(issues.map(code => code.issue)), assessment.cross_border_note].join("").trim(),
+    evidence_text: (issues[0] ?? codes.find(code => code.digits.length > 6))?.evidence_text ?? null,
+  });
+  const name = clarity.status === "vague" ? clarity.matched_term : reference?.evidence_text ?? productIn(documents.join("\n"))?.name;
+  return { commodity_clarity: clarity, hs_assessment: assessment, hs6_candidates: candidates, warnings,
+    commodity: name ? { value: name, evidence_text: name } : null };
+}

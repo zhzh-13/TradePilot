@@ -38,7 +38,24 @@ const fieldNames = {
   dimensions: "单件尺寸", stackable: "堆叠属性", hs6_candidates: "HS6 候选", service_options: "服务选项",
   pickup_location: "提货地", destination_location: "目的地线索", customer: "发件人", urgency: "时效诉求", isf_filer: "ISF 申报方", special_cargo: "特殊货属性",
   quote_requests: "客户询价关注项", additional_requirements: "附加要求",
-} satisfies Record<Exclude<keyof InquiryAnalysis, "missing_fields" | "warnings" | "dimension_groups">, string>;
+} satisfies Record<Exclude<keyof InquiryAnalysis, "missing_fields" | "warnings" | "dimension_groups" | "hs_assessment" | "commodity_clarity">, string>;
+
+function HsField({ analysis }: { analysis: InquiryAnalysis }) {
+  const { hs_assessment: hs, hs6_candidates: field, commodity_clarity: clarity } = analysis;
+  if (!hs || !field && !hs.codes.length && clarity?.status !== "vague") return null;
+  const labels = { explicit: "原文提供", local_reference: "规则参考·待核", ai_reference: "AI 参考·待核定", missing: "待核对" };
+  return <div><dt>HS6 候选</dt><dd>
+    {field ? <details><summary>{field.value.join(" / ")}</summary><mark>{field.evidence_text}</mark></details>
+      : <small>{clarity?.status === "vague" ? "待澄清品名" : "待补主商品编码"}</small>}
+    {field && <Badge tone={hs.source === "explicit" ? "accent" : "warning"}>{labels[hs.source]}</Badge>}
+    {hs.codes.map((code, index) => (code.issue || code.digits.length > 6) &&
+      <div key={index}><small>原文 {code.raw} {code.issue}</small></div>)}
+    {hs.cross_border_note && <small className="muted">{hs.cross_border_note}</small>}
+    {field && hs.source !== "explicit" && <div><small className="muted">参考 HS6 · 待报关行/IOR 核定</small></div>}
+    {hs.source === "ai_reference" && hs.declaration_elements.length > 0 &&
+      <small className="muted">建议核对{hs.declaration_elements.join("、")}</small>}
+  </dd></div>;
+}
 
 const businessLabels: Record<string, string> = {
   air: "空运", ocean: "海运", courier: "快递", fcl: "整柜（FCL）", lcl: "拼箱（LCL）",
@@ -46,6 +63,7 @@ const businessLabels: Record<string, string> = {
 };
 
 const warningNames = {
+  vague_commodity: "模糊品名预警", hs_code_review: "HS 编码复核",
   ambiguous_date: "货好日歧义", imperial_units: "英制单位", fcc: "FCC 无线核验",
   air_chargeable_weight: "空运计费重", battery_magnetism: "UN38.3 与磁检", isf: "ISF 10+2",
   transport_conflict: "运输方式冲突", origin_options: "多个起运机场", destination_area: "目的机场待确认",
@@ -58,6 +76,7 @@ const mailRisks = {
   free_mail_impersonation: { title: "免费邮箱身份核验", priority: 4 },
 };
 const warningAnchors: Partial<Record<keyof typeof warningNames, string>> = {
+  vague_commodity: "ams-manifest-24h", hs_code_review: "section-301-hts",
   transport_conflict: "terminals", origin_options: "terminals", destination_area: "terminals",
   stackability_conflict: "imperial_units", packing_confirmation: "imperial_units", packing_mismatch: "imperial_units", past_schedule: "ocean-cutoff-vgm-si-cy",
 };
@@ -188,7 +207,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   const [sampleId, setSampleId] = useState(inquiries[0]?.id ?? "");
   const [text, setText] = useState(emailText(inquiries[0]));
   const [tone, setTone] = useState<ReplyTone>("standard");
-  const [result, setResult] = useState<AnalysisResult | null>(null);
+  const [parsedResult, setResult] = useState<AnalysisResult | null>(null);
   const [draft, setDraft] = useState<ReplyDraft | null>(null);
   const draftHeading = useRef<HTMLHeadingElement>(null);
   const [copyStatus, setCopyStatus] = useState("");
@@ -200,7 +219,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   const [stage, setStage] = useState<Stage>("初询");
   const [reviews, setReviews] = useState<Record<string, ReviewRecord>>({});
   const [reviewDraft, setReviewDraft] = useState(false);
-  const input = useRef({ inquiryId: "", inputVersion: 0 });
+  const input = useRef({ inquiryId: "", inputVersion: 0, evidenceVersion: 0 });
   const pending = useRef<AbortController | null>(null);
   const parsedInput = useRef<typeof input.current | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
@@ -235,11 +254,25 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     setRestored(true);
   }, []);
   useEffect(() => {
-    if (restored) writeDeskSession({ sampleId, text, result, draft, inquiryId, approvals, tone });
-  }, [restored, sampleId, text, result, draft, inquiryId, approvals, tone]);
+    if (restored) writeDeskSession({ sampleId, text, result: parsedResult, draft, inquiryId, approvals, tone });
+  }, [restored, sampleId, text, parsedResult, draft, inquiryId, approvals, tone]);
   const { externalRoutes, knowledgeCards, orders } = useLocalAssets();
   const order = orders.find((item) => item.inquiry_id === inquiryId);
   const sample = inquiries.find((item) => item.id === sampleId);
+  const precheck = compliance && (parsedResult || precheckStarted) ? buildPrecheck({
+    ...input.current, text, stage, reviews,
+    attachments: attachments.map(item => ({ id: item.id, name: item.file.name, text: item.manualText.trim() || item.complianceText || "" })),
+  }) : null;
+  const review = precheck?.commodityReview;
+  let result = parsedResult;
+  if (parsedResult && review && (parsedInput.current?.evidenceVersion ?? 0) !== input.current.evidenceVersion) {
+    const previous = parsedResult.analysis;
+    const otherWarnings = previous.warnings.filter(item => item.code !== "vague_commodity" && item.code !== "hs_code_review");
+    result = { ...parsedResult, analysis: {
+      ...previous, ...review, commodity: review.commodity ?? previous.commodity,
+      warnings: [...review.warnings, ...otherWarnings],
+    } };
+  }
   const analysis = result?.analysis;
   const routeNeedsConfirmation = analysis?.warnings.some(({ code }) => code === "transport_conflict" || code === "origin_options");
   const missingContainer = analysis?.missing_fields.includes("箱型与箱量");
@@ -263,15 +296,11 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   const alternateAir = analysis?.transport_mode?.value === "air" && /\bHKG as an alternative\b/i.test(text)
     ? deskStrategies({ ...analysis, pol: { value: "HKG", evidence_text: "HKG" } }, text, externalRoutes).flatMap(routeOptions) : [];
 
-  const precheck = compliance && (result || precheckStarted) ? buildPrecheck({
-    ...input.current, text, stage, reviews,
-    attachments: attachments.map(item => ({ id: item.id, name: item.file.name, text: item.manualText.trim() || item.complianceText || "" })),
-  }) : null;
-
   function reviseInput(newInquiry = false, clearReviews = true) {
     input.current = {
       inquiryId: newInquiry || !input.current.inquiryId ? crypto.randomUUID() : input.current.inquiryId,
       inputVersion: input.current.inputVersion + 1,
+      evidenceVersion: input.current.evidenceVersion + (clearReviews ? 1 : 0),
     };
     pending.current?.abort();
     pending.current = null;
@@ -609,6 +638,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
                         </dd></div>
                       ));
                     }
+                    if (key === "hs6_candidates" && analysis.hs_assessment) return <HsField key={key} analysis={analysis} />;
                     const field = analysis[key];
                     if (!field) return null;
                     if (key === "service_options" && analysis.transport_mode && Array.isArray(field.value)
@@ -621,6 +651,9 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
                     const summaryText = pieceUnit ? `${field.value} ${pieceUnit}` : displayValue(field.value, key);
                     return <div key={key}><dt>{fieldNames[key]}</dt><dd>
                       <details><summary>{summaryText}</summary><mark lang="en">{field.evidence_text}</mark></details>
+                      {key === "commodity" && analysis.commodity_clarity?.status === "vague" && <Badge tone="warning">模糊品名</Badge>}
+                      {key === "commodity" && analysis.commodity_clarity?.status === "clarified_by_attachment" &&
+                        <small className="muted">同 PO 箱单已细化，待确认</small>}
                     </dd></div>;
                   })}
                 </dl>

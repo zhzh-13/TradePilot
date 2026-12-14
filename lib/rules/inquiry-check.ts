@@ -1,6 +1,7 @@
 import reference from "../../data/freight-reference-kb.json";
 import type { InquiryAnalysis, InquiryInput } from "../../shared/schema";
 import { cargoMentions, genericCommodityPattern } from "./inquiry-cargo";
+import { reviewCommodity, stripHsSuffix, usDestination } from "./hs-commodity";
 import type { InquiryMissingField } from "./inquiry-reply";
 
 const oceanOrigins = [
@@ -708,7 +709,11 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const originOptions = airports?.options;
   const packingSource = amended ? shipment : [subject, shipment].filter(Boolean).join("\n");
   const packing = packageSizes(packingSource);
-  const commodity = result.commodity ?? packing.commodity;
+  const mail = amended ? current : [subject, current].filter(Boolean).join("\n");
+  const documents = amended ? [mail] : [mail, ...sources.packing.map(item => item.text.replace(attachmentPageLabel, ""))];
+  const review = reviewCommodity(documents, usDestination(mail, pod?.value));
+  const commodity = review.commodity_clarity.status !== "specific" ? review.commodity
+    : result.commodity ?? packing.commodity ?? review.commodity;
   const checkTotals = !!conflict || hasPackageMeasure(packingSource);
   const containerWeight = conflict || transport_mode?.value !== "ocean" ? null : container;
   const gross_weight = checkTotals || packing.groups.length ? reportedWeight(packingSource, containerWeight, evidenceSource) : result.gross_weight;
@@ -804,7 +809,7 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   ];
   const missing_fields = checks.filter(([missing]) => missing).map(([, label]) => label);
 
-  const warnings: InquiryAnalysis["warnings"] = [];
+  const warnings: InquiryAnalysis["warnings"] = [...review.warnings];
   if (sizeMismatch) {
     const declared = [
       independentCount && `${pieces!.value} 件`,
@@ -869,7 +874,7 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
     code: "isf", message: "核对 ISF 10+2 的 ISF Importer 与申报代理，一般货物应在境外装船前 24 小时提交主要数据。",
     evidence_text: isf_filer?.evidence_text ?? pod?.evidence_text ?? null,
   });
-  return { ...result, transport_mode, pol, pod, commodity, pickup_location, destination_location, stackable, service_options,
+  return { ...result, ...review, transport_mode, pol, pod, commodity, pickup_location, destination_location, stackable, service_options,
     ocean_load, quote_requests, pieces, dimensions, dimension_groups, gross_weight, volume, chargeable_weight_kg,
     cargo_ready_date, special_cargo, missing_fields, warnings };
 }
@@ -891,14 +896,9 @@ export function analyzeLocally(input: InquiryInput): InquiryAnalysis {
   const pod = destinations(text, isAir ? airDestinations : oceanDestinations);
   const commodity = textEvidence(packingSource.match(genericCommodityPattern)) ?? fromMatch(
     packingSource.match(/(?:\b(?:comm(?:odity)?|description of goods|goods|materials?)|品名|货物名称)[ \t]*[:：](?:[ \t]*\r?\n[ \t]*|[ \t]*)([^,\r\n;，；]{2,100})/i),
-    ([, name]) => name.replace(/^(?:consign?ment[ \t]+)?\d[\d,]*[ \t]*[×x*][ \t]*/i, "")
-      .replace(/[ \t]+HS(?:[ \t]+code)?[ \t]*[:：].*$/i, "")
+    ([, name]) => stripHsSuffix(name).replace(/^(?:consign?ment[ \t]+)?\d[\d,]*[ \t]*[×x*][ \t]*/i, "")
       .replace(/\s*\((?:[^)]*(?:non[- ]?(?:hazardous|dangerous)|stackable)[^)]*)\)\s*$/i, "").trim(),
   );
-  const explicitHs = packingSource.match(/\bHS(?:\s*(?:6|code))?\s*[:#]?\s*(\d{6})(?:\.\d{2,4})?\b/i);
-  const hs6_candidates = explicitHs ? evidence([explicitHs[1]], explicitHs[0])
-    : commodity && /\b(?:routers?|network(?:ing)? switches)\b/i.test(commodity.value) ?
-      evidence(["851762"], commodity.evidence_text) : null;
   const pieces = /\b(?:the )?(?:two|three|four|several) groups\b/i.test(packingSource) ? null
     : fromMatch(preferredPackageCount(packingSource, shipmentPackageCounts(packingSource)), (m) => toCount(m[1]));
   const gross_weight = reportedWeight(packingSource, transport_mode?.value === "ocean" ? container : null);
@@ -914,7 +914,7 @@ export function analyzeLocally(input: InquiryInput): InquiryAnalysis {
   const customer = input.from ? evidence(input.from, input.from) : textEvidence(current.match(/^From:[ \t]*(.+)$/im));
 
   return completeInquiry(input, {
-    transport_mode, pol, pod, customer, commodity, hs6_candidates, pieces, gross_weight, dimensions: null, volume, container,
+    transport_mode, pol, pod, customer, commodity, hs6_candidates: null, pieces, gross_weight, dimensions: null, volume, container,
     chargeable_weight_kg: null, cargo_ready_date: null, incoterm, urgency, isf_filer, special_cargo: null, additional_requirements,
     missing_fields: [], warnings: [],
   });

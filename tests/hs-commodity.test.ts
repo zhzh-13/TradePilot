@@ -1,0 +1,222 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createJiti } from "jiti";
+import { createRequire } from "node:module";
+import { InquiryAnalysisSchema, SourcingRequestSchema } from "../shared/schema";
+import { analyzeLocally, completeInquiry } from "../lib/rules/inquiry-check";
+import { assessCommodityClarity, extractHsCodes, suggestLocalHs6 } from "../lib/rules/hs-commodity";
+import { adoptPrecheck, buildPrecheck } from "../lib/rules/compliance-precheck";
+import { draftInquiryReply } from "../lib/rules/inquiry-reply";
+import { deskStrategies } from "../lib/desk-business";
+
+const jiti = createJiti(import.meta.url, {
+  tsconfigPaths: true, alias: { "server-only": createRequire(import.meta.url).resolve("server-only") },
+});
+const { POST: analyze } = await jiti.import<typeof import("../app/api/analyze/route")>("../app/api/analyze/route");
+const { POST: upload } = await jiti.import<typeof import("../app/api/analyze/attachment/route")>("../app/api/analyze/attachment/route");
+const mail = "PO TP-1213. Please quote DDP to Ontario, CA 91761, USA via Los Angeles. POL: Yantian. Commodity: Furniture parts. 2 x 40HQ.";
+const packing = "PACKING LIST / PO TP-1213. Flat-packed kitchen cabinet sets for permanent wall installation. MDF panels and solid oak doors.";
+const attached = (body: string) => mail + "\n--- Attachment: 02_PL.txt ---\n" + body;
+const local = (body: string) => InquiryAnalysisSchema.parse(analyzeLocally({ body }));
+const post = (text: string) => analyze(new Request("https://tradepilot.test/api/analyze", {
+  method: "POST", body: JSON.stringify({ text }),
+})).then(response => response.json());
+
+test("HS labels, separators and multiple originals retain exact evidence and distinct six-digit prefixes", () => {
+  const source = "HS 8517.62, 9403 40 9060; HS Code: 8517.62.00 / 9403400000. HS6 850760, HTS 8507.20; HTSUS 9403.40.9060.\n"
+    + "Tariff 010121; Commodity code 96170000; 税号：851762 海关编码 8517 62 00 商品编码9403400000. PO 111111, 123456 kg.";
+  const codes = extractHsCodes(source);
+  assert.equal(codes.length, 12);
+  for (const code of codes) {
+    assert.ok(source.includes(code.evidence_text));
+    assert.equal(code.digits, code.raw.replace(/\D/g, ""));
+    assert.equal(code.hs6, code.digits.slice(0, 6));
+  }
+  assert.deepEqual(local(source).hs6_candidates?.value, ["851762", "940340", "850760", "850720", "010121", "961700"]);
+});
+
+test("quantity and tariff labels stay out of adjacent fields", () => {
+  const analysis = local("Commodity: Kitchen cabinets made of MDF. HTSUS 9403.40.9060.");
+  assert.equal(analysis.commodity?.value, "Kitchen cabinets made of MDF");
+  assert.equal(extractHsCodes("HS 851762 50 cartons")[0].digits, "851762");
+  assert.equal(extractHsCodes("HS 8517 62 50 cartons")[0].digits, "851762");
+});
+
+test("short, odd-length and invalid chapter codes require review and never become candidates", () => {
+  for (const raw of ["9403", "94034", "9403401", "940340123", "000123", "980100", "9903.88.15"]) {
+    const analysis = local("HS " + raw);
+    assert.equal(analysis.hs6_candidates, null, raw);
+    const review = analysis.warnings.find(item => item.code === "hs_code_review");
+    assert.ok(review, raw);
+    if (raw.startsWith("98") || raw.startsWith("99")) assert.match(review.message, /01–97/);
+  }
+});
+
+test("only US-bound longer codes trigger the national suffix warning", () => {
+  for (const code of ["94034000", "9403.40.9060"]) {
+    const analysis = local("Air to JFK, USA; HTSUS " + code);
+    assert.match(analysis.hs_assessment!.cross_border_note!, /后 4 位不可直接互换/);
+    assert.equal(analysis.warnings.filter(item => item.code === "hs_code_review").length, 1);
+  }
+  for (const body of ["Ocean to Hamburg. HS 9403400000", "To USA. HS 851762", "Air to MCT. Commodity: Bluetooth headsets"]) {
+    assert.ok(!local(body).warnings.some(item => item.code === "hs_code_review"));
+  }
+});
+
+test("CBP generic descriptions and placeholders require 3W clarification without a guess", () => {
+  for (const term of ["Furniture parts", "apparel", "clothes", "clothing", "garments", "shoes", "spare parts", "auto parts",
+    "machinery parts", "accessories", "hardware", "components", "electronics", "consumer electronics", "appliances", "electronic goods",
+    "gifts", "gift", "samples", "sample", "general cargo", "general merchandise", "daily necessities", "personal effects",
+    "plastic products", "metal", "iron", "chemicals", "chemical products", "hazardous chemicals", "non-hazardous chemicals",
+    "as per attached", "see bill of lading", "see B/L", "consolidated", "FAK"]) {
+    const analysis = local("Commodity: " + term.toUpperCase());
+    assert.equal(analysis.hs6_candidates, null, term);
+    assert.equal(analysis.commodity_clarity?.status, "vague", term);
+    const warning = analysis.warnings.find(item => item.code === "vague_commodity");
+    assert.match(warning!.message, /AMS\/ACAS.*中国出口/);
+    if (term === "consolidated") assert.match(warning!.message, /HBL/);
+  }
+});
+
+test("Chinese generic terms have six different bilingual question sets", () => {
+  const prompts = new Set<string>();
+  for (const term of "家具 家具配件 服装 衣服 成衣 配件 零件 五金 五金件 机械配件 汽配 电子产品 电器 家电 日用品 礼品 样品 普货 塑料制品 杂货 化工品 化工原料".split(" ")) {
+    const clarity = assessCommodityClarity("品名：" + term);
+    assert.equal(clarity.status, "vague", term);
+    assert.ok(clarity.follow_up?.en && clarity.follow_up.zh && clarity.required_elements.length >= 3);
+    prompts.add(clarity.follow_up.zh);
+  }
+  assert.equal(prompts.size, 6);
+});
+
+test("specific goods and qualified generic terms avoid substring false alarms", () => {
+  for (const item of ["Apparel: Men's 100% cotton knitted T-shirt", packing, "Cordless drills model D18", "Wi-Fi routers",
+    "Bluetooth headsets", "Ex proof flood lights", "Lead-acid batteries", "Steel mold", "Travel cases", "Steel parts on solid wood pallets",
+    "metal brackets", "sample: power adapters", "electronics: laptops", "ironwood chairs", "spare parts: brake pads"]) {
+    assert.equal(local("Commodity: " + item).commodity_clarity?.status, "specific", item);
+  }
+});
+
+test("same PO packing clarifies TP-1213 and removal recalculates from scratch", () => {
+  const first = local(mail);
+  assert.equal(first.commodity_clarity?.status, "vague");
+  assert.equal(first.hs6_candidates, null);
+  const next = local(attached(packing));
+  assert.equal(next.commodity_clarity?.status, "clarified_by_attachment");
+  assert.deepEqual(next.hs6_candidates?.value, ["940340"]);
+  assert.ok(!next.warnings.some(w => w.code === "vague_commodity"));
+  assert.equal(completeInquiry({ body: mail }, next).hs6_candidates, null);
+  const check = buildPrecheck({ text: mail, attachments: [{ id: "pl", name: "02_PL.txt", text: packing }] });
+  assert.equal(check.commodityReview.commodity_clarity.status, "clarified_by_attachment");
+  assert.ok(!check.questions.some(q => q.id === "commodity-clarity"));
+});
+
+test("a different product on the same order does not clarify furniture parts", () => {
+  const analysis = local(attached("PO TP-1213. Additional item: Wi-Fi routers."));
+  assert.equal(analysis.commodity_clarity?.status, "vague");
+  assert.equal(analysis.hs6_candidates, null);
+});
+
+test("unrelated PO cannot supply either product detail or a code", () => {
+  const source = attached(packing.replace("TP-1213", "TP-9999") + " HS 9403400000");
+  assert.equal(local(source).commodity_clarity?.status, "vague");
+  assert.equal(local(source).hs6_candidates, null);
+  assert.deepEqual(extractHsCodes(source), []);
+  assert.equal(buildPrecheck({ text: source }).commodityReview.commodity_clarity.status, "vague");
+});
+
+test("original codes override the reference table without silencing a vague product warning", () => {
+  for (const body of ["WiFi routers", "Furniture parts"]) {
+    const analysis = local(body + " HS 123456");
+    assert.equal(analysis.hs_assessment?.source, "explicit");
+    assert.deepEqual(analysis.hs6_candidates?.value, ["123456"]);
+    assert.equal(suggestLocalHs6(body + " HS 123456"), null);
+  }
+  assert.equal(local(mail + " HS 123456").commodity_clarity?.status, "vague");
+});
+
+test("local reference codes are grounded in named products", () => {
+  for (const [name, code] of Object.entries({
+    "WiFi routers": "851762", "network switches": "851762", "木制橱柜": "940340", "lithium-ion batteries": "850760",
+    "铅酸电池": "850720", "cordless drills": "846721", "Ex proof flood lights": "940542", "音箱": "851822",
+    "Bluetooth headsets": "851830", "Power adapters": "850440", "tablets": "847130", "Steel mold": "848071",
+    "Travel cases": "420212", "纯棉纱线": "520511", "floor lamps": "940521", "灯罩": "940599", "插座": "853669", "不锈钢保温杯": "961700",
+  })) {
+    const analysis = local(name);
+    assert.equal(analysis.hs_assessment?.source, "local_reference", name);
+    assert.deepEqual(analysis.hs6_candidates?.value, [code], name);
+    assert.ok(name.includes(analysis.hs6_candidates!.evidence_text));
+  }
+});
+
+test("bilingual 3W questions precede signatures and are idempotent across adoption", () => {
+  const initial = draftInquiryReply(local(mail));
+  const { questions } = buildPrecheck({ text: mail });
+  const clarity = questions.filter(q => q.id === "commodity-clarity");
+  assert.equal(clarity.length, 1);
+  const adopted = adoptPrecheck(initial, questions);
+  assert.deepEqual(adoptPrecheck(adopted, questions), adopted);
+  for (const lang of ["en", "zh"] as const) {
+    const question = clarity[0][lang];
+    assert.ok(initial[lang].includes(question));
+    assert.equal(adopted[lang].split(question).length, 2);
+    assert.ok(adopted[lang].indexOf(question) < adopted[lang].indexOf(lang === "en" ? "Best regards" : "顺祝商祺"));
+    assert.doesNotMatch(adopted[lang], /罚款|走私|违法|cost_floor_usd|smuggl|illegal|penalt|USD\s*\d/i);
+  }
+});
+
+test("mock Live uses validated long-tail references only, rejects customer claims and respects deterministic precedence", async t => {
+  const key = process.env.OPENAI_API_KEY;
+  const url = process.env.OPENAI_BASE_URL;
+  t.after(() => {
+    if (key === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = key;
+    if (url === undefined) delete process.env.OPENAI_BASE_URL;
+    else process.env.OPENAI_BASE_URL = url;
+  });
+  process.env.OPENAI_API_KEY = "fixture-hs-test";
+  process.env.OPENAI_BASE_URL = "https://api.deepseek.com";
+  t.mock.method(globalThis, "fetch", async () => {
+    const content = JSON.stringify({
+      hs_reference: { hs6: ["990100", "000000", "12345678", "123.45", "961700", "961700"], declaration_elements: ["材质", "保温结构", "保证清关"] },
+      draft_en: "We guarantee customs clearance.", draft_zh: "保证清关，最终税率为 3%。",
+    });
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
+  });
+  const product = "304 stainless steel vacuum insulated water bottles";
+  const live = await post("Commodity: " + product);
+  assert.equal(live.mode, "live");
+  assert.deepEqual(live.analysis.hs6_candidates, { value: ["961700"], evidence_text: "Commodity: " + product });
+  assert.equal(live.analysis.hs_assessment.source, "ai_reference");
+  assert.deepEqual(live.analysis.hs_assessment.declaration_elements, ["材质", "保温结构"]);
+  assert.doesNotMatch(JSON.stringify(live.draft), /guarantee|保证清关|税率/);
+  assert.equal((await post(mail)).analysis.hs6_candidates, null);
+  assert.deepEqual((await post("WiFi routers")).analysis.hs6_candidates.value, ["851762"]);
+  assert.deepEqual((await post("Commodity: " + product + ". HS 123456")).analysis.hs6_candidates.value, ["123456"]);
+});
+
+test("JSON and multipart retain old analysis fields and strict sourcing contracts", async t => {
+  const key = process.env.OPENAI_API_KEY;
+  delete process.env.OPENAI_API_KEY;
+  t.after(() => { if (key !== undefined) process.env.OPENAI_API_KEY = key; });
+  const form = new FormData();
+  form.set("text", mail);
+  form.set("compliance", "true");
+  form.append("files", new File([packing], "02_PL.txt", { type: "text/plain" }));
+  form.append("files", new File(["PO OTHER-22. HS 123456."], "other.txt", { type: "text/plain" }));
+  const response = await upload(new Request("https://tradepilot.test/api/analyze/attachment", { method: "POST", body: form }));
+  assert.equal(response.status, 200);
+  const withFiles = await response.json();
+  assert.deepEqual(withFiles.analysis.hs6_candidates.value, ["940340"]);
+  assert.equal(withFiles.analysis.commodity_clarity.status, "clarified_by_attachment");
+  for (const result of [await post(mail), withFiles]) {
+    for (const field of ["analysis", "draft", "risk", "ai_insights"]) assert.ok(Object.hasOwn(result, field));
+    const { hs_assessment, commodity_clarity, ...legacy } = result.analysis;
+    assert.ok(hs_assessment && commodity_clarity);
+    InquiryAnalysisSchema.parse(legacy);
+  }
+  const body = "Ocean from Yantian to Savannah. 2 x 40HQ. Commodity: Steel parts. HS 7326900000.";
+  const lane = deskStrategies(local(body), body, [], "2026-11-29").find(item => item.mode === "外部供应商整合模式");
+  assert.ok(lane);
+  assert.deepEqual(SourcingRequestSchema.parse(lane.sourcing_request).hs6_candidates, ["732690"]);
+});
