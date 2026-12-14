@@ -22,7 +22,13 @@ import type { ZhihuAnchor } from "@/lib/seed-data";
 import type { InquiryAnalysis, InquirySample, RouteProduct, ZhihuRef } from "@/shared/schema";
 import { RouteLine, StrategyCard } from "./strategy-cards";
 import { RouteMap } from "./route-map";
+import { CompliancePanel } from "./compliance-panel";
+import type { PublicCompliance } from "@/lib/compliance-kb";
+import { adoptPrecheck, buildPrecheck, currentInput, type ReviewRecord, type Stage } from "@/lib/rules/compliance-precheck";
 import styles from "./workspace.module.css";
+
+const complianceMail = "PO TP-1213. Please quote DDP to Ontario, CA 91761, USA via Los Angeles. Pickup: Foshan, China. POL: Yantian. Commodity: Furniture parts. 2 x 40HQ. Total gross weight: 28,500 kg. Value: USD 68,000. Can you confirm a fixed all-in price today?";
+const compliancePacking = "PACKING LIST / PO TP-1213. Flat-packed kitchen cabinet sets for permanent wall installation. MDF panels and solid oak doors. Supplier-declared origin: China. 2 x 40HQ. TOTAL G.W. 28,500 KG.";
 
 const fieldNames = {
   transport_mode: "运输方式", service_options: "服务选项", ocean_load: "海运装载方式",
@@ -56,7 +62,7 @@ const warningAnchors: Partial<Record<keyof typeof warningNames, string>> = {
 const toneLabels: Record<ReplyTone, string> = { standard: "专业标准", proactive: "积极促单", strict: "严谨风控" };
 type AttachmentStatus = "selected" | AttachmentResult["status"];
 type AttachmentItem = {
-  id: string; file: File; result?: AttachmentResult; manualText: string; manualOnly?: boolean;
+  id: string; file: File; result?: AttachmentResult; complianceText?: string; manualText: string; manualOnly?: boolean;
 };
 const attachmentAccept = ".pdf," + imageAccept + ",.txt,.eml";
 const oversizedImageNote = "此图片超过 5 MB，当前浏览器未能压缩。请转为较小的 JPG 或 PNG 后重传，或直接手动补录。";
@@ -111,10 +117,11 @@ function displayValue(value: NonNullable<InquiryAnalysis[keyof typeof fieldNames
   return `${value.length} × ${value.width} × ${value.height} ${value.unit}`;
 }
 
-export function DeskWorkspace({ inquiries, products, anchors }: {
+export function DeskWorkspace({ inquiries, products, anchors, complianceEntries }: {
   inquiries: InquirySample[];
   products: RouteProduct[];
   anchors: ZhihuAnchor[];
+  complianceEntries: PublicCompliance[];
 }) {
   const [sampleId, setSampleId] = useState(inquiries[0]?.id ?? "");
   const [text, setText] = useState(emailText(inquiries[0]));
@@ -126,6 +133,14 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
   const englishDraft = useRef<HTMLTextAreaElement>(null);
   const inquiryEditor = useRef<HTMLTextAreaElement>(null);
   const draftVersion = useRef(0);
+  const [compliance, setCompliance] = useState(true);
+  const [precheckStarted, setPrecheckStarted] = useState(false);
+  const [stage, setStage] = useState<Stage>("初询");
+  const [reviews, setReviews] = useState<Record<string, ReviewRecord>>({});
+  const [reviewDraft, setReviewDraft] = useState(false);
+  const input = useRef({ inquiryId: "", inputVersion: 0 });
+  const pending = useRef<AbortController | null>(null);
+  const parsedInput = useRef<typeof input.current | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState("");
   const [anchorId, setAnchorId] = useState("");
@@ -181,12 +196,35 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
   const alternateAir = analysis?.transport_mode?.value === "air" && /\bHKG as an alternative\b/i.test(text)
     ? deskStrategies({ ...analysis, pol: { value: "HKG", evidence_text: "HKG" } }, text, externalRoutes).flatMap(routeOptions) : [];
 
+  const precheck = compliance && (result || precheckStarted) ? buildPrecheck({
+    ...input.current, text, stage, reviews,
+    attachments: attachments.map(item => ({ id: item.id, name: item.file.name, text: item.manualText.trim() || item.complianceText || "" })),
+  }) : null;
+
+  function reviseInput(newInquiry = false, clearReviews = true) {
+    input.current = {
+      inquiryId: newInquiry || !input.current.inquiryId ? crypto.randomUUID() : input.current.inquiryId,
+      inputVersion: input.current.inputVersion + 1,
+    };
+    pending.current?.abort();
+    pending.current = null;
+    setAnalyzing(false);
+    if (clearReviews) setReviews({});
+    if (compliance && draft && !newInquiry) setReviewDraft(true);
+  }
+
   function changeText(next: string, id = "", clearAttachments = false) {
     draftVersion.current++;
+    const newInquiry = clearAttachments || !next.trim();
+    reviseInput(newInquiry);
+    if (newInquiry) {
+      setPrecheckStarted(false);
+      setReviewDraft(false);
+    }
     setSampleId(id);
     setText(next);
     setResult(null);
-    setDraft(null);
+    if (!compliance || newInquiry) setDraft(null);
     setInquiryId("");
     setApprovals([]);
     if (clearAttachments) setAttachments([]);
@@ -196,18 +234,25 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
   }
 
   async function addAttachments(files: File[]) {
-    if (analyzing || preparingAttachments || !files.length) return;
+    if (analyzing && !compliance || preparingAttachments || !files.length) return;
     if (attachments.length + files.length > 3) { setError("单次最多选择 3 个附件。"); return; }
+    const started = input.current;
     setPreparingAttachments(true);
     setError("");
     try {
       const prepared: AttachmentItem[] = [];
-      for (const file of files) prepared.push({ ...await prepareAttachmentImage(file), id: crypto.randomUUID(), manualText: "" });
+      for (const file of files) {
+        const preparedImage = await prepareAttachmentImage(file);
+        const complianceText = /\.(txt|eml)$/i.test(file.name) && file.size <= 2 * 1024 * 1024 ? (await file.text()).slice(0, 12000) : undefined;
+        prepared.push({ ...preparedImage, complianceText, id: crypto.randomUUID(), manualText: "" });
+      }
       const next = [...attachments, ...prepared];
       if (next.reduce((sum, { file, manualOnly }) => sum + (manualOnly ? 0 : file.size), 0) > 10 * 1024 * 1024) {
         setError("附件总大小不能超过 10 MB。");
         return;
       }
+      if (!currentInput(started, input.current)) return;
+      reviseInput();
       setAttachments(next);
     } finally {
       setPreparingAttachments(false);
@@ -215,13 +260,19 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
   }
 
   function updateAttachment(id: string, patch: Partial<AttachmentItem>) {
+    reviseInput();
     setAttachments((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
   }
 
   async function analyze(event?: React.FormEvent<HTMLFormElement>) {
     event?.preventDefault();
-    if (analyzing || preparingAttachments || (!text.trim() && !attachments.length)) return;
-    draftVersion.current++;
+    if (pending.current || preparingAttachments || (!text.trim() && !attachments.length)) return;
+    if (!input.current.inquiryId) input.current = { ...input.current, inquiryId: crypto.randomUUID() };
+    const started = input.current;
+    const controller = new AbortController();
+    pending.current = controller;
+    const version = ++draftVersion.current;
+    const active = () => !controller.signal.aborted && currentInput(started, input.current);
     setAnalyzing(true);
     setError("");
     try {
@@ -233,6 +284,7 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
         const form = new FormData();
         form.append("text", text);
         form.append("tone", tone);
+        if (compliance) form.append("compliance", "true");
         if (customCards.length) form.append("knowledge_cards", JSON.stringify(customCards));
         attachments.forEach(({ file, manualOnly }) => form.append("files",
           manualOnly ? new File([], file.name, { type: "image/jpeg" }) : file, file.name));
@@ -240,25 +292,34 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
           manualText.trim() ? [[index, manualText]] : []))));
         body = form;
       } else {
-        body = JSON.stringify({ text, tone, ...(customCards.length ? { knowledge_cards: customCards } : {}) });
+        body = JSON.stringify({ text, tone, ...(compliance && { compliance: true }), ...(customCards.length ? { knowledge_cards: customCards } : {}) });
       }
-      const response = await fetch(hasAttachments ? "/api/analyze/attachment" : "/api/analyze", { method: "POST", headers, body });
+      const response = await fetch(hasAttachments ? "/api/analyze/attachment" : "/api/analyze", { method: "POST", headers, body, signal: controller.signal });
+      if (!active()) return;
       if (!response.ok) {
         const problem = hasAttachments ? await response.json().catch(() => null) : null;
-        setError(problem?.error || "解析未完成，请重试。");
+        if (active()) setError(problem?.error || "解析未完成，请重试。");
         return;
       }
-      const data: AnalysisResult = await response.json();
+      const { compliance_texts, ...data }: AnalysisResult = await response.json();
+      if (!active()) return;
       reportMode("llm", data.mode);
-      if (data.attachment_results) setAttachments(attachments.map((item, index) => ({ ...item, result: data.attachment_results?.[index] })));
-      setInquiryId((current) => current || crypto.randomUUID());
+      if (data.attachment_results) setAttachments(attachments.map((item, index) => ({
+        ...item, result: data.attachment_results?.[index], complianceText: compliance_texts?.[index] ?? item.complianceText,
+      })));
+      setInquiryId((current) => current || started.inquiryId);
+      parsedInput.current = started;
       setResult(data);
-      setDraft(data.draft);
+      if (compliance) setPrecheckStarted(true);
+      if (!compliance || !draft && draftVersion.current === version) setDraft(data.draft);
       setCopyStatus("");
     } catch {
-      setError("解析未完成，请重试。");
+      if (active()) setError("解析未完成，请重试。");
     } finally {
-      setAnalyzing(false);
+      if (pending.current === controller) {
+        pending.current = null;
+        setAnalyzing(false);
+      }
     }
   }
 
@@ -351,9 +412,30 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
         <Card className={styles.reader}>
           <div className="panel-heading"><h2><Inbox size={17} />询盘原文</h2><Badge tone={sample ? "accent" : "info"} title={sample?.source_note}>{sample?.source_label ?? "实时输入"}</Badge></div>
           <form className={styles.editor} onSubmit={analyze}>
+            <label className={styles.complianceToggle} data-enabled={compliance}>
+              <span className={styles.complianceToggleCopy}>
+                <strong id="compliance-toggle-label">出海合规预审</strong>
+                <Badge tone={compliance ? "accent" : "neutral"}>{compliance ? "已开启" : "已关闭"}</Badge>
+                <small id="compliance-toggle-help">关闭后恢复原工作台</small>
+              </span>
+              <input type="checkbox" role="switch" aria-labelledby="compliance-toggle-label" aria-describedby="compliance-toggle-help"
+                checked={compliance} onChange={event => {
+                  reviseInput(false, false);
+                  setCompliance(event.target.checked);
+                }} />
+            </label>
+            {compliance && <div className={styles.badgeRow}>
+              <Button variant="secondary" size="sm" onClick={() => changeText(complianceMail, "", true)}>载入合规预审样例（PO TP-1213 邮件）</Button>
+              <Button variant="secondary" size="sm" disabled={preparingAttachments || attachments.length >= 3 || attachments.some(item => item.file.name === "02_PL.txt")}
+                onClick={() => {
+                  reviseInput();
+                  const file = new File([compliancePacking], "02_PL.txt", { type: "text/plain" });
+                  setAttachments(current => [...current, { id: crypto.randomUUID(), file, complianceText: compliancePacking, manualText: "" }]);
+                }}>补入同 PO 箱单附件（02_PL.txt）</Button>
+            </div>}
             <label className={styles.samplePicker}>
               <span>测试询盘</span>
-              <select value={sampleId} disabled={analyzing || preparingAttachments}
+              <select value={sampleId} disabled={analyzing && !compliance || preparingAttachments}
                 onChange={(event) => { const id = event.target.value; changeText(emailText(inquiries.find((item) => item.id === id)), id, true); }}>
                 <option value="">手动输入</option>
                 {inquiries.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
@@ -366,30 +448,30 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
             </div>
             <Textarea id="inquiry-text" ref={inquiryEditor} lang="en" rows={18} maxLength={20_000} value={text}
               placeholder="Paste an inquiry email…" onChange={(event) => changeText(event.target.value)}
-              disabled={analyzing} spellCheck={false} className={styles.email} />
+              disabled={analyzing && !compliance} spellCheck={false} className={styles.email} />
             <div className={`${styles.attachments} ${draggingAttachments ? styles.attachmentsDragging : ""}`}
               onDragOver={(event) => { event.preventDefault(); setDraggingAttachments(true); }}
               onDragLeave={() => setDraggingAttachments(false)}
               onDrop={(event) => { event.preventDefault(); setDraggingAttachments(false); addAttachments([...event.dataTransfer.files]); }}>
               <div className={styles.attachmentHeading}><strong>附件</strong><span>最多 3 个，总计 10 MB</span></div>
-              <input ref={attachmentInput} hidden type="file" accept={attachmentAccept} multiple disabled={analyzing || preparingAttachments}
+              <input ref={attachmentInput} hidden type="file" accept={attachmentAccept} multiple disabled={analyzing && !compliance || preparingAttachments}
                 onChange={(event) => { addAttachments([...event.target.files ?? []]); event.currentTarget.value = ""; }} />
-              <Button type="button" variant="secondary" size="sm" disabled={analyzing || preparingAttachments || attachments.length >= 3}
+              <Button type="button" variant="secondary" size="sm" disabled={analyzing && !compliance || preparingAttachments || attachments.length >= 3}
                 onClick={() => attachmentInput.current?.click()}><Paperclip size={14} aria-hidden="true" />选择附件</Button>
               <small className="muted">支持拖入微信或手机相册保存的常见图片、PDF（文字型离线直读，扫描件配置视觉模型后可自动识图，未配置时显示「待补读」可手工补录）、TXT 和 EML。文本每份 2 MB，其他附件上传前每份限 5 MB，大图会尝试压缩。</small>
               {preparingAttachments && <p role="status" className="muted">正在准备图片附件…</p>}
               {attachments.map(({ id, file, result: attachment, manualText, manualOnly }) => {
                 const status = attachment?.status ?? (manualOnly ? "needs_manual_text" : "selected");
-                const canSupplement = status === "needs_manual_text" || status === "partial" || attachment?.source === "manual";
+                const canSupplement = compliance || status === "needs_manual_text" || status === "partial" || attachment?.source === "manual";
                 return <article className={styles.attachmentItem} key={id}>
                 <div className={styles.attachmentLine}>
                   <strong title={file.name}>{file.name}</strong>
                   {status === "needs_manual_text" && <MascotBadge pose="alert" />}
                   <Badge tone={status === "parsed" ? "accent" : status === "rejected" ? "danger" : "warning"}>{attachmentStatusLabels[status]}</Badge>
-                  <Button type="button" variant="ghost" size="sm" disabled={analyzing || preparingAttachments} aria-label={`移除附件 ${file.name}`}
-                    onClick={() => setAttachments((current) => current.filter((item) => item.id !== id))}>移除</Button>
+                  <Button type="button" variant="ghost" size="sm" disabled={analyzing && !compliance || preparingAttachments} aria-label={`移除附件 ${file.name}`}
+                    onClick={() => { reviseInput(); setAttachments((current) => current.filter((item) => item.id !== id)); }}>移除</Button>
                 </div>
-                {(attachment || manualOnly) && <details>
+                {(attachment || manualOnly || compliance) && <details>
                   <summary>查看提取摘要</summary>
                   {attachment?.extracted_preview && <p className={styles.attachmentPreview}>{attachment.extracted_preview}</p>}
                   {manualOnly && attachment?.source !== "manual" ? <p className="muted">{oversizedImageNote}</p>
@@ -453,7 +535,17 @@ export function DeskWorkspace({ inquiries, products, anchors }: {
       </div>
 
       <div className={styles.stack}>
-        {result?.ai_insights && <Diagnosis insights={result.ai_insights} />}
+        {precheck
+          ? <CompliancePanel key={precheck.inquiryId} check={precheck} entries={complianceEntries} stage={stage}
+              mode={parsedInput.current && currentInput(parsedInput.current, input.current) ? result?.mode ?? "demo" : "demo"}
+              insights={parsedInput.current && currentInput(parsedInput.current, input.current) ? result?.ai_insights : null} edited={reviewDraft} onStage={value => { reviseInput(false, false); setStage(value); }}
+              onReview={(id, record) => setReviews(current => ({ ...current, [id]: record }))}
+              onAdopt={draft ? () => {
+                draftVersion.current++;
+                setDraft(current => current && adoptPrecheck(current, precheck.questions));
+                setCopyStatus("已采纳合规缺项到双语草稿。");
+              } : undefined} />
+          : !compliance && result?.ai_insights && <Diagnosis insights={result.ai_insights} />}
         <Card>
           <div className="panel-heading" data-tour-target="desk-analysis"><h2><FileSearch size={17} />字段与证据</h2>
             {analyzing && result && <MascotBadge pose="carry" animate />}

@@ -11,6 +11,26 @@ const count = z.number().int().positive();
 const quantity = z.number().positive();
 const usd = z.number().nonnegative();
 
+const complianceEntry = z.object({
+  id: z.string().regex(/^(?:US-\d{2}|CN-(?:L)?\d{2})$/),
+  title: text, agency: text, jurisdiction: z.enum(["US", "CN"]), citation: text, summary: text,
+  review_status: z.enum(["approved_public", "needs_source_doc", "investigation_lead"]),
+  as_of_date: date, official_sources: z.array(z.object({ label: text, url: z.url({ protocol: /^https$/ }) })).min(1),
+  applicability: text.optional(), exceptions: text.nullish(), version_notes: text.optional(),
+  published_on: text.nullish(), effective_from: text.nullish(), effective_until: text.nullish(),
+  timezone: text.nullish(), boundary: text.nullish(), actor: text.optional(), event_status: text.optional(),
+  internal_record: text.optional(),
+});
+export const ComplianceKnowledgeSchema = z.object({
+  as_of_date: date, policies: z.array(complianceEntry).length(10), laws: z.array(complianceEntry).length(3),
+  cases: z.array(complianceEntry).length(10),
+  rules: z.array(z.object({
+    id: z.string().regex(/^TP-R\d{2}$/), version: z.enum(["kb_v1", "ext_v1"]), owner: text,
+    restricted: text, condition: text, exceptions: text, next_step: text,
+    question: z.object({ en: text, zh: text }), source_refs: z.array(text),
+  })).length(12),
+}).refine((kb) => new Set([...kb.policies, ...kb.laws, ...kb.cases, ...kb.rules].map(entry => entry.id)).size === 35, "合规条目 ID 必须唯一");
+
 export const TransportModeSchema = z.enum(["ocean", "air"]);
 export type TransportMode = z.infer<typeof TransportModeSchema>;
 
