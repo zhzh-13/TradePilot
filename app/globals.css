@@ -86,8 +86,9 @@ h1, h2, h3 { font-weight: 680; line-height: 1.35; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 138px; padding-block: 24px; }
 .page-heading:has(> h1) { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; }
 .page-heading h1 { margin: 0; font-size: 35px; line-height: 1.25; color: var(--navy); }
-.workspace-context { display: flex; gap: 8px; color: var(--muted); font-size: 11px; margin-bottom: 5px; }
-.workspace-context [lang], .workspace-stats b { font-family: ui-monospace, Consolas, monospace; }
+.workspace-heading { min-height: 112px; padding-block: 20px; }
+.workspace-heading h1 { font-size: 42px; line-height: 1.18; }
+.workspace-stats b { font-family: ui-monospace, Consolas, monospace; }
 .workspace-stats { display: flex; width: fit-content; overflow: hidden; border: 1px solid var(--edge); border-radius: 6px; background: #eff7fc75; backdrop-filter: blur(13px); }
 .workspace-stats a { display: grid; padding: 9px 18px; color: var(--navy); }
 .workspace-stats a + a { border-left: 1px solid var(--line); }
@@ -193,6 +194,7 @@ h1, h2, h3 { font-weight: 680; line-height: 1.35; }
   .nav-short-label { display: inline; }
   .page-heading { min-height: auto; padding-block: 20px 16px; align-items: flex-start; flex-direction: column; gap: 8px; }
   .page-heading h1 { font-size: 27px; }
+  .workspace-heading h1 { font-size: 32px; }
   .tour-card { max-height: max(70px, calc(100dvh - 152px)); }
   .tour-actions .tour-skip { margin-inline-start: 0; width: 100%; justify-content: flex-start; }
 }
