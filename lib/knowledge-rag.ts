@@ -1,6 +1,14 @@
 import { z } from "zod";
 import reference from "../data/freight-reference-kb.json";
 import { cards as builtInCards } from "./seed-data";
+import type { PublicCompliance } from "./compliance-kb";
+import type { Precheck } from "./rules/compliance-precheck";
+
+export function retrieveComplianceContext(precheck: Precheck, entries: PublicCompliance[]) {
+  const refs = new Set(precheck.findings.flatMap(finding => finding.refs));
+  return entries.filter(entry => entry.kind === "policy" && refs.has(entry.id))
+    .map(entry => `[${entry.id} | ${entry.as_of_date}] ${entry.title}。 ${entry.summary}`).join("\n").slice(0, 4200);
+}
 
 export const RagKnowledgeCardSchema = z.object({
   id: z.string().trim().min(1).max(80),

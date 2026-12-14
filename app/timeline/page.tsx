@@ -52,7 +52,7 @@ export default async function TimelinePage({ searchParams }: { searchParams: Pro
   const initialOrder = typeof order === "string" ? order : undefined;
   return (
     <>
-      <WorkspaceHeading english="Milestones" title="履约时间线"><p>查看已确认订单的运输节点与到港复盘</p></WorkspaceHeading>
+      <WorkspaceHeading title="履约时间线" />
       <OrderTimeline key={initialOrder} initialOrder={initialOrder} demoOrder={{ ...demoOrder, review_tags: tags }} demoReview={demoReview} airDemo={airDemo} />
       <WorkspaceFooter />
     </>

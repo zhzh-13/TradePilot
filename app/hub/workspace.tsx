@@ -1,13 +1,10 @@
 "use client";
 
-import { ArrowRight, BookOpen, Plane, Plus, Ship, Trash2 } from "lucide-react";
+import { ArrowRight, Plane, Plus, Ship, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { Badge, Button, Dialog, Input, Tabs, Textarea } from "@/components/ui";
-import { resolveZhihuSnippetZh, ZhihuResults } from "@/components/zhihu-results";
-import { MascotBadge } from "@/components/mascot-badge";
-import { insertChineseSnippet, insertEnglishSnippet, readDeskSession, writeDeskSession, type ReplyDraft } from "@/lib/desk-draft";
 import type { RoutePrefill } from "@/lib/desk-business";
 import { addKnowledgeCard, removeExternalRoute, useLocalAssets } from "@/lib/local-store";
 import type { ZhihuAnchor } from "@/lib/seed-data";
@@ -43,11 +40,7 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
   const { externalRoutes, knowledgeCards } = useLocalAssets();
   const [tab, setTab] = useState(initialView);
   const [linkedCard, setLinkedCard] = useState(initialCard);
-  const [cardId, setCardId] = useState<string>();
   const [galleryTools, setGalleryTools] = useState<HTMLDivElement | null>(null);
-  const [draft, setDraft] = useState<ReplyDraft | null>(null);
-  const knowledge = useRef<HTMLElement>(null);
-  useEffect(() => setDraft(readDeskSession()?.draft ?? null), []);
   const [showForm, setShowForm] = useState(Boolean(prefill));
   const [showCardForm, setShowCardForm] = useState(false);
   const [cardTitle, setCardTitle] = useState("");
@@ -59,9 +52,6 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
   const [notice, setNotice] = useState("");
   const routes = [...externalRoutes, ...products];
   const allCards = [...knowledgeCards].reverse().concat(cards);
-  const card = allCards.find(item => item.id === cardId);
-  const activeAnchor = card && (anchors.find(anchor => anchor.card_id === card.id)
-    ?? anchors.find(anchor => anchor.id === (card.tags.includes("海运") || card.tags.includes("ocean") ? "ocean-cutoff-vgm-si-cy" : "terminals")));
   const [mode, setMode] = useState<string>(initialMode);
   const [search, setSearch] = useState(initialSearch);
   const keywords = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -89,10 +79,6 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
     window.history.replaceState(null, "", url);
     setMode("all");
     setSearch("");
-  }
-
-  function scrollToExperience() {
-    knowledge.current?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }
 
   function deleteRoute() {
@@ -149,13 +135,13 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
             { value: "cards", label: `知识卡 ${allCards.length}` },
           ]}
         />
-        <Button data-tour-target="hub-route-entry" onClick={() => setShowForm(true)}>
+        <div className={hub.galleryTools} ref={setGalleryTools} />
+        <Button variant={tab === "cards" ? "secondary" : "primary"} data-tour-target="hub-route-entry" onClick={() => setShowForm(true)}>
           <Plus size={16} aria-hidden="true" /> 录入外部航线
         </Button>
-        <Button variant="secondary" onClick={() => { setCardError(""); setShowCardForm(true); }}>
+        <Button variant={tab === "cards" ? "primary" : "secondary"} onClick={() => { setCardError(""); setShowCardForm(true); }}>
           <Plus size={16} aria-hidden="true" /> 录入知识卡
         </Button>
-        <div className={hub.galleryTools} ref={setGalleryTools} />
       </div>
       {notice && <p className={styles.notice} role="status">{notice}</p>}
       {prefill && !showForm && <Link className="inline-action" href="/desk">返回工作台重查航线 <ArrowRight size={14} aria-hidden="true" /></Link>}
@@ -242,30 +228,7 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
           </div>
         </section>
       ) : (
-        <div className={hub.library}>
-          <KnowledgeGallery tools={galleryTools} cards={allCards} initialCard={linkedCard} onExperience={id => {
-            setCardId(id);
-            requestAnimationFrame(scrollToExperience);
-          }} />
-          <section className="panel" aria-label="前辈怎么说" ref={knowledge}>
-            <div className="panel-heading" data-tour-target="hub-knowledge"><h2><BookOpen size={17} aria-hidden="true" /> 前辈怎么说</h2><MascotBadge pose="scan" /></div>
-            <div className="section-body">
-              {activeAnchor ? <ZhihuResults key={activeAnchor.id} anchor={activeAnchor} canAdopt={draft !== null}
-                draft={draft} onAdopt={(snippetEn, snippetZh) => {
-                  const session = readDeskSession();
-                  if (!session?.draft) return "当前没有双语草稿，请先在工作台解析询盘。";
-                  const updatedDraft = {
-                    en: insertEnglishSnippet(session.draft.en, snippetEn),
-                    zh: insertChineseSnippet(session.draft.zh, resolveZhihuSnippetZh(activeAnchor, snippetZh)),
-                  };
-                  if (!writeDeskSession({ ...session, draft: updatedDraft })) return "当前浏览器无法保存草稿，请在工作台采纳。";
-                  setDraft(updatedDraft);
-                  return "已写入工作台的双语草稿。";
-                }} /> : <p className="muted">从知识卡选择一个问题。</p>}
-              {activeAnchor && <Link href="/desk" className="inline-action">返回工作台 <ArrowRight size={13} aria-hidden="true" /></Link>}
-            </div>
-          </section>
-        </div>
+        <KnowledgeGallery key={linkedCard} tools={galleryTools} cards={allCards} initialCard={linkedCard} anchors={anchors} />
       )}
 
       <Dialog open={showForm} onClose={() => setShowForm(false)} title="录入外部航线">
