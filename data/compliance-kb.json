@@ -1,0 +1,794 @@
+{
+  "as_of_date": "2026-12-13",
+  "policies": [
+    {
+      "id": "US-01",
+      "title": "进口申报主体、价值和归类",
+      "agency": "CBP",
+      "jurisdiction": "US",
+      "citation": "19 U.S.C. §1484(a)(1)–(2), §1401a",
+      "applicability": "询盘要求美国进口清关或固定含税到门价时，向客户要 IOR、美国报关行或授权报关代理、用途和发票货值构成。先列可询的物流费，待进口侧复核适用税费。",
+      "exceptions": "美国海关与边境保护局（CBP），19 U.S.C. §1484(a)(1) 与 (a)(2)，估价另查 §1401a。适用美国通常进口申报情境，具体申报类型、例外和代理授权由进口侧确认。",
+      "summary": "进口申报主体（IOR）负有合理注意义务，可按规定通过书面授权代理办理。申报应提供适用的归类、价值和税率信息。商业发票金额需按估价规则审核，DDP 请求本身不能确定 IOR。",
+      "published_on": null,
+      "effective_from": null,
+      "effective_until": null,
+      "timezone": null,
+      "boundary": null,
+      "version_notes": "持续性法规。发布日期、统一起止日期及替代记录在本条留 null。依据实际 entry 类型及办理日期查询当期法规。",
+      "official_sources": [
+        {
+          "label": "19 U.S.C. §1484",
+          "url": "https://uscode.house.gov/us/usc/t19/s1484/"
+        },
+        {
+          "label": "19 U.S.C. §1401a",
+          "url": "https://uscode.house.gov/us/usc/t19/s1401a/"
+        },
+        {
+          "label": "USITC 当期 HTSUS",
+          "url": "https://hts.usitc.gov/"
+        },
+        {
+          "label": "CBP CROSS",
+          "url": "https://rulings.cbp.gov/"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "US-02",
+      "title": "原产地标记和第三国加工线索",
+      "agency": "CBP",
+      "jurisdiction": "US",
+      "citation": "19 CFR §§134.1(b), 134.11",
+      "applicability": "到美询盘出现多个产地陈述或经第三国发货时，记录供应商声明、生产工序、装货地和转运路径。仅有提货地或港口时，原产国填 null。美国报关行核对应适用的原产地规则。",
+      "exceptions": "CBP，19 CFR §§134.1(b)、134.11，进口商品原产地标记。",
+      "summary": "原产地标记规则考虑制造、生产或生长地点，进一步加工可能涉及实质性改变。特定货物或贸易安排应查各自适用规则。标记、贸易协定优惠与双反范围分别判断。",
+      "published_on": null,
+      "effective_from": null,
+      "effective_until": null,
+      "timezone": null,
+      "boundary": null,
+      "version_notes": "持续性法规，参照申报日的文本。发布日期、统一起止日期与替代关系 null。",
+      "official_sources": [
+        {
+          "label": "19 CFR §134.1",
+          "url": "https://www.ecfr.gov/current/title-19/chapter-I/part-134/subpart-A/section-134.1"
+        },
+        {
+          "label": "19 CFR §134.11",
+          "url": "https://www.ecfr.gov/current/title-19/chapter-I/part-134/subpart-B/section-134.11"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "US-03",
+      "title": "海运 ISF 申报",
+      "agency": "CBP",
+      "jurisdiction": "US",
+      "citation": "19 CFR Part 149, §§149.2–149.5",
+      "applicability": "美国目的地且海运订舱时，核对船舶装载时间、ISF 责任方、代理及所缺数据。空运不触发本卡。未取得装船时间时只提示补问。",
+      "exceptions": "CBP，19 CFR Part 149，重点 §§149.2–149.5。",
+      "summary": "典型赴美海运进口中，ISF 进口商或其授权代理须在境外装船前至少 24 小时提交常见 ISF-10 的前八项数据，并依具体条款核对剩余项目与例外。散装货物的豁免、经批准的散杂货例外、过境情形须单独核查。",
+      "published_on": null,
+      "effective_from": null,
+      "effective_until": null,
+      "timezone": null,
+      "boundary": null,
+      "version_notes": "持续性法规，统一发布日期及截止日留 null。触发事件为实际适用的船舶装载等时点，以有关港口时区保存；缺时区不自行倒算。",
+      "official_sources": [
+        {
+          "label": "19 CFR Part 149",
+          "url": "https://www.ecfr.gov/current/title-19/chapter-I/part-149"
+        },
+        {
+          "label": "CBP 的 ISF 时点指引",
+          "url": "https://www.help.cbp.gov/s/article/Article-1868?language=en_US"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "US-04",
+      "title": "中国木制橱柜、洗漱柜及组件双反",
+      "agency": "美国商务部 ITA",
+      "jurisdiction": "US",
+      "citation": "A-570-106 / C-570-107 · 90 FR 44800 · 2025-17986",
+      "applicability": "输美且有成套橱柜、定装木柜或木柜结构件线索，向客户要生产商、出口商、图纸、成套状态及加工工序。商品和原产证据确定后由进口侧查命令范围，以及进口日期适用的企业现金保证金指令。",
+      "exceptions": "核查主要由木制品或竹材制成、固定安装的橱柜或洗漱柜及指定组件。组装、未组装和分箱平板套件均可能在范围内。另核单独进口的部分售后配件、非木五金、满足全部条件的药柜，以及与其他命令交叉的排除。某些第三国进一步加工货物仍可能落入书面范围。HTSUS 编码辅助检索，范围以书面描述和适用裁定为准。",
+      "summary": "核查主要由木制品或竹材制成、固定安装的橱柜或洗漱柜及指定组件。组装、未组装和分箱平板套件均可能在范围内。另核单独进口的部分售后配件、非木五金、满足全部条件的药柜，以及与其他命令交叉的排除。某些第三国进一步加工货物仍可能落入书面范围。HTSUS 编码辅助检索，范围以书面描述和适用裁定为准。",
+      "published_on": "2025-09-17",
+      "effective_from": "2025-09-09",
+      "effective_until": null,
+      "timezone": null,
+      "boundary": null,
+      "version_notes": "延续令发布 2025-09-17，适用自 2025-09-09，无固定截止日。2026 年反补贴复审终裁为 91 FR 73553，公布并适用自 2026-11-16，对应 2024 年复审期。复审是企业及期间更新，延续令继续保留。",
+      "official_sources": [
+        {
+          "label": "延续令的 Scope 与 Continuation",
+          "url": "https://www.govinfo.gov/content/pkg/FR-2025-09-17/html/2025-17986.htm"
+        },
+        {
+          "label": "2026 年反补贴复审终裁",
+          "url": "https://www.govinfo.gov/content/pkg/FR-2026-11-16/html/2026-23264.htm"
+        },
+        {
+          "label": "ITA Scope",
+          "url": "https://www.trade.gov/scope"
+        },
+        {
+          "label": "ACCESS",
+          "url": "https://access.trade.gov/adcvd"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "US-05",
+      "title": "对华 Section 301 与指定排除的有效期",
+      "agency": "USTR",
+      "jurisdiction": "US",
+      "citation": "91 FR 72610–72611 · 2026-22925",
+      "applicability": "中国原产或原产待核且拟申请排除时，取得商品结构、规格、拟用编码以及消费进口或出仓日期，交进口侧复核。如缺商品比对、日期或所用快照已过期，排除资格为待核。",
+      "exceptions": null,
+      "summary": "公告延长 178 项既有指定排除，逐条核对 HTSUS Chapter 99 对应十位编码、产品描述、注释和适用进口时点。符合其中一项排除的货物仍需复核其他不同依据的税费。",
+      "published_on": "2026-11-10",
+      "effective_from": "2026-11-10T00:01",
+      "effective_until": "2027-01-09T23:59",
+      "timezone": "America/New_York",
+      "boundary": "manual_at_boundary",
+      "version_notes": "公告发布 2026-11-10。按 Annex A/B，适用窗口起于 2026-11-10 00:01，美东时间，结束边界为 2027-01-09 23:59 美东时间。公告 DATES 写至该时刻，附件写在该时刻之前，系统在边界时刻转人工。时区 America/New_York。替代前一排除期限，后续公告待持续跟踪。",
+      "official_sources": [
+        {
+          "label": "中国排除延期公告及 Annex A/B",
+          "url": "https://www.govinfo.gov/content/pkg/FR-2026-11-10/html/2026-22925.htm"
+        },
+        {
+          "label": "当期税则",
+          "url": "https://hts.usitc.gov/"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "US-06",
+      "title": "木材及衍生品 Section 232 附加税",
+      "agency": "美国总统公告",
+      "jurisdiction": "US",
+      "citation": "2025-09-29 基础公告及 2025-12-31 修订第 2、3、5 条",
+      "applicability": "输美厨房橱柜或洗漱柜线索触发范围核查。记录是否成套、材质、编码、原产、预计消费进口或出仓时间。单独标记本项复核，报价中避免自动套用固定税率。",
+      "exceptions": "美国总统公告，2025-09-29 基础公告及 2025-12-31 修订，重点查原文第 2、3、5 条、附件和当期 HTSUS Chapter 99。",
+      "summary": "按具体商品编码和描述核查软木、适用软包木制品、部分厨房橱柜与洗漱柜等。适用税率、国家待遇及叠加关系须逐票核实。2025 年末修订把部分税率上调时点改到 2027-01-01，跨期报价应核查是否有后续修改。",
+      "published_on": null,
+      "effective_from": "2025-10-14T00:01",
+      "effective_until": null,
+      "timezone": "America/New_York",
+      "boundary": "recheck_at_2027-01-01",
+      "version_notes": "基础公告签署 2025-09-29，原措施以 2025-10-14 00:01 美东夏令时为申报适用起点。修订签署 2025-12-31，替换基础公告第 5 条。统一截止为 null，跨 2027-01-01 重新查证。",
+      "official_sources": [
+        {
+          "label": "基础公告",
+          "url": "https://www.whitehouse.gov/presidential-actions/2025/09/adjusting-imports-of-timber-lumber-and-their-derivative-products-into-the-united-states/"
+        },
+        {
+          "label": "修订公告",
+          "url": "https://www.whitehouse.gov/presidential-actions/2025/12/amendments-to-adjusting-imports-of-timber-lumber-and-their-derivative-products-into-the-united-states/"
+        },
+        {
+          "label": "当期税则",
+          "url": "https://hts.usitc.gov/"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "US-07",
+      "title": "Lacey Act 植物和木材来源申报",
+      "agency": "USDA APHIS",
+      "jurisdiction": "US",
+      "citation": "Lacey Act · Phase VII",
+      "applicability": "实木门板、木制组件或含植物成分商品赴美且分类未确认时，提示核查。由供应商提供木材来源，进口侧核税号、类型、例外和电子申报。",
+      "exceptions": "按工作版本的 HTSUS 细目、商品组成、申报类型与豁免条件筛选。触发后按需收集植物物种学名、采伐国、数量及单位等。木材采伐国与成品原产国分别存证。包装材料仅用于承托、保护或运载其他产品时需按包装例外判断，作为商品进口时另看适用要求。",
+      "summary": "按工作版本的 HTSUS 细目、商品组成、申报类型与豁免条件筛选。触发后按需收集植物物种学名、采伐国、数量及单位等。木材采伐国与成品原产国分别存证。包装材料仅用于承托、保护或运载其他产品时需按包装例外判断，作为商品进口时另看适用要求。",
+      "published_on": null,
+      "effective_from": "2024-12-01",
+      "effective_until": null,
+      "timezone": null,
+      "boundary": null,
+      "version_notes": "Phase VII 自 2024-12-01 实施；APHIS 自 2026-01-01 不再接受 PPQ 505/505B 纸表，使用 ACE 或 LAWGS。页面更新日另存；无统一截止。",
+      "official_sources": [
+        {
+          "label": "APHIS 实施清单",
+          "url": "https://www.aphis.usda.gov/plant-imports/lacey-act/implementation-schedule"
+        },
+        {
+          "label": "APHIS 申报指南",
+          "url": "https://www.aphis.usda.gov/plant-imports/file-lacey-act-declaration"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "US-08",
+      "title": "木质包装 ISPM 15",
+      "agency": "USDA APHIS",
+      "jurisdiction": "US",
+      "citation": "7 CFR §319.40-3",
+      "applicability": "发现实木包装或包装材料不明时，向装箱方要包装材质与清晰标记照片，由操作核实。金属货物带实木托盘同样可触发包装核查。",
+      "exceptions": "输美货物所用的受管实木托盘、木箱、垫木等通常需按适用规则去皮、处理并加合规标记。胶合板、压板等加工木材及部分来源地情形按官方例外核查。混合材质包装单独核实实木部分。",
+      "summary": "输美货物所用的受管实木托盘、木箱、垫木等通常需按适用规则去皮、处理并加合规标记。胶合板、压板等加工木材及部分来源地情形按官方例外核查。混合材质包装单独核实实木部分。",
+      "published_on": null,
+      "effective_from": null,
+      "effective_until": null,
+      "timezone": null,
+      "boundary": null,
+      "version_notes": "持续性法规，查当期 7 CFR 和指南。统一起止日期及替代记录为 null。",
+      "official_sources": [
+        {
+          "label": "APHIS 木质包装指引及例外",
+          "url": "https://www.aphis.usda.gov/plant-imports/wood-packaging-material/import"
+        },
+        {
+          "label": "7 CFR §319.40-3",
+          "url": "https://www.ecfr.gov/current/title-7/subtitle-B/chapter-III/part-319/subpart-I/section-319.40-3"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "US-09",
+      "title": "复合木材甲醛与进口认证",
+      "agency": "EPA",
+      "jurisdiction": "US",
+      "citation": "TSCA Title VI · 40 CFR Part 770 §§770.30、770.40、770.45 · Section 13",
+      "applicability": "输美箱单出现 MDF、刨花板或适用胶合板线索时，向厂商要板材规格、标签、供应链文件。进口侧核最终分类、适用例外和 Section 13 认证。",
+      "exceptions": "覆盖适用的硬木胶合板、MDF、刨花板和含受规制板材的成品。按所适用的类别核实合规证明、标签、记录和进口认证。成品中的极少量板材例外只涉及特定标签义务，适用的底层板材要求仍须复核。EPA 提供的 HTS 表用于筛查。",
+      "summary": "覆盖适用的硬木胶合板、MDF、刨花板和含受规制板材的成品。按所适用的类别核实合规证明、标签、记录和进口认证。成品中的极少量板材例外只涉及特定标签义务，适用的底层板材要求仍须复核。EPA 提供的 HTS 表用于筛查。",
+      "published_on": null,
+      "effective_from": "2019-03-22",
+      "effective_until": null,
+      "timezone": null,
+      "boundary": null,
+      "version_notes": "相关进口认证要求自 2019-03-22 起实施；部分覆面制品自 2024-03-22 转入相应要求。无统一截止，网页更新日独立保存。",
+      "official_sources": [
+        {
+          "label": "40 CFR Part 770",
+          "url": "https://www.ecfr.gov/current/title-40/chapter-I/subchapter-R/part-770"
+        },
+        {
+          "label": "EPA 进口认证与税号筛查",
+          "url": "https://www.epa.gov/formaldehyde/harmonized-tariff-schedule-codes-may-require-toxic-substances-control-act-tsca-section"
+        },
+        {
+          "label": "EPA 监管对象问答",
+          "url": "https://www.epa.gov/formaldehyde/frequent-questions-regulated-stakeholders-about-implementing-formaldehyde-standards"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "US-10",
+      "title": "加拿大／墨西哥来源货物的 USMCA 优惠",
+      "agency": "USTR / CBP",
+      "jurisdiction": "US",
+      "citation": "USMCA 第 4、5 章及附件 · HTSUS General Note 11",
+      "applicability": "客户主张墨西哥或加拿大木制橱柜符合优惠时，向供应商要生产工序、物料构成与来源、适用的原产认证。进口商或其授权报关代理分别核优惠、其他税费、贸易救济和材料监管。",
+      "exceptions": "USTR、CBP。USMCA 第 4 章、Annex 4-B、第 5 章、Annex 5-A 及 HTSUS General Note 11。",
+      "summary": "在加拿大或墨西哥生产、且达到相应产品原产条件的货物，可由进口侧按规定申报优惠。比较同类家具时，先查档期税则和产品规则，再核发起优惠所需的原产认证。中国制造、仅经墨西哥仓库或港口转运的柜体，发运地证据本身不能支持优惠。",
+      "published_on": null,
+      "effective_from": "2020-07-01",
+      "effective_until": null,
+      "timezone": null,
+      "boundary": null,
+      "version_notes": "协定 2020-07-01 生效，统一截止日期为 null。适用版本按申报日期和当期美国税则确认。",
+      "official_sources": [
+        {
+          "label": "USMCA 原产规则与 Annex 4-B",
+          "url": "https://ustr.gov/sites/default/files/files/agreements/FTA/USMCA/Text/04-Rules-of-Origin.pdf"
+        },
+        {
+          "label": "优惠程序与认证资料",
+          "url": "https://ustr.gov/sites/default/files/files/agreements/FTA/USMCA/Text/05_Origin_Procedures.pdf"
+        },
+        {
+          "label": "CBP USMCA 中心",
+          "url": "https://trade.cbp.gov/usmca/s/"
+        },
+        {
+          "label": "当期税则",
+          "url": "https://hts.usitc.gov/"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    }
+  ],
+  "laws": [
+    {
+      "id": "CN-L01",
+      "title": "报关企业合理审查",
+      "agency": "海关总署",
+      "jurisdiction": "CN",
+      "citation": "报关企业合理审查。海关总署公告 2026 年第 167 号第一、二项，结合《海关法》及申报管理规定核对委托角色、真实性、有效性和完整性。",
+      "summary": "报关企业合理审查。海关总署公告 2026 年第 167 号第一、二项，结合《海关法》及申报管理规定核对委托角色、真实性、有效性和完整性。",
+      "official_sources": [
+        {
+          "label": "湖南政务转载总署公告",
+          "url": "https://www.hunan.gov.cn/zqt/zcsd/202612/t20261202_34116507.html"
+        },
+        {
+          "label": "中国电子口岸文件目录",
+          "url": "https://www.chinaport.gov.cn/policy/document/index.html"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "CN-L02",
+      "title": "海运危险货物核查",
+      "agency": "交通运输部",
+      "jurisdiction": "CN",
+      "citation": "海运危险货物核查。交通运输部令 2024 年第 14 号，结合适用的海上交通安全法及实际运输条件核实托运通知、材料和申报责任。",
+      "summary": "海运危险货物核查。交通运输部令 2024 年第 14 号，结合适用的海上交通安全法及实际运输条件核实托运通知、材料和申报责任。",
+      "official_sources": [
+        {
+          "label": "江苏海事局法规原文",
+          "url": "https://www.js.msa.gov.cn/art/2025/2/5/art_842_1861.html"
+        },
+        {
+          "label": "上海海事局适用条文",
+          "url": "https://www.sh.msa.gov.cn/xxgkml/107806.jhtml"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "CN-L03",
+      "title": "两用物项出口管制质疑与鉴别",
+      "agency": "商务部、海关总署",
+      "jurisdiction": "CN",
+      "citation": "两用物项出口管制质疑与鉴别。商务部、海关总署 2026 年第 52 号公告自发布之日起施行，替代海关总署 2025 年第 123 号公告。核查流程和出运日有效的列管条件。",
+      "summary": "两用物项出口管制质疑与鉴别。商务部、海关总署 2026 年第 52 号公告自发布之日起施行，替代海关总署 2025 年第 123 号公告。核查流程和出运日有效的列管条件。",
+      "official_sources": [
+        {
+          "label": "商务部第 52 号公告",
+          "url": "https://www.mofcom.gov.cn/zfxxgk/fdzdgknr/ztfl/dwmygl/art/2026/art_d94dedaee01b49449307a3923dd0d213.html"
+        },
+        {
+          "label": "两用物项出口管制条例",
+          "url": "https://www.mofcom.gov.cn/zwgk/zcfb/art/2024/art_bf56a4c613eb47af85712117561d609e.html"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    }
+  ],
+  "cases": [
+    {
+      "id": "CN-01",
+      "title": "待核处罚原页",
+      "agency": "义乌海关",
+      "jurisdiction": "CN",
+      "citation": "义乌海关，杭义关缉查字〔2025〕3号，公示 2025-04-28，货代企业",
+      "actor": "货代企业（处罚事实待补原件）",
+      "event_status": "待核处罚原页",
+      "published_on": "2025-04-28",
+      "summary": "核对装柜明细中的独立商品、许可证及申报草稿版本，案件证据不足时仅建议补问。",
+      "internal_record": "官方索引可读到市场采购出口胶带等货物中夹带 1 台全地形车、货值 CNY 14,800。交接稿载 2025-04-09 决定，罚款 CNY 2,000 并没收 1 台车，处罚段本次未能直接复读，罚款、没收及决定日作为待核字段。目的国未知。",
+      "official_sources": [
+        {
+          "label": "义乌政府公示",
+          "url": "https://www.yw.gov.cn/art/2025/4/28/art_1229737091_59526768.html"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "needs_source_doc"
+    },
+    {
+      "id": "CN-02",
+      "title": "行政复议维持",
+      "agency": "上海海事局",
+      "jurisdiction": "CN",
+      "citation": "洋山港海事局海事罚字〔2025〕01102000308-1-1；上海海事局沪海复字〔2025〕004号。受罚者为托运人",
+      "actor": "托运人",
+      "event_status": "行政复议维持",
+      "published_on": "2026-01-22",
+      "summary": "对照实货型号、参数、运输鉴定和承运人告知记录，委托代理关系单独留证。",
+      "internal_record": "原处罚 2025-10-14，2026-01-22 复议维持。实际出运锂电池与电钻合装，实物与鉴定书所载样品不一致。CNY 60,000 行政罚款；《海上交通安全法》第六十三条第一款及第一百零九条第一项。目的国未知。",
+      "official_sources": [
+        {
+          "label": "上海海事局复议决定",
+          "url": "https://www.sh.msa.gov.cn/xxgkml/107806.jhtml"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "CN-03",
+      "title": "已有处罚及准予强制执行",
+      "agency": "洋山港海事局",
+      "jurisdiction": "CN",
+      "citation": "洋山港海事局，沪海事信用告〔2026〕006号为后续告知文号。受罚者为托运人",
+      "actor": "托运人",
+      "event_status": "已有处罚及准予强制执行",
+      "published_on": "2026-10-09",
+      "summary": "订舱确认之外，保存危险货物告知及承运人回执。强制执行与拟失信状态并列存储。",
+      "internal_record": "2025-07-25 查处锂电池海运出口，案涉未向承运人如实通知。2026-09-14 法院准予强制执行，2026-10-09 公告送达拟严重失信评价。原处罚文号、罚款、最终失信处理及目的国未知。",
+      "official_sources": [
+        {
+          "label": "洋山港海事局公告",
+          "url": "https://www.sh.msa.gov.cn/tzgg/107737.jhtml"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "CN-04",
+      "title": "机关案例摘要披露行政处罚",
+      "agency": "中国出口管制信息网",
+      "jurisdiction": "CN",
+      "citation": "中国出口管制信息网案例 1291，2025-02 涉案行为。受罚者为实际出口人；原处罚文号未知",
+      "actor": "实际出口人",
+      "event_status": "机关案例摘要披露行政处罚",
+      "published_on": "2025-02",
+      "summary": "先查材料规格、出运日有效的管制清单、许可证和最终用途。",
+      "internal_record": "以市场采购贸易方式申报出口包装袋等货物，摘要所列事件发现未申报的 20 kg 钨粉并缺许可证，按《出口管制法》第三十四条第一项，披露 CNY 10,000 行政罚款。原决定日未知；文章另述其他出运，本文本票目的国保留未知。",
+      "official_sources": [
+        {
+          "label": "中国出口管制信息网案例 1291",
+          "url": "https://exportcontrol.mofcom.gov.cn/article/hgfw/hgal/202605/1291.html"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "CN-05",
+      "title": "机关案例摘要披露行政处罚",
+      "agency": "北仑海关",
+      "jurisdiction": "CN",
+      "citation": "北仑海关。2025-04 查处，案例 1292；申报出口当事人，未证实是货代",
+      "actor": "申报出口当事人",
+      "event_status": "机关案例摘要披露行政处罚",
+      "published_on": "2025-04",
+      "summary": "用途、规格、图片、产品鉴定和许可需一致；外观或营销品名仅作复核线索。",
+      "internal_record": "申报普通背心时实际包含 702 件经鉴定属军品的战术背心，摘要记载未取得许可证，披露 CNY 10,000 罚款。依据定位《出口管制法》第十九条，处罚决定文号及目的国未知。",
+      "official_sources": [
+        {
+          "label": "中国出口管制信息网案例 1292",
+          "url": "https://exportcontrol.mofcom.gov.cn/article/hgfw/hgal/202605/1292.html"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "CN-06",
+      "title": "发行人披露，待取决定原文",
+      "agency": "海曙海关",
+      "jurisdiction": "CN",
+      "citation": "海曙海关甬曙关罚决字〔2025〕71号，决定 2025-09-28。受罚者为出口企业",
+      "actor": "出口企业",
+      "event_status": "发行人披露，待取决定原文",
+      "published_on": null,
+      "summary": "归类变更后复核监管条件，不沿用上一票报检口径。",
+      "internal_record": "热熔胶粉申报编码与海关认定不同，该票涉及法定出口商品检验而未报检，按发行文件披露，罚款 CNY 3,013、案值 CNY 28,704.40，发行人称已缴。报告可识别受托报关关系，代理有无另案处罚未知。",
+      "official_sources": [
+        {
+          "label": "北交所披露 PDF，第 150 页「行政处罚」",
+          "url": "https://www.bse.cn/disclosure/2026/2026-06-04/1780584015_219042.pdf#page=150"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "needs_source_doc"
+    },
+    {
+      "id": "CN-07",
+      "title": "机关通报已处罚",
+      "agency": "临沂市税务局第一稽查局",
+      "jurisdiction": "CN",
+      "citation": "临沂市税务局第一稽查局，决定 2026-03，发布 2026-09-28。受罚者为出口企业",
+      "actor": "出口企业",
+      "event_status": "机关通报已处罚",
+      "published_on": "2026-09-28",
+      "summary": "对齐商品实物和报关品目，客户提出变更退税品目时由关务及财务复核。",
+      "internal_record": "2022–2024 年虚假填报出口商品品目骗退税。追缴 CNY 8,117,500，按两倍罚款折算 CNY 16,235,000，停止办退税两年。通报时税款已追缴，罚款在追缴，案移送公安。依据《税收征收管理法》第六十六条；决定书号及目的国未知。",
+      "official_sources": [
+        {
+          "label": "税务总局处罚通报",
+          "url": "https://www.chinatax.gov.cn/chinatax/n810219/c102025/c5252648/content.html"
+        },
+        {
+          "label": "案情及依据",
+          "url": "https://www.chinatax.gov.cn/chinatax/n810219/c102025/c5252647/content.html"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "CN-08",
+      "title": "调查线索",
+      "agency": "洋山港海事局",
+      "jurisdiction": "CN",
+      "citation": "洋山港海事局，公开日期 2025-11-25。报道提及托运人、受托货代",
+      "actor": "调查线索所涉主体未定",
+      "event_status": "调查线索",
+      "published_on": "2025-11-25",
+      "summary": "核授权书、签发方及订舱申报主体；调查线索只进人工追踪队列。",
+      "internal_record": "涉两辆新能源汽车，报道称有冒用主体与伪造材料线索，发布时仍在调查。处罚文号、金额、最终责任和目的国未知。",
+      "official_sources": [
+        {
+          "label": "上海海事局转载调查报道",
+          "url": "https://www.sh.msa.gov.cn/mtbd/105716.jhtml"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "investigation_lead"
+    },
+    {
+      "id": "CN-09",
+      "title": "机关案例摘要，待取裁判文书",
+      "agency": "中国出口管制信息网",
+      "jurisdiction": "CN",
+      "citation": "中国出口管制信息网案例 1288，涉案期间 2025-02 至 2025-03。角色为刑事被告",
+      "actor": "刑事被告",
+      "event_status": "机关案例摘要，待取裁判文书",
+      "published_on": null,
+      "summary": "当书面规格出现许可疑点，交出口管制岗位核实，保留实际货物和申报证据。",
+      "internal_record": "摘要记载未经许可将受控货物伪报出口，法院认定为走私国家禁止进出口的货物罪，主犯被判有期徒刑二年、缓刑二年并处罚金。罪名定位《刑法》第一百五十一条第三款；法院名称、案号、罚金、目的国和裁判生效状态未知。",
+      "official_sources": [
+        {
+          "label": "中国出口管制信息网案例 1288",
+          "url": "https://exportcontrol.mofcom.gov.cn/article/hgfw/hgal/202605/1288.html"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "needs_source_doc"
+    },
+    {
+      "id": "CN-10",
+      "title": "机关通报已处罚／刑事公诉",
+      "agency": "深圳市税务局第三稽查局",
+      "jurisdiction": "CN",
+      "citation": "深圳市税务局第三稽查局。2024-12 作出处置，2026-09-28 公布。涉及同一事件下三家外贸企业",
+      "actor": "外贸企业",
+      "event_status": "机关通报已处罚／刑事公诉",
+      "published_on": "2026-09-28",
+      "summary": "核验货物交易与授权链，财务和关务复核可追溯性。行政处理与刑事程序分别记录。",
+      "internal_record": "无真实货物交易的情况下虚假报关等，追缴退税 CNY 22,769,700、同额罚款，停止办退税三年；披露时另有人员已被公诉。金额为通报汇总，单一主体金额和目的国未知。",
+      "official_sources": [
+        {
+          "label": "税务总局深圳通报",
+          "url": "https://www.chinatax.gov.cn/chinatax/n810219/c102025/c5252642/content.html"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    }
+  ],
+  "rules": [
+    {
+      "id": "TP-R01",
+      "version": "kb_v1",
+      "owner": "销售 / 美国进口商",
+      "restricted": "固定含税价",
+      "condition": "美国进口清关或 DDP 询价，IOR、商品细节、价值或原产证据缺失。保留原始报价条款及缺项。",
+      "exceptions": "已有可信的已确认字段便不重复问。佛山提货与中国原产分字段。",
+      "next_step": "销售补资料，进口侧核费用。",
+      "question": {
+        "zh": "请确认美国进口申报主体及制造地，并提供完整产品说明。",
+        "en": "Who will act as the U.S. importer of record, and could you share the manufacturing location and a detailed product description?"
+      },
+      "source_refs": [
+        "US-01",
+        "US-02"
+      ]
+    },
+    {
+      "id": "TP-R02",
+      "version": "kb_v1",
+      "owner": "进口商及其授权报关代理",
+      "restricted": "木柜范围与税费结论",
+      "condition": "美国目的地且有固定安装木柜或结构件证据。保留邮件品名、同票箱单、安装与结构证据，原产未知时提示条件式复核。",
+      "exceptions": "单独五金的书面排除条件已确认后撤相应提醒。只有「家具配件」时先问商品详情。",
+      "next_step": "销售取资料，进口商及其授权报关代理核范围与税费。",
+      "question": {
+        "zh": "请确认是整套橱柜还是独立部件，并提供生产商、出口商和规格。",
+        "en": "Are these complete cabinet sets or individual components? Please share the manufacturer, exporter and product specifications."
+      },
+      "source_refs": [
+        "US-04",
+        "US-05",
+        "US-06"
+      ]
+    },
+    {
+      "id": "TP-R03",
+      "version": "kb_v1",
+      "owner": "供应商 / 美国进口侧",
+      "restricted": "申报及适用性结论",
+      "condition": "美国进口的产品含实木或其他需评估的植物成分，保留实木门板等文字并索取税号和木材来源。",
+      "exceptions": "仅木托盘走 TP-R05；税号、类型及法定例外核实后按实际适用处理。",
+      "next_step": "供应商补资料，进口侧核申报。",
+      "question": {
+        "zh": "请提供门板木材的物种学名和采伐国。",
+        "en": "Could you provide the scientific name and country of harvest for the wood used in the doors?"
+      },
+      "source_refs": [
+        "US-07"
+      ]
+    },
+    {
+      "id": "TP-R04",
+      "version": "kb_v1",
+      "owner": "供应商 / 美国进口侧",
+      "restricted": "材料认证结论",
+      "condition": "美国目的地且商品含 MDF 等受管板材线索，保留材料行。",
+      "exceptions": "只出现包装用木材或已证实板材不在适用范围时退出。",
+      "next_step": "供应商给规格和合规资料，进口侧复核。",
+      "question": {
+        "zh": "请提供 MDF 规格、适用的 TSCA Title VI 标签及合规资料。",
+        "en": "Please send the MDF specifications, applicable TSCA Title VI label and supporting compliance documents."
+      },
+      "source_refs": [
+        "US-09"
+      ]
+    },
+    {
+      "id": "TP-R05",
+      "version": "kb_v1",
+      "owner": "装箱方 / 操作",
+      "restricted": "包装接受承诺",
+      "condition": "美国目的地且有实木包装或疑似实木包装。保留装箱说明或照片。",
+      "exceptions": "经核实仅使用适用例外的加工木材时退出对应实木提醒。钢制货物本身无需触发橱柜规则。",
+      "next_step": "操作核包装。",
+      "question": {
+        "zh": "请确认托盘材质。如为实木，请提供清晰的 ISPM 15 标记照片。",
+        "en": "Please confirm the pallet material and send photos of the ISPM 15 marks if the pallets are made of solid wood."
+      },
+      "source_refs": [
+        "US-08"
+      ]
+    },
+    {
+      "id": "TP-R06",
+      "version": "kb_v1",
+      "owner": "操作 / 美国进口侧",
+      "restricted": "申报完成与船期承诺",
+      "condition": "美国海运且未确认 ISF 责任方、申报资料或装船时间。保留航线和订舱依据。",
+      "exceptions": "空运、非美国或已明确适用豁免时退出。ETD 缺失时保持未知。",
+      "next_step": "操作与美国进口侧核截止时间。",
+      "question": {
+        "zh": "请确认 ISF 申报方和计划装船时间。",
+        "en": "Please confirm who will file the ISF and the scheduled loading time."
+      },
+      "source_refs": [
+        "US-03"
+      ]
+    },
+    {
+      "id": "TP-R07",
+      "version": "kb_v1",
+      "owner": "危险品操作 / 承运人",
+      "restricted": "收运及舱位承诺",
+      "condition": "中国海运出口带电货，实物型号、Wh、鉴定或承运人告知材料缺项或不一致。",
+      "exceptions": "电池明确未随货且有可信证据时撤除关联提醒。空运另交相应危险品岗位。",
+      "next_step": "危险品操作核实分类、文件和承运人接受条件。",
+      "question": {
+        "zh": "请确认随货电池型号、额定 Wh、包装方式及对应的海运鉴定资料。",
+        "en": "Please confirm the battery model, rated watt-hours and packing configuration, and send the matching sea transport assessment."
+      },
+      "source_refs": [
+        "CN-L02",
+        "CN-02",
+        "CN-03"
+      ]
+    },
+    {
+      "id": "TP-R08",
+      "version": "kb_v1",
+      "owner": "出口关务",
+      "restricted": "品名与许可承诺",
+      "condition": "中国出口实货、申报草稿或许可资料之间有新增品项、描述冲突、规格或许可证疑点。引用对照原句。",
+      "exceptions": "单纯描述详略差异记为需澄清，人工已核实纳入同品项且证据完整时撤掉该缺项。",
+      "next_step": "销售补问，出口关务核品名、规格、当期目录及许可证。",
+      "question": {
+        "zh": "请发最终装箱明细和产品规格，确认是否另有单列货物或适用的出口许可。",
+        "en": "Please send the final packing list and specifications, and confirm any separately packed items and applicable export licences."
+      },
+      "source_refs": [
+        "CN-L01",
+        "CN-L03",
+        "CN-01",
+        "CN-04",
+        "CN-05",
+        "CN-06"
+      ]
+    },
+    {
+      "id": "TP-R09",
+      "version": "kb_v1",
+      "owner": "美国进口侧",
+      "restricted": "优惠资格承诺",
+      "condition": "客户主张 USMCA 优惠，或制造地与发运地存疑且涉及加拿大或墨西哥。保留声明和运输路径。",
+      "exceptions": "未主张优惠且只有第三国转运时，不给优惠提示；依证据保留常规原产复核。",
+      "next_step": "进口侧核原产规则。",
+      "question": {
+        "zh": "如申请 USMCA 优惠，请提供生产工序、主要材料来源与原产认证。",
+        "en": "If claiming USMCA preference, please share the production steps, main material origins and certification of origin."
+      },
+      "source_refs": [
+        "US-02",
+        "US-10"
+      ]
+    },
+    {
+      "id": "TP-R10",
+      "version": "ext_v1",
+      "owner": "出口关务",
+      "restricted": "出口主体与代理申报承诺",
+      "condition": "代理关系不清或请求隐去实际出口方",
+      "exceptions": "已声明正常授权代理，仅核验关系",
+      "next_step": "确认委托方、代理方及授权依据",
+      "question": {
+        "zh": "请确认本票实际委托出口方、代理方和授权关系。",
+        "en": "Please confirm the actual export principal, agent and scope of authorization."
+      },
+      "source_refs": [
+        "CN-L01"
+      ]
+    },
+    {
+      "id": "TP-R11",
+      "version": "ext_v1",
+      "owner": "出口关务 / 财务",
+      "restricted": "申报品名、数量与金额承诺",
+      "condition": "同票单据新增品项或同口径金额不一致",
+      "exceptions": "描述详略、单价、含运费差异先核口径",
+      "next_step": "核对最新同票发票、箱单与申报草稿",
+      "question": {
+        "zh": "请提供本票最新箱单、商业发票和申报草稿，确认申报口径。",
+        "en": "Please share the latest packing list, commercial invoice and draft declaration, and confirm the declaration basis."
+      },
+      "source_refs": [
+        "CN-L01",
+        "CN-04"
+      ]
+    },
+    {
+      "id": "TP-R12",
+      "version": "ext_v1",
+      "owner": "出口关务 / 财务 / 管制复核岗位",
+      "restricted": "改报、收款与许可承诺",
+      "condition": "异常申报或收款要求、敏感材料与用途线索",
+      "exceptions": "否定、引用与更正不视同请求，授权代收核关系",
+      "next_step": "请相应岗位核对本票证据与授权",
+      "question": {
+        "zh": "请确认据实申报所需的真实主体、货物明细及商业发票。",
+        "en": "Please confirm the actual parties, goods and commercial invoice for an accurate declaration."
+      },
+      "source_refs": [
+        "CN-L01",
+        "CN-L03",
+        "CN-07",
+        "CN-10"
+      ]
+    }
+  ]
+}

@@ -38,6 +38,23 @@
 .editor > button { justify-self: end; }
 .samplePicker { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); max-width: 64%; }
 .samplePicker span { flex: none; }
+.complianceBar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: var(--glass); border: 1px solid var(--edge); border-radius: 8px; }
+.complianceBar .badgeRow { margin: 0; }
+.complianceToggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-width: 0; color: var(--navy); cursor: pointer;
+}
+.complianceToggleCopy { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; min-width: 0; }
+.complianceToggleCopy strong { font-size: 14px; }
+.complianceToggleCopy small { color: var(--muted); font-weight: 400; font-size: 12px; }
+.complianceToggle input {
+  appearance: none; flex: none; display: inline-grid; align-items: center; width: 38px; height: 22px;
+  padding: 2px; border: 1px solid #6f879a; border-radius: 999px; background: #778a99; cursor: pointer;
+}
+.complianceToggle input::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: white; }
+.complianceToggle input:checked { background: var(--accent); border-color: var(--accent); }
+.complianceToggle input:checked::before { justify-self: end; }
+.complianceToggle input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .editor select { border: 1px solid #aac3d6; border-radius: 4px; min-height: 38px; padding: 5px 8px; background: #edf5fa; color: var(--navy); }
 .samplePicker select { color: var(--accent); font-size: 13px; text-overflow: ellipsis; }
 .inquiryActions, .diagnosisHeading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
@@ -139,11 +156,12 @@
 .internal h4 { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-weight: 700; }
 .checks { list-style: disc; padding-left: 18px; color: var(--muted); }
 @media (min-width: 741px) {
-  .diagnosis { grid-area: 1 / 1; }
-  .risks { grid-area: 1 / 2 / 2 / -1; }
+  .complianceBar { grid-row: 1; }
+  .diagnosis { grid-area: 2 / 1; }
+  .risks { grid-area: 2 / 2 / 3 / -1; }
 }
 @media (min-width: 1101px) {
-  .grid:has(> .diagnosis) > :is(.stack, .rail) { height: clamp(430px, 100dvh - 470px, 740px); }
+  .grid:has(> .diagnosis) > :is(.stack, .rail) { height: clamp(430px, 100dvh - 524px, 740px); }
 }
 @media (max-width: 1100px) {
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -152,6 +170,9 @@
 }
 @media (max-width: 740px) {
   .grid, .draftColumns { grid-template-columns: minmax(0, 1fr); }
+  .complianceToggle { width: 100%; }
+  .complianceBar .badgeRow { width: 100%; }
+  .complianceBar button { flex: 1; }
   .diagnosis, .risks { max-height: none; }
   .diagnosisHeading:first-child { justify-content: flex-start; gap: 12px; }
   .stack:has(.reader) { height: clamp(338px, 100svh - 280px, 650px); }
@@ -165,6 +186,10 @@
   .preview { flex-basis: 100%; }
   .samplePicker span { display: none; }
   .draftHeading > button { width: 100%; }
+}
+@media (max-width: 640px) {
+  .complianceBar { padding-right: 60px; }
+  .complianceToggleCopy small { display: none; }
 }
 @media (max-width: 385px) {
   .reader .foot button { padding-inline: 5px; }
