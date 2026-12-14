@@ -493,13 +493,31 @@ test("local rules supplement only explicit mode-appropriate route codes with ori
 
 test("hub has seven valid aggregate cards and unique ids", () => {
   const cards = KnowledgeCardSchema.array().parse(JSON.parse(readFileSync("data/cards.json", "utf8")));
-  assert.equal(cards.length, 29);
-  assert.equal(new Set(cards.map(({ id }) => id)).size, 29);
+  assert.equal(cards.length, 54);
+  assert.equal(new Set(cards.map(({ id }) => id)).size, cards.length);
   assert.deepEqual(cards.filter(({ id }) => id.startsWith("kb-")).map(({ id }) => id), [
     "kb-ocean-carriers-top20", "kb-airlines-cargo-40", "kb-airports-cn-us-eu", "kb-airports-asia-me-global",
     "kb-seaports-global-clusters", "kb-incoterms-2020-matrix", "kb-incoterms-nonstandard-fees",
   ]);
   assert.ok(cards.filter(({ id }) => id.startsWith("kb-")).every(({ content }) => content.includes("\n\n")));
+});
+
+test("compliance cards keep legal references and settlement examples separate from live inquiries", () => {
+  const cards = KnowledgeCardSchema.array().parse(JSON.parse(readFileSync("data/cards.json", "utf8")));
+  const added = cards.filter(c => c.id.startsWith("trade-"));
+  assert.equal(added.length, 25);
+  assert.equal(cards.filter(c => c.tags.includes("出海合规")).length, 26);
+  assert.ok(added.every(c => c.source_type === "system" && c.official_url?.startsWith("https://") && c.content.length <= 360));
+  const cases = added.filter(c => c.id.startsWith("trade-case-"));
+  assert.equal(cases.length, 3);
+  assert.ok(cases.every(c => new URL(c.official_url!).hostname === "ofac.treasury.gov" && c.content.includes("和解")));
+  assert.match(retrieveKnowledgeContext("美国 DDP 到门，没有进口商"), /谁担任 IOR/);
+  assert.match(retrieveKnowledgeContext("欧盟 ICS2 申报 MRN"), /拿到 MRN/);
+  assert.match(retrieveKnowledgeContext("中国出口磁性材料"), /磁性材料要办出口许可/);
+  assert.doesNotMatch(retrieveKnowledgeContext("DDP to Hamburg, Germany"), /谁担任 IOR|先问哪几句/);
+  assert.doesNotMatch(retrieveKnowledgeContext("美国海运共用集装箱，最低报价？"), /低报货值|进口商抬头|美国进口估价/);
+  assert.match(retrieveKnowledgeContext("USA - please declare a lower value"), /低报货值/);
+  assert.doesNotMatch(retrieveKnowledgeContext("美国 OFAC Pegasus Fracht Key Holding 急单"), /175,015|1,610,775|608,825/);
 });
 
 test("all 15 formal samples produce grounded evidence and matching draft questions", () => {

@@ -147,12 +147,12 @@ export function KnowledgeGallery({ tools, cards, initialCard, anchors }: {
         {!!card.review_details?.topics.length && <p className="muted">{card.review_details.topics.join(" · ")}</p>}
       </details>
       <div className={shared.knowledgeLinks}>
-        <Button size="sm" variant="secondary" onClick={() => {
+        {(!card.tags.includes("出海合规") || anchors.some(anchor => anchor.card_id === card.id)) && <Button size="sm" variant="secondary" onClick={() => {
           setOpen(card.id);
           setExperience(anchors.find(anchor => anchor.card_id === card.id)
             ?? anchors.find(anchor => anchor.id === (card.tags.includes("海运") || card.tags.includes("ocean") ? "ocean-cutoff-vgm-si-cy" : "terminals")));
           requestAnimationFrame(() => document.getElementById("card-experience")?.scrollIntoView({ block: "nearest" }));
-        }}>看前辈经验</Button>
+        }}>看前辈经验</Button>}
         <CardSources card={card} />
       </div>
     </>;

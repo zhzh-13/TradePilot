@@ -25,6 +25,31 @@ const usAnchorIds = new Set([
   "isf-10-plus-2", "fcc-wireless", "section-301-hts", "la-lb-free-dd",
   "ams-manifest-24h", "pierpass-tmf-chassis-split", "us-customs-exam-cet-vacis",
 ]);
+// Explicit topic signals only. Historical settlements belong in the hub, never in a live quote.
+const complianceSignals: Record<string, RegExp> = {
+  "trade-cn-duty": /出口管制法|货代责任|明知违法/,
+  "trade-cn-dual": /两用物项|稀土|磁性材料|\b(?:dual[- ]use|magnetic materials?)\b/i,
+  "trade-cn-hs": /出口管制|管制清单|管制编码/,
+  "trade-cn-description": /模糊品名|品名不详|如实申报/,
+  "trade-cn-end-use": /最终用户|最终用途|\bend[- ]us(?:e|ers?)\b/i,
+  "trade-cn-aeo": /\bAEO\b|海关认证/i,
+  "trade-us-ior": /\b(?:DDP|IOR|FBA|importer)\b|进口主体|进口商/i,
+  "trade-us-shared": /(?:共用|借用)\s*(?:IOR|进口商|抬头)|挂靠清关|shared IOR/i,
+  "trade-us-ofac": /\b(?:OFAC|SDN)\b|制裁名单/i,
+  "trade-us-uflpa": /\bUFLPA\b|强迫劳动|供应链溯源/i,
+  "trade-us-value": /海关估价|低报(?!价)|customs valu(?:e|ation)|undervalue/i,
+  "trade-eu-ics2": /\bICS2\b|入境摘要/i,
+  "trade-eu-mrn": /\b(?:MRN|EORI|ENS|DNL)\b/i,
+  "trade-eu-ens": /欧线货描|欧盟货描|ENS\s*(?:更正|修改)/i,
+  "trade-eu-cbam": /\bCBAM\b|碳边境|碳关税/i,
+  "trade-eu-data": /\bGDPR\b|欧盟个人信息/i,
+  "trade-risk-ddp": /双清包税|包税到门|\bDDP\b/i,
+  "trade-risk-export": /买单出口|借用出口/,
+  "trade-risk-low": /低报(?:货值|金额|价格)|少报货值|declare (?:a )?lower (?:customs )?value|undervalue/i,
+  "trade-risk-vague": /隐瞒品名|只写普货|拒绝提供品名/,
+  "trade-risk-borrow": /借用抬头|共用进口商|use your importer/i,
+  "trade-risk-later": /先出货.{0,5}补证|出口许可|export licen[cs]e/i,
+};
 const coreInquiryIds = new Set([
   "inquiry-extraction-anti-pitfalls", "inquiry-reply-golden-checklist",
 ]);
@@ -141,6 +166,11 @@ export function retrieveKnowledgeContext(queryText: string, customCards: RagKnow
 
   const scored = [...byId.values()].map((card) => {
     if (!isUsLane && usAnchorIds.has(card.id)) return { card, score: 0 };
+    if (card.id.startsWith("trade-") && !customIds.has(card.id)) {
+      const needsUs = card.id.startsWith("trade-us-") || ["trade-risk-ddp", "trade-risk-borrow", "trade-risk-low"].includes(card.id);
+      if ((needsUs && !isUsLane) || !complianceSignals[card.id]?.test(normalized)) return { card, score: 0 };
+      return { card, score: 18 };
+    }
     let score = coreInquiryIds.has(card.id) ? 4 : customIds.has(card.id) ? 3 : 0;
     const titleLower = card.title.toLowerCase();
     const tagsLower = card.tags.map((tag) => tag.toLowerCase());

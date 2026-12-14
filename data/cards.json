@@ -136,13 +136,14 @@
   {
     "id": "section-301-hts",
     "title": "Section 301 与 HTS 核验",
-    "summary": "用完整美国 HTSUS 税号、原产地和进口日期核对附加税。",
-    "content": "HS6 仅用于初筛。先让进口方或报关行按功能、用途确认美国 10 位 HTSUS 统计税号，再按货物原产地、申报日期核对 Chapter 99 对应 9903.88 等条目、适用税率及排除范围。将基本关税、Section 301 附加税及其他适用税费分列，货代的运费报价使用已确认的税费口径。",
+    "summary": "用完整美国 HTSUS 税号、原产地和进口日期核对附加税，含税报价注明待核项。",
+    "content": "HS6 仅用于初筛。先让进口方或报关行按功能、用途确认美国 10 位 HTSUS 统计税号，再按货物原产地、申报日期核对 Chapter 99 对应 9903.88 等条目、适用税率及排除范围。将基本关税、Section 301 附加税及其他适用税费分列，货代的运费报价使用已确认的税费口径。\n\n客户询问 DDP 总价时，先列物流费，另列待确认税费，记录税则查询日期和报价有效期。预计进口日变更或排除安排到期时，重新核价。",
     "tags": [
       "美国关税",
       "Section 301",
       "HTSUS",
-      "Chapter 99"
+      "Chapter 99",
+      "出海合规"
     ],
     "source_type": "system",
     "official_url": "https://hts.usitc.gov/",
@@ -430,6 +431,416 @@
     ],
     "source_type": "system",
     "official_url": "https://iccwbo.org/business-solutions/incoterms-rules/incoterms-2020/",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-cn-duty",
+    "title": "货主违法，货代也会担责吗？",
+    "summary": "客户说“出了事我负责”，仍要核实许可和委托范围。",
+    "content": "《出口管制法》第三十六条规定，明知出口经营者从事出口管制违法行为仍提供货运、代理等服务，可能被警告、责令停止违法行为、没收违法所得并处罚款。\n\n客户要求绕过许可时，暂停相关安排，保存原始邮件、委托记录及已收证件，交合规负责人复核。区分资料暂缺与已知违法。",
+    "tags": [
+      "中国出口",
+      "出口管制法",
+      "货代责任",
+      "明知",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://dltb.mofcom.gov.cn/zcfg/art/2023/art_909d9f5e7f024b9ab158b71fba2f06cb.html",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-cn-dual",
+    "title": "磁性材料要办出口许可吗？",
+    "summary": "先弄清材料、规格与用途，品名本身不能决定是否受控。",
+    "content": "收到“magnetic materials”时，索取准确品名、型号、成分检测报告、技术说明及最终用户资料。由出口方对照出运时适用的管制清单、临时管制和许可要求。\n\n空运磁检解决运输条件问题，不能替代出口管制审查。《两用物项出口管制条例》第三十六条要求相关服务经营者发现涉嫌违法行为时及时向国务院商务主管部门报告。\n\n英文参考\nPlease share the material composition, specifications, end use and end user for review.",
+    "tags": [
+      "中国出口",
+      "两用物项",
+      "磁性材料",
+      "稀土",
+      "magnetic materials",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://www.mofcom.gov.cn/zwgk/zcfb/art/2024/art_bf56a4c613eb47af85712117561d609e.html",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-cn-hs",
+    "title": "HS 编码正确，还要查出口管制吗？",
+    "summary": "归类和出口许可分别核验，同一编码下的型号也可能不同。",
+    "content": "客户只给 HS CODE 时，先核对货物名称、材质和功能，再请出口方提供具体型号、技术参数、用途及最终用户。\n\n按《出口管制法》第十二条核查清单、临时管制及法定风险情形。旧票编码或以往放行记录不能代替本票许可判断。",
+    "tags": [
+      "中国出口",
+      "HS 编码",
+      "出口管制",
+      "技术参数",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://dltb.mofcom.gov.cn/zcfg/art/2023/art_909d9f5e7f024b9ab158b71fba2f06cb.html",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-cn-description",
+    "title": "“配件”能直接用作申报品名吗？",
+    "summary": "询盘可以简写，正式申报前须核实货物实际内容。",
+    "content": "《海关法》第二十四条要求进出口货物收发货人如实申报。看到 Accessories、Samples 或 General Cargo，先问是什么产品、用于何处、材质及具体型号。\n\n逐项核对发票、装箱单和申报草稿。样品还需确认用途与价值依据。信息暂缺时记录待补项，不推断客户瞒报。\n\n英文参考\nWhat exactly are the parts, what are they made of and what are they used for?",
+    "tags": [
+      "中国出口",
+      "模糊品名",
+      "如实申报",
+      "General Cargo",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://online.customs.gov.cn/static/pages/guides/000629002001/%E2%80%9C%E8%B4%A7%E7%89%A9%E7%94%B3%E6%8A%A5%E2%80%9D%E6%94%BF%E5%8A%A1%E6%9C%8D%E5%8A%A1%E4%BA%8B%E9%A1%B9%E5%8A%9E%E4%BA%8B%E6%8C%87%E5%8D%97.pdf#page=1",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-cn-end-use",
+    "title": "收货人就是最终用户吗？",
+    "summary": "贸易商、仓库和实际使用单位可能是不同主体。",
+    "content": "涉及管制物项时，按《出口管制法》第十五、十六条核实最终用户和最终用途证明。分别记录出口商、境外收货人、实际使用单位及使用地点。\n\n如客户变更使用单位、用途或提出转交第三方，先核对原许可、承诺及主管部门要求，再决定能否继续安排。\n\n英文参考\nWho will ultimately use the goods, where and for what purpose?",
+    "tags": [
+      "中国出口",
+      "最终用户",
+      "最终用途",
+      "end user",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://dltb.mofcom.gov.cn/zcfg/art/2023/art_909d9f5e7f024b9ab158b71fba2f06cb.html",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-cn-aeo",
+    "title": "AEO 认证能代替单票审核吗？",
+    "summary": "企业信用和本票的申报、许可是不同层面的事项。",
+    "content": "AEO 指经认证的经营者。核对客户提供的认证主体与实际委托主体，明确认证适用范围。客户集团内其他企业是否适用需另核。\n\n按单留存申报资料版本、复核人、授权文件及异常处理记录。具体便利措施以海关规则为准，报价时不承诺免查验。",
+    "tags": [
+      "中国出口",
+      "AEO",
+      "企业信用",
+      "内控",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://online.customs.gov.cn/static/pages/guides/000729009000/000729009000.html",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-us-ior",
+    "title": "美国 DDP 到门，谁担任 IOR？",
+    "summary": "先确认进口责任主体，再确认授权、税费与报价范围。",
+    "content": "IOR 是记录进口商。按美国法 19 USC §1484，通常进口业务中应由有资格的主体办理，并对申报尽合理注意义务。DDP、美国仓库地址或指定报关行都不能单独确定 IOR。\n\n索取进口主体法定名称、指定美国报关行和授权安排。资料未齐时可分列运输估价，注明税费待核。\n\n英文参考\nWho will act as the Importer of Record, and which US customs broker has been appointed?",
+    "tags": [
+      "美线合规",
+      "IOR",
+      "Importer of Record",
+      "DDP",
+      "FBA",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://uscode.house.gov/us/usc/t19/s1484/",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-us-shared",
+    "title": "能借用其他客户的进口商抬头吗？",
+    "summary": "核实第三方资格和授权，防止未经许可共用进口身份。",
+    "content": "客户没有美国公司时，先让进口侧说明由谁作为 IOR、依据何种交易关系申报、谁授权报关行，以及谁保存记录并处理补税。\n\n请美国报关行核对资格与授权。无法说明主体关系时暂缓确认清关安排。不能仅凭存在第三方就认定违规。",
+    "tags": [
+      "美线合规",
+      "共用 IOR",
+      "挂靠清关",
+      "第三方进口",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://uscode.house.gov/us/usc/t19/s1484/",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-us-ofac",
+    "title": "OFAC 名单近似命中，怎么核实？",
+    "summary": "名称相似需要复核，搜不到全称也不能独立证明安全。",
+    "content": "先确认本票是否涉及美国制裁管辖。按交易情况核对供应商、收发货人、代理、承运人及相关所有权信息。比对法定名称、曾用名、地址、电话等标识。\n\nOFAC 名单工具支持模糊匹配。记录查询日期、匹配项和排除依据，疑似命中交专业人员复核。阅读本卡不会自动执行实时查询。",
+    "tags": [
+      "美线合规",
+      "OFAC",
+      "SDN",
+      "制裁名单",
+      "主体筛查",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://ofac.treasury.gov/sanctions-list-service",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-us-uflpa",
+    "title": "UFLPA 溯源为什么要追到原材料？",
+    "summary": "成品生产地点无法单独证明上游材料来源。",
+    "content": "美国《维吾尔强迫劳动预防法》对全部或部分在新疆开采、生产或制造，或由相关清单实体生产的货物适用可反驳推定。由美国进口方核实本票适用情况。\n\n建议按批次串联供应商、采购合同、发票、生产记录及运输凭证。发现断点请工厂补证，具体要求和期限按海关通知处理。\n\n英文参考\nCan you trace this batch to the raw material suppliers and provide supporting records?",
+    "tags": [
+      "美线合规",
+      "UFLPA",
+      "强迫劳动",
+      "供应链溯源",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://www.help.cbp.gov/s/article/Article1842",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-us-value",
+    "title": "美国进口估价只看发票金额吗？",
+    "summary": "先辨别交易与费用构成，再由进口侧核定申报价值。",
+    "content": "按 19 USC §1401a，使用成交价格法需要满足相应条件并核对法定调整项目。遇到折扣、样品、关联交易或发票与付款不一致时，索取合同、付款凭证和费用明细。\n\n分别列出货款、运保费和其他收费，交进口方与美国报关行确认估价方法。不要把客户希望节省的税额倒推为申报价格。",
+    "tags": [
+      "美线合规",
+      "海关估价",
+      "商业发票",
+      "customs valuation",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://uscode.house.gov/us/usc/t19/s1401a/",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-eu-ics2",
+    "title": "货过欧盟，谁提交 ICS2 数据？",
+    "summary": "先核对路线、运输方式和主分单层级，再约定申报分工。",
+    "content": "ICS2 是欧盟进口控制系统。货物入境或过境时，请承运人确认适用的入境摘要申报（ENS）要求，核对首个入境点、航次或航班及实际收发货人。\n\n如采用多方申报，列明主单和分单各由谁提交、如何关联、各自截点及回执接收人。不要把某一家船司的截单要求套用到所有运输方式。\n\n英文参考\nWho will file the master and house-level ENS data, and what are the applicable cutoffs?",
+    "tags": [
+      "欧洲合规",
+      "欧盟",
+      "ICS2",
+      "入境摘要申报",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://taxation-customs.ec.europa.eu/customs/customs-security/import-control-system-2_en",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-eu-mrn",
+    "title": "拿到 MRN 就可以装货了吗？",
+    "summary": "ENS 是申报，MRN 是编号，还需核对后续风险指令。",
+    "content": "在欧盟 ICS2 场景，ENS 登记后产生 MRN（Master Reference Number）。EORI 用于识别经营者，不能替代该票的申报编号。\n\n核对编号对应哪份申报、是否需要补料及承运人状态。如收到 DNL（禁止装载）指令，暂停装载并按主管机关要求处理。仅凭 MRN 不承诺放行。",
+    "tags": [
+      "欧洲合规",
+      "ENS",
+      "MRN",
+      "EORI",
+      "DNL",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://taxation-customs.ec.europa.eu/document/download/6de1b48a-4efe-444a-8c48-f3595f2a60c9_en?filename=import_faq_en.pdf#page=40",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-eu-ens",
+    "title": "欧线发票与提单货描不同怎么办？",
+    "summary": "先查清差异，再决定补料或更正。",
+    "content": "例：发票写“铝型材”，分单只写“配件”。请货主确认具体商品、用途及材料，逐行核对件数、编码、收发货人地址及适用的识别号码。\n\n通知负责该层数据的申报人，核实更正状态，保留新旧资料及回执。数据退回、补料请求和禁止装载要分别记录，不能混作同一结果。",
+    "tags": [
+      "欧洲合规",
+      "货描",
+      "分单",
+      "ENS 更正",
+      "ICS2",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://taxation-customs.ec.europa.eu/customs/customs-security/import-control-system-2_en",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-eu-cbam",
+    "title": "铝型材到汉堡，能直接报含碳成本价吗？",
+    "summary": "CBAM 按商品范围和适用条件核查，不能只看材质。",
+    "content": "欧盟碳边境调节机制涉及特定钢铁、铝、水泥、化肥、电力和氢产品。向进口方确认欧盟 CN 编码、原产地、适用豁免及申报安排。\n\n若本票涉及 CBAM，请生产企业配合提供排放数据。另列测算依据、承担方及待确认项，避免使用固定每吨成本承诺全包价。\n\n英文参考\nPlease confirm the EU CN code and who will handle any applicable CBAM reporting.",
+    "tags": [
+      "欧洲合规",
+      "CBAM",
+      "碳边境调节机制",
+      "铝型材",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://taxation-customs.ec.europa.eu/carbon-border-adjustment-mechanism_en",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-eu-data",
+    "title": "客户邮件能直接上传外部 AI 吗？",
+    "summary": "先核对数据来源、处理目的和使用权限。",
+    "content": "处理欧洲联系人资料时，先判断 GDPR 是否适用。若适用，核实处理依据、目的及必要范围，涉及跨境传输时另核传输条件。公开可见的联系方式也需要审慎使用。\n\n向外部服务提供询盘前，核对企业授权和服务条款，去除无关姓名、电话、地址和合同信息。不能确认授权时，先用脱敏示例。",
+    "tags": [
+      "欧洲合规",
+      "GDPR",
+      "数据合规",
+      "个人信息",
+      "脱敏",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-risk-ddp",
+    "title": "客户要求双清包税，先问哪几句？",
+    "summary": "拆开运输、清关和税费，先确定各方承诺。",
+    "content": "美线示例：客户要求 DDP 到海外仓。请确认实际进口商、指定报关行、商品归类、原产地、货值和税费承担方。仓库收货并不自动等于承担进口责任。\n\n报价分列已知运费和待核税费，写明查验、仓租等是否包含。双清包税是复核线索，需结合真实申报和授权判断。\n\n英文参考\nPlease confirm the importer, customs broker and which charges you expect the door rate to cover.",
+    "tags": [
+      "业务风险",
+      "双清包税",
+      "包税到门",
+      "DDP",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://uscode.house.gov/us/usc/t19/s1484/",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-risk-export",
+    "title": "客户提出买单出口，如何接话？",
+    "summary": "先确认真实出口主体和代理授权。",
+    "content": "请客户解释合同、发票、收款及出口申报主体之间的关系，索取委托协议与真实货物清单。区分有依据的代理出口和借用无关主体申报。\n\n对无法说明的抬头或要求填写虚假信息的安排，暂停办理，转关务及财务复核。保留原始请求和处理意见。\n\n英文参考\nPlease identify the actual exporter and provide the export agency agreement, if applicable.",
+    "tags": [
+      "业务风险",
+      "买单出口",
+      "出口代理",
+      "委托关系",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://online.customs.gov.cn/static/pages/guides/000629002001/%E2%80%9C%E8%B4%A7%E7%89%A9%E7%94%B3%E6%8A%A5%E2%80%9D%E6%94%BF%E5%8A%A1%E6%9C%8D%E5%8A%A1%E4%BA%8B%E9%A1%B9%E5%8A%9E%E4%BA%8B%E6%8C%87%E5%8D%97.pdf#page=1",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-risk-low",
+    "title": "客户要求低报货值，如何回复？",
+    "summary": "遇到明确低报要求，拒绝制作虚假申报资料。",
+    "content": "客户明确要求为少缴税而将真实成交额改成更低金额时，保留原始沟通，不按该要求出具申报文件。若差额来自折扣或更正，应核实凭证后再判断。\n\n要求提供真实发票、合同与付款依据，交进口侧复核。以下英文仅用于已经明确要求虚假申报的情况。\n\n英文参考\nWe cannot support a false declaration. Please send the genuine invoice and supporting transaction records.",
+    "tags": [
+      "业务风险",
+      "低报货值",
+      "低报",
+      "虚假发票",
+      "declare a lower value",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://uscode.house.gov/us/usc/t19/s1401a/",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-risk-vague",
+    "title": "只写普货，客户不肯补品名怎么办？",
+    "summary": "资料暂缺先补问，明确要求隐瞒时升级复核。",
+    "content": "询盘只写“普货”时，先问具体品名、材质、型号、用途和装箱明细。用产品说明或照片辅助核对，不凭图片直接确定归类。\n\n客户拒绝提供必要资料时，不确认按普货承运。若要求用无关品名申报，保存原文并交关务复核。\n\n英文参考\nPlease provide an itemized packing list and the actual product descriptions before we confirm acceptance.",
+    "tags": [
+      "业务风险",
+      "普货",
+      "隐瞒品名",
+      "General Cargo",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://online.customs.gov.cn/static/pages/guides/000629002001/%E2%80%9C%E8%B4%A7%E7%89%A9%E7%94%B3%E6%8A%A5%E2%80%9D%E6%94%BF%E5%8A%A1%E6%9C%8D%E5%8A%A1%E4%BA%8B%E9%A1%B9%E5%8A%9E%E4%BA%8B%E6%8C%87%E5%8D%97.pdf#page=1",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-risk-borrow",
+    "title": "“用你们的进口商就行”怎么回复？",
+    "summary": "先问谁授权、谁担责，再谈美国进口安排。",
+    "content": "客户说“Can we use your importer?”时，记录实际卖家、收货人、拟任进口商和委托关系。不要转用其他客户的编号或披露其资料。\n\n可先评估提货和运输部分。进口侧确认资格、授权和税费责任之前，将清关与含税总价标为待核。\n\n英文参考\nPlease identify the proposed importer and explain their role and authorization for this shipment.",
+    "tags": [
+      "业务风险",
+      "借用抬头",
+      "共用进口商",
+      "use your importer",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://uscode.house.gov/us/usc/t19/s1484/",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-risk-later",
+    "title": "急单能先出货再补证吗？",
+    "summary": "把可补的商业资料与出运前必需的许可分开。",
+    "content": "请客户列出缺少的文件、签发机关、预计取得日期和适用货物。明确哪些影响报价、交运、出口许可或进口申报。\n\n出运所需许可未核实前，暂缓相关操作。涉及涉嫌两用物项出口管制违法行为的，按条例第三十六条及时向国务院商务主管部门报告。\n\n英文参考\nWhich documents are pending, and when will the required permits be available?",
+    "tags": [
+      "业务风险",
+      "先出货后补证",
+      "出口许可",
+      "急单",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://www.mofcom.gov.cn/zwgk/zcfb/art/2024/art_bf56a4c613eb47af85712117561d609e.html",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-case-pegasus",
+    "title": "Pegasus｜供应商改名后，为什么筛查漏了？",
+    "summary": "设备货值 5,950 美元，OFAC 公布和解金额 175,015 美元。",
+    "content": "案件经过：美国物流企业协助采购和运输设备。供应商被列入 SDN 名单后改名，电话和邮箱仍有关联。企业较晚才用新名称筛查，未及时识别。\n\n处理结果：OFAC 公告亦涉及未及时、完整回应行政传票。和解金额不能当作按货值计算的罚款标准。复盘时对照供应商曾用名、电话及邮箱，保留首次核验时间。",
+    "tags": [
+      "执法案例",
+      "OFAC",
+      "和解",
+      "供应商改名",
+      "Pegasus",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://ofac.treasury.gov/media/937206/download?inline=",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-case-fracht",
+    "title": "Fracht｜紧急包机，何时核对承运方？",
+    "summary": "一票汽车零部件急运暴露出尽职调查缺口。",
+    "content": "案件经过：客户要求将零件从墨西哥紧急运至阿根廷。物流企业在包机安排中未充分核查交易对手及相关运输安排。\n\n处理结果：2025 年 9 月，OFAC 公布 1,610,775 美元和解，涉及委内瑞拉、伊朗等制裁项目的潜在民事责任。复盘时检查签约前由谁核实实际承运方，改配后谁复查。",
+    "tags": [
+      "执法案例",
+      "OFAC",
+      "和解",
+      "紧急包机",
+      "Fracht",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://ofac.treasury.gov/system/files/2025-09/20250903_fracht_settlement.pdf",
+    "zhihu_url": null
+  },
+  {
+    "id": "trade-case-key",
+    "title": "Key Holding｜海外子公司的业务由谁复核？",
+    "summary": "境外团队承接运输，集团仍要核实制裁适用范围。",
+    "content": "案件经过：哥伦比亚子公司管理运往古巴的货运物流。美国 OFAC 公告涉及 36 项涉嫌违反古巴制裁规定的行为。\n\n处理结果：2025 年 7 月，Key Holding 就潜在民事责任达成 608,825 美元和解。复盘时梳理集团、境外代理与实际目的地的关系，请专业人员判断管辖范围。不能推定所有母公司自动担责。",
+    "tags": [
+      "执法案例",
+      "OFAC",
+      "和解",
+      "海外子公司",
+      "Key Holding",
+      "出海合规"
+    ],
+    "source_type": "system",
+    "official_url": "https://ofac.treasury.gov/recent-actions/20250702",
     "zhihu_url": null
   }
 ]

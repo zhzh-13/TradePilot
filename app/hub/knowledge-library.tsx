@@ -33,7 +33,11 @@ export function CardExperience({ anchor }: { anchor: ZhihuAnchor }) {
     }} />;
 }
 
-const groupIcons = { 询盘与条款: MessageSquareText, 商务与报价: ReceiptText, 海运与履约: Ship, 空运操作: Plane, 美线合规: ShieldCheck, 港航代码速查: Globe };
+const groupIcons: Record<keyof typeof cardGroups, typeof BookOpen> = {
+  询盘与条款: MessageSquareText, 商务与报价: ReceiptText, 海运与履约: Ship, 空运操作: Plane,
+  美线合规: ShieldCheck, 中国出口: ShieldCheck, 欧洲合规: Globe, 业务风险: ListTree,
+  执法案例: BookOpen, 港航代码速查: Globe,
+};
 
 export function KnowledgeLibrary({ cards, anchors, initialCard, searching }: {
   cards: KnowledgeCard[];
@@ -99,7 +103,8 @@ export function KnowledgeLibrary({ cards, anchors, initialCard, searching }: {
           {card.review_details?.english && <blockquote lang="en">{card.review_details.english}</blockquote>}
           {!!card.review_details?.topics.length && <p className="muted">{card.review_details.topics.join(" · ")}</p>}
         </section>
-        <div><h4>前辈怎么说</h4><Link className="inline-action" href="/desk#topics">话题索引 <ArrowUpRight size={14} /></Link></div>
+        {card.tags.includes("出海合规") && <p className="muted">供询盘初筛与培训使用。请按实际交易和出运日期核查官方规则，名单及许可需另行核实。</p>}
+        {related.length > 0 && <div><h4>前辈怎么说</h4><Link className="inline-action" href="/desk#topics">话题索引 <ArrowUpRight size={14} /></Link></div>}
         {related.map(anchor => <button key={anchor.id} onClick={() => setTopic(anchor)}>
           {topicTitle(anchor)}<ChevronRight size={15} />
         </button>)}
