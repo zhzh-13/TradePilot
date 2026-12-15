@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { cards, inquiries, products } from "@/lib/seed-data";
 import { WorkspaceTour } from "@/components/workspace-tour";
 
-export function WorkspaceHeading({ title, children }: { english?: string; title: string; children?: ReactNode }) {
+export function WorkspaceHeading({ title, children, showTour = true }: { english?: string; title: string; children?: ReactNode; showTour?: boolean }) {
   const stats = [
     { label: "样例询盘", value: inquiries.length, href: "/desk" },
     { label: "航线产品", value: products.length, href: "/hub?view=routes" },
@@ -11,7 +11,7 @@ export function WorkspaceHeading({ title, children }: { english?: string; title:
   ];
   return <header className="page-heading workspace-heading" data-compact={!children || undefined}>
     <div>
-      <h1>{title}</h1>{children}<WorkspaceTour />
+      <h1>{title}</h1>{children}{showTour && <WorkspaceTour />}
     </div>
     <nav aria-label="工作台数据" className="workspace-stats">{stats.map(({ href, label, value }) =>
       <Link key={label} href={href}><b>{String(value).padStart(2, "0")}</b><small>{label}</small></Link>)}</nav>
