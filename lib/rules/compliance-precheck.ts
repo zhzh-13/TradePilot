@@ -155,10 +155,10 @@ export function buildPrecheck({ text, attachments = [], stage = "初询", review
     ?? (mail || combined).match(/\b(?:DDP|DAP|CIF)\s+(?:to\s+)?([A-Z][^.\n;]{2,75})/i)?.[1];
   const destinationEvidence = route?.split(/\s+via\s+/i)[0];
   const scope = scopedEvidence(active.map(source => source.text));
-  const lane = shipmentRoute(sources[0].text, scope.texts.slice(1));
+  const lane = shipmentRoute(scope.texts[0], scope.texts.slice(1));
   const cargo_items = cargoRows([{ text: scope.texts[0], name: active[0].label }, ...scope.attachments.map(({ source, text }) =>
     ({ text, name: active.slice(1).find(doc => doc.text === source)?.label ?? "附件" }))]);
-  const destination = lane.conflict ? null : lane.pod && usDestination("", [lane.pod]) ? "US" : Object.entries(country).find(([, pattern]) => pattern.test(lane.pod ?? destinationEvidence ?? ""))?.[0] ?? null;
+  const destination = lane.conflict ? null : lane.pod && usDestination("", lane.pod) ? "US" : Object.entries(country).find(([, pattern]) => pattern.test(lane.pod?.join(" ") ?? destinationEvidence ?? ""))?.[0] ?? null;
   const us = destination === "US";
   const explicitAir = /\b(?:air(?:\s*freight)?|courier|flight)\b|空运|快递/i;
   const explicitOcean = /\b(?:ocean|sea freight|FCL|LCL)\b|海运/i;
@@ -226,7 +226,15 @@ export function buildPrecheck({ text, attachments = [], stage = "初询", review
   const declaration = amounts.find(item => /declaration|申报/i.test(item.quote) || /declaration|申报/i.test(item.label));
   const amountConflict = Boolean(invoice && declaration && invoice.sourceId !== declaration.sourceId
     && invoice.currency === declaration.currency && invoice.scope === declaration.scope && invoice.value !== declaration.value);
-  const addedGoods = data.filter(item => item.sourceId !== "mail" && !cargo_items.some(row => row.evidence.quote.includes(item.quote)) && /\b(?:additional|separately packed|independent item|extra item|and separately|(?:item|line)\s*(?:[2-9]|\d{2,})\s*[:：])\b|新增|另[装有列]|独立商品/i.test(item.quote));
+  const addedGoods = data.filter(item => {
+    if (item.sourceId === "mail") return false;
+    const explicit = /\b(?:additional|separately packed|independent item|extra item|and separately)\b|新增|另[装有列]|独立商品/i.test(item.quote);
+    if (explicit) {
+      const [row] = cargoRows([{ name: item.label, text: item.quote }]);
+      return !row || !mail.toLowerCase().includes(row.raw_name.toLowerCase());
+    }
+    return !cargo_items.some(row => row.evidence.quote.includes(item.quote)) && /\b(?:item|line)\s*(?:[2-9]|\d{2,})\s*[:：]/i.test(item.quote);
+  });
   const hide = /\b(?:hide|conceal|omit)\s+(?:the\s+)?(?:actual|true|real)\s+(?:exporter|seller)|隐去真实|隐瞒实际|借抬头/i;
   const falseInstruction = /\b(?:underdeclare|under-declare|declare (?:a )?lower value|change (?:the )?product name|misdeclare)\b|低报|换品名|瞒报/i;
   const actualRequest = (pattern: RegExp) => lines(pattern).filter(({ quote }) =>
@@ -255,12 +263,16 @@ export function buildPrecheck({ text, attachments = [], stage = "初询", review
     const status = review?.status ?? (requested ? "未提供" : conflict ? "内容不符" : evidence.some(item => item.sourceId !== "mail") ? "收到待核" : mentions || evidence.length ? "仅提及" : "未提供");
     docs.push({ id, name, why_needed: why, condition: why, provider, category, status, evidence_quote: evidence, source_refs: refs, review });
   }
+  const specialDocs: string[] = [];
   for (const finding of findings) {
     const item = finding.item_ids?.[0];
     if (!item) continue;
-    const requestFile = (key: string, name: string, condition: string) =>
-      file(key + "-" + item, item + " · " + name, condition, finding.owner, "适用性待核",
+    const requestFile = (key: string, name: string, condition: string) => {
+      const id = key + "-" + item;
+      if (finding.check === "specialDocs") specialDocs.push(id);
+      file(id, item + " · " + name, condition, finding.owner, "适用性待核",
         finding.refs, finding.evidence, false, false, true);
+    };
     if (finding.refs.includes("US-11")) {
       requestFile("alloy", "合金材质证明与截面图", "输美中国原产挤压铝型材范围复核");
     }
@@ -401,6 +413,10 @@ export function buildPrecheck({ text, attachments = [], stage = "初询", review
   const formal = stage !== "初询";
   const booking = stage === "订舱前";
   const missing = (key: string) => findings.some(finding => finding.check === key);
+  if (batteryLines.length) specialDocs.push(lithium ? "un38" : "sds");
+  if (transport === "air" && magnetic === "含磁") specialDocs.push("magnet");
+  const specialScore = specialDocs.length && specialDocs.every(verified) ? 5
+    : specialDocs.some(progressed) || progressed("sds") ? 2.5 : 0;
   const items = [
     row("route", "起讫地点", 0, destination ? pickup || pol || /\bfrom\s+/i.test(mail) ? 5 : 2.5 : 0),
     row("service", "服务方式及范围", 0, transport && incoterm ? 5 : transport || incoterm ? 2.5 : 0),
@@ -418,7 +434,7 @@ export function buildPrecheck({ text, attachments = [], stage = "初询", review
     row("origin", "原产证据", 3, fixed || formal || missing("origin") ? destination && !us ? null : manufacturing_country || declared_origin_country ? 2.5 : 0 : null, destination && !us ? notUs : notYet),
     row("importScope", "商品进口范围及措施复核", 3, destination && !us ? null : fixed || formal || missing("importScope") ? 0 : null, destination && !us ? notUs : notYet),
     row("baseDocs", "基础单据", 4, formal || active.length > 1 ? verified("invoice") ? 5 : progressed("invoice") ? 2.5 : 0 : null, notYet),
-    row("specialDocs", "特殊货物资料", 4, missing("specialDocs") ? (verified("un38") || !lithium && verified("sds") || !batteryLines.length && verified("magnet")) ? 5 : ["sds", "un38", "magnet"].some(progressed) ? 2.5 : 0 : null, "当前无独立特殊货物文件缺口"),
+    row("specialDocs", "特殊货物资料", 4, missing("specialDocs") ? specialScore : null, "当前无独立特殊货物文件缺口"),
     row("verified", "文件匹配及核验记录", 4, booking ? docs.length && docs.every(doc => doc.status === "人工已核" || doc.status === "不适用") ? 5 : docs.some(doc => doc.status === "人工已核") ? 2.5 : 0 : null, notYet),
     row("packing", "包装与承运条件", 5, missing("packing") ? verified("woodpack") ? 5 : 0 : pallets || boxes ? 2.5 : booking ? 0 : null, notYet),
     row("milestones", "申报及交付节点责任", 5, us && transport === "ocean" || booking ? verified("isf") && verified("ams") ? 5 : isfEvidence.length && amsEvidence.length ? 2.5 : 0 : null, notYet),
@@ -428,7 +444,7 @@ export function buildPrecheck({ text, attachments = [], stage = "初询", review
   const next = mustPause ? "普通运费可先询。暂停涉及冲突的承诺，由对应岗位人工复核。"
     : us && fixed ? "可先询运费，暂缓确认 DDP 固定总价，税费待进口侧复核。"
     : findings[0]?.next ?? "核对本票路线、货况及适用的承运条件。";
-  const commodityReview = reviewCommodity(scope, us || usDestination(mail));
+  const commodityReview = reviewCommodity(scope, !lane.conflict && (us || usDestination(mail)));
   const modelEvidence = scope.texts.flatMap(clauses).join("\n").replace(/\b(?:\d[ -]?){12,19}\b/g, "[已遮蔽]");
   const questions = [...new Map(findings.flatMap(finding => finding.questions).map(question => [question.id, question])).values()];
   const followUp = commodityReview.commodity_clarity.follow_up;

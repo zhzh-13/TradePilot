@@ -13,7 +13,7 @@ import {
   analyzeLocally, completeInquiry, containerCountMention, cubicCentimeters, groundInquiryDetails,
   reportedContainer, reportedContainerWeight, shipmentText, toNumber,
 } from "@/lib/rules/inquiry-check";
-import { airBrief, draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
+import { airBrief, airRoute, draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
 import { checkRisk } from "@/lib/rules/risk-check";
 import { extractHsCodes, findDraftHsMentions, hasDeclarationContext, isComputerProduct, mainHs6 } from "@/lib/rules/hs-commodity";
 import { simulatorIntent } from "@/lib/simulator-intent";
@@ -481,7 +481,7 @@ export async function analyzeInquiry(
   const groundedCommodity = commodity && text.includes(commodity.evidence_text)
     && commodity.evidence_text.includes(commodity.value) ? commodity : null;
 
-  const hasConflictOrParallel = local.warnings.some(({ code }) => code === "transport_conflict" || code === "origin_options")
+  const hasConflictOrParallel = local.warnings.some(({ code }) => code === "transport_conflict" || code === "origin_options" || code === "destination_conflict")
     || (local.service_options?.value.includes("air") && local.service_options?.value.includes("ocean"));
   const canFillTerminal = (ev: string) => text.includes(ev) && (!multiAirportCities.test(ev) || explicitAirportTerminal.test(ev));
   const matchesTerminalEvidence = (code: string, ev: string) => {
@@ -592,6 +592,7 @@ export async function analyzeInquiry(
     return false;
   }
   const brief = airBrief(analysis);
+  const simpleRoute = !brief && analysis.pod ? airRoute(analysis) : undefined;
   const destinationConflict = analysis.warnings.some(warning => warning.code === "destination_conflict");
   const unresolvedAirports = destinationConflict ? new Set([
     ...analysis.pod?.value ?? [],
@@ -608,7 +609,7 @@ export async function analyzeInquiry(
     if (safetyIssue) return { reason: safetyIssue };
     const normalized = cleaned.normalize("NFKC");
     if (unresolvedAirports.size && [...unresolvedAirports].some(code =>
-      new RegExp("(?:→|->|\\bto\\s+)\\s*" + code + "\\b", "i").test(normalized))) {
+      new RegExp("(?:→|->|\\b[A-Z]{3}\\s*[-–—]|\\bto\\s+|至|飞往|到)\\s*" + code + "\\b", "i").test(normalized))) {
       return { reason: "目的机场存在冲突，需先确认最终目的机场。" };
     }
     const scanned = /\b6063\b/i.test(text) ? normalized.replace(/\b6063(-T\d+)?\b/gi, (all, temper, index) =>
@@ -637,7 +638,8 @@ export async function analyzeInquiry(
     const rest = questions.reduce((body, item) => body.replace(item, "").trimStart(), content.slice(greeting.length));
     const prioritized = questions.length ? greeting + questions.join("\n\n") + "\n\n" + rest : content;
     const insert = lang === "en" ? insertEnglishSnippet : insertChineseSnippet;
-    const missing = (destinationConflict ? brief?.slice(1) : brief)?.flatMap(part => part.missing(prioritized, lang) ?? []).join("\n");
+    const missing = (destinationConflict ? brief?.slice(1) : brief)?.flatMap(part => part.missing(prioritized, lang) ?? []).join("\n")
+      ?? simpleRoute?.missing(prioritized, lang);
     return { text: insert(missing ? insert(prioritized, missing) : prioritized, condition) };
   };
   const en = acceptedDraft("draft_en", mismatch?.en, conditionEn);

@@ -103,10 +103,26 @@ function packingAcknowledgement({ pieces, gross_weight: gross, dimensions, dimen
 
 type BriefPart = { en: string; zh: string; missing: (draft: string, lang: "en" | "zh") => string | undefined };
 
+export function airRoute(analysis: InquiryAnalysis): BriefPart | undefined {
+  const { pol, pod } = analysis;
+  if (analysis.transport_mode?.value !== "air" || !pol || analysis.warnings.some(w => w.code === "origin_options")) return;
+  const destinations = analysis.warnings.some(w => w.code === "destination_conflict") ? [] : pod?.value ?? [];
+  const arrival = destinations.join("/");
+  const required = [pol.value, ...destinations].map(code => new RegExp("\\b" + code + "\\b", "i"));
+  return {
+    en: "We will check air freight ex " + pol.value + (arrival ? " to " + arrival : "") + ".",
+    zh: arrival ? "我们将核查 " + pol.value + " 至 " + arrival + " 的空运方案。" : "我们将从 " + pol.value + " 起飞的方案开始询价。",
+    missing(draft, lang) { return required.every(pattern => pattern.test(draft)) ? undefined : this[lang]; },
+  };
+}
+
 export function airBrief(analysis: InquiryAnalysis) {
   const { requested_carriers, pickup_options, routing_options, alternate_pols, cargo_items, pol, pod } = analysis;
   const conflict = analysis.warnings.some(w => w.code === "destination_conflict");
-  if ((!conflict && analysis.transport_mode?.value !== "air") || !(requested_carriers || pickup_options || routing_options || alternate_pols || cargo_items || analysis.weight_reconciliation?.conflict || conflict)) return;
+  const originPending = analysis.warnings.some(w => w.code === "origin_options");
+  if (!conflict && analysis.transport_mode?.value !== "air") return;
+  if (!conflict && !originPending && !requested_carriers && !pickup_options
+    && !routing_options && !alternate_pols && !cargo_items && !analysis.weight_reconciliation?.conflict) return;
   const transfer = /Nantong|南通/i.test(analysis.pickup_location?.value ?? "");
   const checks = itemFindings(cargo_items ?? [], !conflict && usDestination("", pod?.value), true);
   const parts: BriefPart[] = [];
@@ -130,8 +146,8 @@ export function airBrief(analysis: InquiryAnalysis) {
   if (analysis.weight_reconciliation?.conflict) add(
     "Please reconcile the email, package rows and packing list totals.", "请核对邮件、各包装分项和箱单总计的差异。",
     [/reconcile|discrepancy|mismatch/i, /totals?|gross weight/i], [/核对|差异/, /总计|毛重/]);
-  if (pol) add("We will check air freight ex " + pol.value + (conflict || !pod ? "" : " to " + pod.value.join("/")) + ".",
-    "我们将从 " + pol.value + " 起飞的方案开始询价。", [codePattern(pol.value)], [codePattern(pol.value)]);
+  const route = airRoute(analysis);
+  if (route) parts.push(route);
   else add("Please confirm the preferred departure airport.", "请确认首选起飞机场。",
     [/departure airport|airport of origin/i], [/起飞|始发|起运机场/]);
   for (const { value } of alternate_pols ?? []) add(
@@ -221,6 +237,8 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
     ? brief?.[0] ?? { en: "Please confirm the destination airport before we quote.", zh: "请确认最终目的机场。" } : null;
   const briefBody = destinationQuestion ? brief?.slice(1) : brief;
   const originOptions = warningCodes.has("origin_options");
+  const compareOrigins = originOptions && !analysis.alternate_pols?.length
+    && !analysis.warnings.some(w => w.code === "origin_options" && /shipping route/i.test(w.evidence_text ?? ""));
   const dateEvidence = analysis.warnings.find(({ code }) => code === "ambiguous_date")?.evidence_text;
   const reportedDate = dateEvidence?.match(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/)?.[0];
   const period = analysis.cargo_ready_date?.value;
@@ -475,7 +493,7 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
       route ? `Thank you for your freight inquiry for ${route}.` : "Thank you for your freight inquiry.",
       destinationQuestion?.en,
       ...(briefBody?.map(part => part.en) ?? []),
-      originOptions && !analysis.alternate_pols?.length ? "We'll check the requested origin airports separately." : null,
+      compareOrigins ? "We'll check the requested origin airports separately." : null,
       ...requests.map(([en]) => en),
       packing?.en,
       orderedQuestions.length ? "Could you please confirm the following details so we can prepare a quotation?\n"
@@ -486,10 +504,10 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
     ].filter(Boolean).join("\n\n"),
     zh: [
       "您好，",
-      route ? `感谢您就 ${route} 发来的运输询盘。` : "感谢您发来的运输询盘。",
+      route ? airRoute(analysis)?.zh ?? `感谢您就 ${route} 发来的运输询盘。` : "感谢您发来的运输询盘。",
       destinationQuestion?.zh,
       ...(briefBody?.map(part => part.zh) ?? []),
-      originOptions && !analysis.alternate_pols?.length ? "我们会按您提供的起运机场分别核价。" : null,
+      compareOrigins ? "我们会按您提供的起运机场分别核价。" : null,
       ...requests.map(([, zh]) => zh),
       packing?.zh,
       orderedQuestions.length ? "为便于准备报价，烦请确认以下信息。\n"

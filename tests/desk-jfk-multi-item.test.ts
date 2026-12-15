@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createJiti } from "jiti";
+import { deskStrategies } from "../lib/desk-business";
 import { analyzeLocally } from "../lib/rules/inquiry-check";
 import { buildPrecheck, findingFingerprint, adoptPrecheck } from "../lib/rules/compliance-precheck";
 import { draftInquiryReply } from "../lib/rules/inquiry-reply";
@@ -420,4 +421,164 @@ test("workspace keeps parsed compliance evidence and single references omit empt
   const panel = readFileSync(new URL("../app/desk/compliance-panel.tsx", import.meta.url), "utf8");
   assert.ok(/parsedResult\?\.compliance_texts/.test(workspace));
   assert.ok(/if \(singleReference && !matches\.length\) return null/.test(panel));
+});
+
+test("P1 · reconcile pounds against kg rows without replacing the declaration or estimating CW", () => {
+  for (const label of ["Gross weight: 90 lb", "2 cartons, 90 lbs", "TOTAL G.W.: 90 LBS"]) {
+    const result = local("Air freight from SZX to JFK.\n" + label + "\n40x50x60 cm - 10 kg");
+    assert.equal(result.weight_reconciliation?.conflict, true, label);
+    assert.equal(result.weight_reconciliation.mail?.gross_weight_kg, 90 * 0.45359237);
+    assert.deepEqual(result.gross_weight?.value, { amount: 90, unit: "lb" });
+    assert.match(result.gross_weight!.evidence_text, /90 lbs?/i);
+    assert.ok(result.warnings.some(w => w.code === "packing_mismatch"));
+    assert.equal(result.chargeable_weight_kg, null);
+  }
+  const same = local("Air freight to JFK.\nGross weight: 22.0462 lb\n40x50x60 cm - 10 kg");
+  assert.equal(same.weight_reconciliation?.conflict, false);
+  assert.equal(same.gross_weight?.value.unit, "lb");
+});
+
+test("P1 · a conflicting packing list cannot supersede an explicit departure", () => {
+  const body = "Air freight from SZX to JFK. PO AIR-40\nPlease quote direct rates."
+    + attach("PO AIR-40\nShipping route: HKG to JFK by air freight.");
+  const result = local(body);
+  assert.equal(result.pol?.value, "SZX");
+  assert.ok(result.warnings.some(w => w.code === "origin_options" && w.evidence_text?.includes("HKG")));
+  assert.deepEqual(deskStrategies(result, body, []), []);
+  const draft = draftInquiryReply(result);
+  assert.match(draft.en, /confirm.*departure airport/i);
+  assert.match(draft.zh, /确认.*起飞机场/);
+  assert.doesNotMatch(draft.en, /ex (SZX|HKG) to JFK|origin airports separately/);
+  assert.ok(!local(body.replace("HKG", "SZX")).warnings.some(w => w.code === "origin_options"));
+  assert.equal(local(full).pol?.value, "SZX");
+  assert.ok(!local(full).warnings.some(w => w.code === "origin_options"));
+});
+
+test("P1 · keep all requested airports and compare the packing route with city destinations", () => {
+  const multi = "Air freight from SZX to JFK or EWR. PO AIR-41";
+  const matching = multi + attach("PO AIR-41\nShipping route: SZX to EWR.");
+  for (const text of [multi, matching]) {
+    assert.deepEqual(local(text).pod?.value, ["JFK", "EWR"]);
+    assert.ok(!local(text).warnings.some(w => w.code === "destination_conflict"));
+    assert.equal(check(text).facts.destination, "US");
+  }
+  assert.deepEqual(local(multi.replace("JFK or EWR", "DEL or JFK")).pod?.value, ["DEL", "JFK"]);
+  const disputed = "Air freight from SZX to Frankfurt. PO AIR-41\nCommodity: General cargo"
+    + attach("PO AIR-41\nItem Goods Description Quantity\nA1 Aluminum extrusion 6063 origin: China 20 pcs\nShipping route: SZX to JFK.");
+  const result = local(disputed);
+  assert.equal(check(disputed.replace("SZX to Frankfurt", "SZX-FRA")).facts.destination, null);
+  assert.deepEqual(result.pod?.value, ["FRA"]);
+  assert.match(result.pod!.evidence_text, /Frankfurt/);
+  assert.ok(result.warnings.some(w => w.code === "destination_conflict"));
+  assert.deepEqual(deskStrategies(result, disputed, []), []);
+  const report = check(disputed);
+  assert.equal(report.facts.destination, null);
+  assert.ok(report.findings.some(f => f.title === "运输目的地待核"));
+  assert.ok(!report.findings.some(f => f.group === "美国进口"));
+});
+
+test("P1 · explicit additional goods still pause commitments on a parsed line", () => {
+  const base = "Air from SZX to JFK. Packing List Ref: PACK-42\nCommodity: General cargo";
+  const row = "Item 2: Lithium-ion battery pack 2 units";
+  const doc = "Packing List Ref: PACK-42\nItem Goods Description Quantity\n" + row;
+  for (const flag of ["separately packed", "additional", "independent item", "extra item", "新增", "另装", "独立商品"]) {
+    const report = check(base + attach(doc + ", " + flag));
+    assert.equal(report.cargo_items.length, 1);
+    for (const id of ["TP-R08", "TP-R11"]) assert.ok(report.findings.some(f => f.id === id), flag + id);
+    assert.equal(report.readiness.action, "暂停相关承诺并转人工");
+  }
+  assert.ok(!check(base + attach(doc)).findings.some(f => f.id === "TP-R08"));
+  assert.ok(!check(base + "\n" + row + attach(doc + ", separately packed")).findings.some(f => f.id === "TP-R08"));
+  assert.equal(check(full).findings.length, 4);
+});
+
+test("P1 · same line number with distinct specs or origins keeps every source", () => {
+  const base = "Air from SZX to JFK. Packing List Ref: MIX-42\nCommodity: General cargo";
+  const doc = (detail: string, name: string) => attach("Packing List Ref: MIX-42\nA1 Aluminum extrusion " + detail, name);
+  const text = base + doc("20 pcs, origin: Germany", "de.pdf") + doc("20 pcs, origin: China", "cn.pdf")
+    + doc("20 PCS, ORIGIN: CHINA", "copy.pdf") + doc("20 pcs, 6063-T5", "a.pdf") + doc("20 pcs, 6061-T6", "b.pdf");
+  const rows = local(text).cargo_items!;
+  assert.deepEqual(rows.map(i => i.evidence.source), ["de.pdf", "cn.pdf", "a.pdf", "b.pdf"]);
+  assert.equal(check(text).cargo_items.length, 4);
+  assert.ok(lines(text, "TP-R13").some(f => f.refs.includes("US-11") && f.evidence[0].label === "cn.pdf"));
+});
+
+async function liveDraft(t: import("node:test").TestContext, text: string) {
+  const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { "server-only": createRequire(import.meta.url).resolve("server-only") } });
+  const { analyzeInquiry } = await jiti.import<typeof import("../lib/llm")>("../lib/llm");
+  const previous = process.env.OPENAI_API_KEY;
+  t.after(() => { if (previous === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previous; });
+  process.env.OPENAI_API_KEY = "fixture-jfk";
+  const request = new Request("http://localhost/api/analyze", { headers: { "X-Real-IP": "192.0.2.205" } });
+  let answer: { draft_en: string; draft_zh: string };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ choices: [{ finish_reason: "stop",
+    message: { content: JSON.stringify(answer) } }] }));
+  return (draft_en: string, draft_zh: string) => {
+    answer = { draft_en, draft_zh };
+    return analyzeInquiry({ body: text }, { request, precheck: check(text) });
+  };
+}
+
+test("P2 · both Live drafts reject disputed airport pairs and Chinese arrival phrases", async t => {
+  const run = await liveDraft(t, "Air freight from SZX to LAX. PO AIR-43" + attach("PO AIR-43\nShipping route: SZX to JFK."));
+  for (const [en, zh] of [["SZX-JFK", "SZX 至 JFK"], ["SZX–LAX", "飞往 JFK"], ["SZX -> JFK", "到 LAX"]]) {
+    const reply = await run("We will quote " + en + ".", "我们将核查" + zh + "的空运方案。");
+    assert.deepEqual(reply.draft_sources, { en: "rule_fallback", zh: "rule_fallback" });
+    assert.match(reply.draft_fallback_reasons!.en!, /目的机场/);
+    assert.match(reply.draft_fallback_reasons!.zh!, /目的机场/);
+    assert.match(reply.draft.zh, /确认最终目的机场/);
+  }
+});
+
+test("P2 · restored attachment evidence survives mail edits until removed", async () => {
+  const { restoreDeskAttachments } = await import("../lib/desk-draft");
+  const restored = restoreDeskAttachments([packing], [{ name: "cargo.pdf", status: "parsed", kind: "pdf", source: "pdf", extracted_chars: packing.length }]);
+  const edited = mail + "\nPlease confirm pickup.";
+  const report = buildPrecheck({ text: edited, attachments: restored.map(item => ({
+    id: item.id, name: item.file.name, text: item.complianceText,
+  })) });
+  assert.equal(report.cargo_items.length, 6);
+  assert.equal(report.findings.length, 4);
+  assert.equal(restored[0].file.name, "cargo.pdf");
+  assert.equal(local(edited + attach(restored[0].complianceText)).cargo_items?.length, 6);
+  assert.equal(buildPrecheck({ text: edited, attachments: [] }).cargo_items.length, 0);
+  const workspace = readFileSync(new URL("../app/desk/workspace.tsx", import.meta.url), "utf8");
+  assert.match(workspace, /setAttachments\(restoreDeskAttachments\(/);
+});
+
+test("P2 · negative flight requests do not suppress the following positive clause", () => {
+  for (const phrase of ["No direct flights are needed", "No direct flight is needed", "Direct flights are not needed"]) {
+    const result = local("Air freight from SZX to JFK. " + phrase + ", please quote indirect flights and send flight schedules.");
+    assert.deepEqual(result.routing_options?.map(o => o.value), ["indirect", "flight_schedules"]);
+    assert.ok(!result.quote_requests?.value.includes("direct_flight"));
+    assert.doesNotMatch(draftInquiryReply(result).en, /\bdirect\b|nonstop/i);
+  }
+});
+
+test("P2 · readiness counts just the applicable item-level special documents", () => {
+  const docs = check(full).docs.filter(d => d.name.startsWith("A5") || d.name.startsWith("A6"));
+  assert.equal(docs.length, 5);
+  const score = (count: number, status: "人工已核" | "收到待核" = "人工已核") => {
+    const reviews = Object.fromEntries(docs.slice(0, count).map(doc => [doc.id, { status, at: "2026-12-16", reason: "checked" }]));
+    return buildPrecheck({ text: full, reviews }).readiness.dimensions.flatMap(d => d.items).find(i => i.id === "specialDocs")?.earned;
+  };
+  assert.equal(score(0), 0);
+  assert.equal(score(1, "收到待核"), 2.5);
+  assert.equal(score(4), 2.5);
+  assert.equal(score(5), 5);
+});
+
+test("P2 · confirmed airport pair appears in both languages, including missing Live coverage", async t => {
+  const result = local(full);
+  const draft = draftInquiryReply(result);
+  assert.match(draft.zh, /我们将核查 SZX 至 JFK 的空运方案/);
+  assert.match(draftInquiryReply(local("Air freight from SZX to JFK.")).zh, /SZX 至 JFK/);
+  assert.match(draft.en, /ex SZX to JFK/);
+  const run = await liveDraft(t, full);
+  const missingOrigin = await run("We will check flights to JFK.", "我们将核查前往 JFK 的空运方案。");
+  assert.equal(missingOrigin.draft_sources?.zh, "ai");
+  assert.match(missingOrigin.draft.zh, /SZX 至 JFK/);
+  const reply = await run("We will check flights ex SZX.", "我们将核查 SZX 的空运方案。");
+  assert.deepEqual(reply.draft_sources, { en: "ai", zh: "ai" }, JSON.stringify(reply.draft_fallback_reasons));
+  for (const value of [reply.draft.en, reply.draft.zh]) assert.match(value, /JFK/);
 });

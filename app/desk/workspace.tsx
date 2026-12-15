@@ -9,7 +9,7 @@ import { ReviewCards } from "@/components/review-card";
 import { resolveZhihuSnippetZh, ZhihuResults } from "@/components/zhihu-results";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { customerCopyIssue, deskStrategies, matchingApproval, routeOptions, type FirstShipmentApproval } from "@/lib/desk-business";
-import { insertChineseSnippet, insertEnglishSnippet, readDeskSession, writeDeskSession, type AnalysisResult, type DraftSource, type ReplyDraft } from "@/lib/desk-draft";
+import { insertChineseSnippet, insertEnglishSnippet, readDeskSession, restoreDeskAttachments, writeDeskSession, type AnalysisResult, type DraftSource, type ReplyDraft } from "@/lib/desk-draft";
 import { createOrder, inquiryScenes, matchingReviews } from "@/lib/fulfillment";
 import { addOrder, listExternalRoutes, listOrders, useLocalAssets } from "@/lib/local-store";
 import type { ReplyTone } from "@/lib/llm";
@@ -104,7 +104,7 @@ const warningAnchors: Partial<Record<keyof typeof warningNames, string>> = {
 const toneLabels: Record<ReplyTone, string> = { standard: "专业标准", proactive: "积极促单", strict: "严谨风控" };
 type AttachmentStatus = "selected" | AttachmentResult["status"];
 type AttachmentItem = {
-  id: string; file: File; result?: AttachmentResult; complianceText?: string; manualText: string; manualOnly?: boolean;
+  id: string; file: File; result?: AttachmentResult; complianceText?: string; manualText: string; manualOnly?: boolean; restored?: boolean;
 };
 const attachmentAccept = ".pdf," + imageAccept + ",.txt,.eml";
 const oversizedImageNote = "此图片超过 5 MB，当前浏览器未能压缩。请转为较小的 JPG 或 PNG 后重传，或直接手动补录。";
@@ -344,7 +344,9 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     if (saved) {
       setSampleId(saved.sampleId);
       setText(saved.text);
-      setResult(saved.result);
+      const parsedResult = saved.result;
+      setResult(parsedResult);
+      setAttachments(restoreDeskAttachments(parsedResult?.compliance_texts, parsedResult?.attachment_results));
       setDraft(saved.draft);
       setTone(saved.tone ?? "standard");
       const id = saved.inquiryId ?? (saved.result ? crypto.randomUUID() : "");
@@ -360,14 +362,9 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   const untouched = !draft || (draft.en === parsedResult?.draft.en && draft.zh === parsedResult?.draft.zh);
   const activeInput = input.current;
   const evidenceChanged = !!parsedResult && (parsedInput.current?.evidenceVersion ?? 0) !== activeInput.evidenceVersion;
-  const evidenceAttachments = useMemo(() => {
-    if (attachments.length || evidenceChanged) return attachments.map(item => ({
-      id: item.id, name: item.file.name, text: item.manualText.trim() || item.complianceText || "",
-    }));
-    return (parsedResult?.compliance_texts ?? []).map((text, index) => ({
-      id: "saved-" + index, name: parsedResult?.attachment_results?.[index]?.name ?? "附件 " + (index + 1), text,
-    }));
-  }, [attachments, evidenceChanged, parsedResult]);
+  const evidenceAttachments = useMemo(() => attachments.map(item => ({
+    id: item.id, name: item.file.name, text: item.manualText.trim() || item.complianceText || "",
+  })), [attachments]);
   const needsCheck = !!parsedResult || precheckStarted;
   const precheck = useMemo(() => needsCheck ? buildPrecheck({
     ...activeInput, text, stage, reviews,
@@ -380,7 +377,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       ...parsedResult, compliance_texts: evidenceAttachments.map(item => item.text),
       attachment_results: attachments.map(item => item.result).filter(item => !!item),
     };
-    if (previous.cargo_items?.length || precheck.cargo_items.length) {
+    if (previous.cargo_items?.length || precheck.cargo_items.length || attachments.some(item => item.restored)) {
       const body = precheck.sources.map((item, i) => i ? "--- Attachment: " + item.label + " ---\n" + item.text : item.text).join("\n");
       const current = { body, from: text.match(/^From:[ \t]*(.+)$/im)?.[1], reply_to: text.match(/^Reply-To:[ \t]*(.+)$/im)?.[1] };
       return { ...updated, mode: "demo" as const, ai_insights: null, analysis: analyzeLocally(current), risk: checkRisk(current) };
@@ -448,7 +445,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
 
   function changeText(next: string, id = "", clearAttachments = false) {
     draftVersion.current++;
-    const newInquiry = clearAttachments || !next.trim();
+    const newInquiry = clearAttachments || (!next.trim() && !attachments.length);
     reviseInput(newInquiry);
     if (newInquiry) {
       setPrecheckStarted(false);
@@ -456,7 +453,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     }
     setSampleId(id);
     setText(next);
-    if (newInquiry || !parsedResult?.analysis.cargo_items?.length) {
+    if (newInquiry || !parsedResult?.analysis.cargo_items?.length && !attachments.some(item => item.restored)) {
       setResult(null);
       setInquiryId("");
       if (newInquiry || untouched) setDraft(null);
@@ -523,8 +520,11 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
         form.append("tone", tone);
         form.append("compliance", "true");
         if (customCards.length) form.append("knowledge_cards", JSON.stringify(customCards));
-        attachments.forEach(({ file, manualOnly }) => form.append("files",
-          manualOnly ? new File([], file.name, { type: "image/jpeg" }) : file, file.name));
+        attachments.forEach(({ file, manualOnly, manualText, restored }) => {
+          // A restored attachment has extracted text only. Submit it through the text reader.
+          if (restored) form.append("files", new Blob([manualText.trim() || file], { type: "text/plain" }), file.name + ".txt");
+          else form.append("files", manualOnly ? new File([], file.name, { type: "image/jpeg" }) : file, file.name);
+        });
         form.append("manual_texts", JSON.stringify(Object.fromEntries(attachments.flatMap(({ manualText }, index) =>
           manualText.trim() ? [[index, manualText]] : []))));
         body = form;
@@ -541,9 +541,13 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       const data: AnalysisResult = await response.json();
       if (!active()) return;
       reportMode("llm", data.mode);
-      if (data.attachment_results) setAttachments(attachments.map((item, index) => ({
-        ...item, result: data.attachment_results?.[index], complianceText: data.compliance_texts?.[index] ?? item.complianceText,
-      })));
+      if (data.attachment_results) {
+        data.attachment_results = data.attachment_results.map((result, index) =>
+          attachments[index]?.restored ? { ...result, name: attachments[index].file.name } : result);
+        setAttachments(attachments.map((item, index) => ({
+          ...item, result: data.attachment_results?.[index], complianceText: data.compliance_texts?.[index] ?? item.complianceText,
+        })));
+      }
       setInquiryId((current) => current || started.inquiryId);
       parsedInput.current = started;
       setAnchorId("");
@@ -702,13 +706,14 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
               <details><summary>拖入附件 · 最多 3 个，共 10 MB</summary><small className="muted">支持拖入微信或手机相册保存的常见图片、PDF（文字型离线直读，扫描件配置视觉模型后可自动识图，未配置时显示「待补读」可手工补录）、TXT 和 EML。文本每份 2 MB，其他附件上传前每份限 5 MB，大图会尝试压缩。</small></details>
             </div>
             {preparingAttachments && <p role="status" className="muted">正在准备图片附件…</p>}
-            {attachments.map(({ id, file, result: attachment, manualText, manualOnly }) => {
+            {attachments.map(({ id, file, result: attachment, manualText, manualOnly, restored: fromSession }) => {
               const status = attachment?.status ?? (manualOnly ? "needs_manual_text" : "selected");
               return <article className={styles.attachmentItem} key={id}>
               <div className={styles.attachmentLine}>
                 <strong title={file.name}>{file.name}</strong>
                 {status === "needs_manual_text" && <MascotBadge pose="alert" />}
                 <Badge tone={status === "parsed" ? "accent" : status === "rejected" ? "danger" : "warning"}>{attachmentStatusLabels[status]}</Badge>
+                {fromSession && <Badge tone="info">已恢复文本</Badge>}
                 {(manualText.trim() || attachment?.source === "manual") && <Badge tone="neutral">人工粘贴</Badge>}
                 <Button type="button" variant="ghost" size="sm" disabled={preparingAttachments} aria-label={`移除附件 ${file.name}`}
                   onClick={() => { reviseInput(); setAttachments((current) => current.filter((item) => item.id !== id)); }}>移除</Button>

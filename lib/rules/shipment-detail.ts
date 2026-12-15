@@ -36,12 +36,12 @@ export function cargoRows(sources: { name: string; text: string }[]) {
       const quantity = Number(row[4].replaceAll(",", ""));
       if (!(quantity > 0)) continue;
       const raw_name = row[3].split(/\s+(?=(?:for\b|origin\b|[a-z]?\d{1,5}[-\w]*\b))/i)[0];
-      const identity = JSON.stringify([line_id, normalize(raw_name), quantity, normalize(row[5])]);
+      const specs = [row[3].slice(raw_name.length).trim(), row[6].replace(/^[\s,;]+/, "")].filter(Boolean).join(" ");
+      const origin = quote.match(/(?:\borigin\s*[:：]|\bmade in\b|原产国[:：]?)\s*([^,;.\n]+?)(?=\s+\d|[,;.\n]|$)/i)?.[1]?.trim() ?? null;
+      const identity = JSON.stringify([line_id, normalize(raw_name), normalize(specs), normalize(origin ?? ""), quantity, normalize(row[5])]);
       if (items.has(identity)) continue;
       const item_key = lineIds.has(line_id) ? line_id + "@" + (documentIndex + 1) + ":" + (index + 1) : undefined;
       lineIds.add(line_id);
-      const specs = row[3].slice(raw_name.length).trim();
-      const origin = quote.match(/(?:\borigin\s*[:：]|\bmade in\b|原产国[:：]?)\s*([^,;.\n]+?)(?=\s+\d|[,;.\n]|$)/i)?.[1]?.trim() ?? null;
       const [, category, subcategory, tag] = classifications.find(([pattern]) => pattern.test(row[3])) ?? [null, "其他待确认", "待确认"];
       const transport_tags = tag ? [tag] : [];
       if (tag === "motor" && /non[- ]magnetic|no magnets?|无磁/i.test(quote)) transport_tags.push("non_magnetic");
@@ -82,23 +82,29 @@ function packageRows(text: string) {
   return rows;
 }
 
+function grossInKg(match?: RegExpMatchArray | null) {
+  if (!match) return;
+  const amount = Number(match[1].replaceAll(",", ""));
+  return amount * (/^lb/i.test(match[2]) ? 0.45359237 : 1) || undefined;
+}
+
 function totals(text: string): Totals | undefined {
   const evidence_text = text.match(/^[ \t]*(?:grand )?total\b[^\r\n]+/gim)?.join("\n");
   if (!evidence_text) return;
   const amount = (re: RegExp) => Number(evidence_text.match(re)?.[1]?.replaceAll(",", "")) || undefined;
   return { pieces: amount(/([\d,]+)\s*(?:packages?|pkgs?|ctns?|cartons?)/i),
-    gross_weight_kg: amount(/([\d,.]+)\s*kgs?\b/i), volume_cbm: amount(/([\d.]+)\s*(?:cbm|m³)/i), evidence_text };
+    gross_weight_kg: grossInKg(evidence_text.match(/([\d,.]+)\s*(kgs?|lbs?)\b/i)), volume_cbm: amount(/([\d.]+)\s*(?:cbm|m³)/i), evidence_text };
 }
 
 function independentTotals(mail: string): Totals | undefined {
   const rows = mail.split(/\r?\n/).filter(line => !/\d\s*[x×*]\s*\d\s*[x×*]\s*\d/.test(line));
   const count = rows.map(line => line.match(/\b([\d,]+)\s*(?:packages?|pkgs?|ctns?|cartons?|pallets?)\b(?![ \t]*(?:\/|per\b))/i)).find(Boolean);
-  const gross = rows.map(line => line.match(/\b(?:gross(?:[ \t]+weight)?|g\.?w\.?)[ \t]*[:=]?[ \t]*([\d,.]+)[ \t]*kgs?\b(?![ \t]*(?:\/|per\b|each\b))/i)
-    ?? line.match(/\b(?:packages?|pkgs?|ctns?|cartons?|pallets?)[ \t]*[,/;][ \t]*([\d,.]+)[ \t]*kgs?\b(?![ \t]*(?:\/|per\b|each\b|net\b))/i)).find(Boolean);
+  const gross = rows.map(line => line.match(/\b(?:gross(?:[ \t]+weight)?|g\.?w\.?)[ \t]*[:=]?[ \t]*([\d,.]+)[ \t]*(kgs?|lbs?)\b(?![ \t]*(?:\/|per\b|each\b))/i)
+    ?? line.match(/\b(?:packages?|pkgs?|ctns?|cartons?|pallets?)[ \t]*[,/;][ \t]*([\d,.]+)[ \t]*(kgs?|lbs?)\b(?![ \t]*(?:\/|per\b|each\b|net\b))/i)).find(Boolean);
   const total = totals(mail);
   const number = (match?: RegExpMatchArray | null) => Number(match?.[1]?.replaceAll(",", "")) || undefined;
   if (!total && !count && !gross) return;
-  return { pieces: total?.pieces ?? number(count), gross_weight_kg: total?.gross_weight_kg ?? number(gross),
+  return { pieces: total?.pieces ?? number(count), gross_weight_kg: total?.gross_weight_kg ?? grossInKg(gross),
     volume_cbm: total?.volume_cbm, evidence_text: [...new Set([total?.evidence_text, count?.[0], gross?.[0]].filter(Boolean))].join("\n") };
 }
 
@@ -123,7 +129,7 @@ export function packageSummary(mail: string, documents: string[]) {
 
 export function requestedFlightText(mail: string) {
   return mail.split(/[\r\n.!?;。！？；]+|\b(?:but|however|instead)\b|[,，]\s*(?=(?:please[ \t]+)?(?:send|quote|check|provide|include|skip|exclude)\b|请)|但是|但请/i)
-    .filter(clause => !/\b(?:do\s+not|don['’]t|no\s+need|without|skip|exclude|not\s+needed)\b|不需要|不要|无需|不用|排除/i.test(clause))
+    .filter(clause => !/\b(?:do\s+not|don['’]t|no\s+need|no\s+[^,，]*?\b(?:is|are)\s+needed|without|skip|exclude|not\s+needed)\b|不需要|不要|无需|不用|排除/i.test(clause))
     .join("\n");
 }
 
@@ -159,16 +165,74 @@ export function flightRequest(mail: string) {
 const airportCodes = new Set(reference.airports.map(airport => airport.iata)
   .filter(code => !/^(?:NYC|LON|PAR|TYO|CHI|WAS|MIL|ROM|STO|BJS)$/.test(code)));
 
+export const airDestinations = [
+  ["LAX", /\b(?:LAX|Los Angeles(?: International)? Airport|Los Angeles)\b/gi],
+  ["ATL", /\b(?:ATL|Atlanta)\b/gi],
+  ["DFW", /\b(?:DFW|Dallas\s*[/–-]\s*Fort Worth|Dallas Fort Worth)\b/gi],
+  ["MIA", /\b(?:MIA|Miami(?: International)?(?: Airport)?)\b/gi],
+  ["JFK", /\b(?:JFK|John F\.? Kennedy(?: Airport)?)\b/gi],
+  ["EWR", /\b(?:EWR|Newark Liberty(?: International)? Airport)\b/gi],
+  ["LGA", /\b(?:LGA|LaGuardia(?: Airport)?)\b/gi],
+  ["ORD", /\b(?:ORD|Chicago O['’]Hare)\b/gi],
+  ["SFO", /\b(?:SFO|San Francisco(?: International)? Airport)\b/gi],
+  ["DXB", /\b(?:DXB|Dubai International Airport)\b/gi],
+  ["DWC", /\b(?:DWC|Al Maktoum International Airport)\b/gi],
+  ["CAI", /\bCAI\b|\b[Cc]airo [Ii]nternational [Aa]irport\b/g],
+  ["MCT", /\b(?:MCT|Muscat(?: International(?: Airport)?)?)\b/gi],
+  ["DUB", /\b(?:DUB|Dublin(?: International)? Airport)\b/gi],
+  ["DOH", /\b(?:DOH|Doha|Hamad International Airport)\b/gi],
+  ["KWI", /\b(?:KWI|Kuwait(?: International Airport)?)\b/gi],
+  ["AUH", /\b(?:AUH|Abu Dhabi(?: International Airport)?)\b/gi],
+  ["RUH", /\b(?:RUH|Riyadh)\b/gi],
+  ["JED", /\b(?:JED|Jeddah)\b/gi],
+  ["FRA", /\b(?:FRA|Frankfurt(?: Airport)?)\b/gi],
+  ["AMS", /\b(?:AMS|Amsterdam(?: Schiphol)?)\b/gi],
+  ["CDG", /\b(?:CDG|Charles de Gaulle|Paris Airport)\b/gi],
+  ["LHR", /\b(?:LHR|Heathrow)\b/gi],
+  ["SIN", /\b(?:SIN|Changi|Singapore Airport)\b/gi],
+  ["BKK", /\b(?:BKK|Suvarnabhumi|Bangkok Airport)\b/gi],
+  ["KUL", /\b(?:KUL|Kuala Lumpur(?: International Airport)?)\b/gi],
+  ["ICN", /\b(?:ICN|Incheon)\b/gi],
+  ["NRT", /\b(?:NRT|Narita)\b/gi],
+  ["SYD", /\b(?:SYD|Sydney(?: Airport)?)\b/gi],
+  ["YYZ", /\b(?:YYZ|Toronto Pearson)\b/gi],
+  ["YVR", /\b(?:YVR|Vancouver(?: International Airport)?)\b/gi],
+  ["IST", /\b(?:IST|Istanbul(?: Airport)?)\b/gi],
+] as const;
+
+export type Terminals = readonly (readonly [string, RegExp])[];
+
+export function destinations(text: string, terminals: Terminals) {
+  const matches = terminals.flatMap(([code, expression]) => {
+    return [...text.matchAll(expression)]
+      .filter((match) => match[0] !== "LB" || !/\d\s*$/.test(text.slice(0, match.index)))
+      .map((match) => ({ code, start: match.index, end: match.index + match[0].length }));
+  }).sort((a, b) => a.start - b.start);
+  const distinct = matches.filter((match, index) => matches.findIndex(({ code }) => code === match.code) === index);
+  return distinct.length ? { value: distinct.map(({ code }) => code), evidence_text: text.slice(distinct[0].start, distinct.at(-1)?.end) } : null;
+}
+
 export function shipmentRoute(mail: string, documents: string[]) {
-  const request = mail.match(/\bPOD\s*[:：]\s*([A-Z]{3})\b/i)
-    ?? mail.match(/\b(?:air (?:rates?|freight)|fly)(?:[ \t]+from[ \t]+[^.;\n]+?)?[ \t]+to[ \t]+([A-Z]{3})\b/i)
-    ?? mail.match(/\bfrom[ \t]+[A-Z]{3}[ \t]+to[ \t]+([A-Z]{3})\b/i);
-  const requested = request?.[1].toUpperCase();
-  const pod = requested && airportCodes.has(requested) ? requested : undefined;
+  const request = mail.match(/\bPOD\s*[:：]\s*([^\r\n;.!?]+)/i)
+    ?? mail.match(/\b(?:air (?:rates?|freight)|fly)(?:[ \t]+from[ \t]+[^.;\n]+?)?[ \t]+to[ \t]+([^\r\n;.!?]+)/i)
+    ?? mail.match(/\b(?:from[ \t]+)?[A-Z]{3}[ \t]+to[ \t]+([^\r\n;.!?]+)/i)
+    ?? mail.match(/\b[A-Z]{3}[ \t]*(?:→|->|[-–—]|至|到)[ \t]*([A-Z]{3}\b[^\r\n;.!?]*)/);
+  const requested = request?.[1].split(/\s+(?:via|with|for|PO|packing list)\b/i)[0];
+  // Keep explicit IATA alternatives even when only some have city aliases.
+  const extra = new Set([...(requested ?? "").matchAll(/(?:^|\bor\s+|\band\s+|[/,]\s*)([A-Z]{3})\b/gi)]
+    .map(match => match[1].toUpperCase()).filter(code => airportCodes.has(code)));
+  const airports = requested ? destinations(requested, [
+    ...airDestinations, ...[...extra].map(code => [code, new RegExp("\\b" + code + "\\b", "gi")] as const),
+  ]) : null;
+  const codes = airports?.value ?? [];
   const route = [mail, ...documents].join("\n").match(/^\s*shipping route\s*[:：]\s*(.+?)\s+to\s+([A-Z]{3})\b.*/im);
-  const code = route?.[2].toUpperCase();
-  const routePod = code && airportCodes.has(code) ? code : undefined;
-  const conflict = !!(pod && routePod && pod !== routePod);
+  const arrival = route?.[2].toUpperCase();
+  const routePod = arrival && airportCodes.has(arrival) ? arrival : undefined;
+  const conflict = !!(codes.length && routePod && !codes.includes(routePod));
+  const pod = codes.length ? codes : routePod ? [routePod] : undefined;
+  const podEvidence = request && codes.length
+    ? conflict || /^POD\b/i.test(request[0]) ? request[0] : airports?.evidence_text
+    : route?.[0];
   const address = [mail, ...documents].join("\n").match(/^.*\b(?:Sharjah|Dubai|U\.?A\.?E\.?)\b.*$/im)?.[0];
-  return { pod: pod ?? routePod, podEvidence: pod ? request?.[0] : route?.[0], route, conflict, address };
+  return { pod, podEvidence, route, conflict, address };
 }

@@ -3,7 +3,7 @@ import type { InquiryAnalysis, InquiryInput } from "../../shared/schema";
 import { cargoMentions, genericCommodityPattern } from "./inquiry-cargo";
 import { attachmentHeading, orderNumber, reviewCommodity, scopedEvidence, stripHsSuffix, usDestination } from "./hs-commodity";
 import type { InquiryMissingField } from "./inquiry-reply";
-import { cargoRows, flightRequest, packageSummary, requestedFlightText, shipmentRoute } from "./shipment-detail";
+import { airDestinations, cargoRows, destinations, type Terminals, flightRequest, packageSummary, requestedFlightText, shipmentRoute } from "./shipment-detail";
 
 const oceanOrigins = [
   ["CNYTN", /\b(?:CNYTN|Yantian|Shenzhen)\b/i],
@@ -50,40 +50,6 @@ const airOrigins = [
   ["TSN", /\b(?:TSN|Tianjin(?: Binhai)?(?: Airport)?)\b/i],
   ["WUH", /\b(?:WUH|Wuhan(?: Tianhe)?(?: Airport)?)\b/i],
   ["CGO", /\b(?:CGO|Zhengzhou(?: Xinzheng)?(?: Airport)?)\b/i],
-] as const;
-const airDestinations = [
-  ["LAX", /\b(?:LAX|Los Angeles(?: International)? Airport|Los Angeles)\b/gi],
-  ["ATL", /\b(?:ATL|Atlanta)\b/gi],
-  ["DFW", /\b(?:DFW|Dallas\s*[/–-]\s*Fort Worth|Dallas Fort Worth)\b/gi],
-  ["MIA", /\b(?:MIA|Miami(?: International)?(?: Airport)?)\b/gi],
-  ["JFK", /\b(?:JFK|John F\.? Kennedy(?: Airport)?)\b/gi],
-  ["EWR", /\b(?:EWR|Newark Liberty(?: International)? Airport)\b/gi],
-  ["LGA", /\b(?:LGA|LaGuardia(?: Airport)?)\b/gi],
-  ["ORD", /\b(?:ORD|Chicago O['’]Hare)\b/gi],
-  ["SFO", /\b(?:SFO|San Francisco(?: International)? Airport)\b/gi],
-  ["DXB", /\b(?:DXB|Dubai International Airport)\b/gi],
-  ["DWC", /\b(?:DWC|Al Maktoum International Airport)\b/gi],
-  ["CAI", /\bCAI\b|\b[Cc]airo [Ii]nternational [Aa]irport\b/g],
-  ["MCT", /\b(?:MCT|Muscat(?: International(?: Airport)?)?)\b/gi],
-  ["DUB", /\b(?:DUB|Dublin(?: International)? Airport)\b/gi],
-  ["DOH", /\b(?:DOH|Doha|Hamad International Airport)\b/gi],
-  ["KWI", /\b(?:KWI|Kuwait(?: International Airport)?)\b/gi],
-  ["AUH", /\b(?:AUH|Abu Dhabi(?: International Airport)?)\b/gi],
-  ["RUH", /\b(?:RUH|Riyadh)\b/gi],
-  ["JED", /\b(?:JED|Jeddah)\b/gi],
-  ["FRA", /\b(?:FRA|Frankfurt(?: Airport)?)\b/gi],
-  ["AMS", /\b(?:AMS|Amsterdam(?: Schiphol)?)\b/gi],
-  ["CDG", /\b(?:CDG|Charles de Gaulle|Paris Airport)\b/gi],
-  ["LHR", /\b(?:LHR|Heathrow)\b/gi],
-  ["SIN", /\b(?:SIN|Changi|Singapore Airport)\b/gi],
-  ["BKK", /\b(?:BKK|Suvarnabhumi|Bangkok Airport)\b/gi],
-  ["KUL", /\b(?:KUL|Kuala Lumpur(?: International Airport)?)\b/gi],
-  ["ICN", /\b(?:ICN|Incheon)\b/gi],
-  ["NRT", /\b(?:NRT|Narita)\b/gi],
-  ["SYD", /\b(?:SYD|Sydney(?: Airport)?)\b/gi],
-  ["YYZ", /\b(?:YYZ|Toronto Pearson)\b/gi],
-  ["YVR", /\b(?:YVR|Vancouver(?: International Airport)?)\b/gi],
-  ["IST", /\b(?:IST|Istanbul(?: Airport)?)\b/gi],
 ] as const;
 const extraTerminals = {
   air: new Set(reference.airports.filter(airport => !airport.multi_airport_city).map(({ iata }) => iata)),
@@ -386,24 +352,12 @@ export function groundInquiryDetails(input: InquiryInput, candidates: ModelDetai
   };
 }
 
-type Terminals = readonly (readonly [string, RegExp])[];
-
 function origin(text: string, terminals: Terminals) {
   const matches = terminals.flatMap(([code, expression]) => {
     const match = text.match(expression);
     return match ? [{ code, match }] : [];
   }).sort((a, b) => (a.match.index ?? 0) - (b.match.index ?? 0));
   return matches[0] ? evidence(matches[0].code, matches[0].match[0]) : null;
-}
-
-function destinations(text: string, terminals: Terminals) {
-  const matches = terminals.flatMap(([code, expression]) => {
-    return [...text.matchAll(expression)]
-      .filter((match) => match[0] !== "LB" || !/\d\s*$/.test(text.slice(0, match.index)))
-      .map((match) => ({ code, start: match.index, end: match.index + match[0].length }));
-  }).sort((a, b) => a.start - b.start);
-  const distinct = matches.filter((match, index) => matches.findIndex(({ code }) => code === match.code) === index);
-  return distinct.length ? evidence(distinct.map(({ code }) => code), text.slice(distinct[0].start, distinct.at(-1)?.end)) : null;
 }
 
 function explicitReferenceRoute(text: string, mode: "air" | "ocean") {
@@ -719,7 +673,6 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const explicitAirports = areaEvidence ? destinations(text, airDestinations) : null;
   const requiresAirport = Boolean(areaEvidence && !explicitAirports?.value.some((code) => ["JFK", "EWR", "LGA"].includes(code)));
   const labeledDestination = labeledLocation(text, destinationLabel);
-  const airports = air ? quotedAirOrigins(text) : null;
   const mode = transport_mode?.value;
   const fallback = (mode === "air" || mode === "ocean") && !requiresAirport && !exwRouteWithoutMode
     ? explicitReferenceRoute(request, mode) : null;
@@ -730,20 +683,25 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const flight = air ? flightRequest(mail) : {};
   const lane = shipmentRoute(mail, documents);
   const specified = air && lane.route && origin(lane.route[1], airOrigins);
+  const airports = air ? quotedAirOrigins(mail) : null;
   const primary = (exwRouteWithoutMode || parallel ? null : airports?.first ?? result.pol) ?? fallback?.pol ?? null;
-  const pol = specified ? evidence(specified.value, lane.route![0].trim())
-    : flight.alternate_pols?.some(option => option.value === primary?.value) ? null : primary;
+  const requestedOrigin = flight.alternate_pols?.some(option => option.value === primary?.value) ? null : primary;
+  const originConflict = specified && requestedOrigin && requestedOrigin.value !== specified.value;
+  const pol = requestedOrigin ?? (specified ? evidence(specified.value, lane.route![0].trim()) : null);
   const originOptions = airports?.options;
-  const laneEvidence = lane.conflict || /^POD\b/i.test(lane.podEvidence ?? "") || lane.podEvidence === lane.route?.[0]
-    ? lane.podEvidence : lane.pod;
-  const pod = air && lane.pod && (!requiresAirport || !areaEvidence || /\b(?:JFK|EWR|LGA)\b/.test(lane.pod)) ? evidence([lane.pod], laneEvidence ?? lane.pod)
+  const pod = air && lane.pod && (!requiresAirport || lane.pod.some(code => /^(?:JFK|EWR|LGA)$/.test(code)))
+    ? evidence(lane.pod, lane.podEvidence ?? lane.pod.join(" / "))
     : (exwRouteWithoutMode || parallel ? null : areaEvidence ? explicitAirports : labeledDestination && transport_mode
     ? destinations(labeledDestination.value, air ? airDestinations : oceanDestinations) : result.pod) ?? fallback?.pod ?? null;
   const packed = packageSummary(mail.replace(attachmentPageLabel, ""), documents);
   const totals = packed?.weight_reconciliation.rows;
   const reconciliation = packed?.weight_reconciliation;
   const declared = reconciliation?.conflict ? reconciliation.mail ?? reconciliation.attachment : undefined;
-  const weightEvidence = declared?.gross_weight_kg ? evidence({ amount: declared.gross_weight_kg, unit: "kg" as const }, declared.evidence_text) : null;
+  const declarationText = reconciliation?.mail?.evidence_text ?? "";
+  const originalPounds = declarationText.match(/([\d,.]+)\s*lbs?\b/i);
+  const weightEvidence = originalPounds
+    ? evidence({ amount: toNumber(originalPounds[1]), unit: "lb" as const }, declarationText)
+    : declared?.gross_weight_kg ? evidence({ amount: declared.gross_weight_kg, unit: "kg" as const }, declared.evidence_text) : null;
   const cargo_items = cargoRows([
     { name: sources.attachmentName ?? "邮件", text: scope.texts[0] },
     ...scope.attachments.map(({ source, text }) => {
@@ -752,7 +710,7 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
     }),
   ]);
   const packing = packageSizes(packingSource);
-  const review = reviewCommodity(scope, usDestination(mail, pod?.value));
+  const review = reviewCommodity(scope, !lane.conflict && usDestination(mail, pod?.value));
   const heading = mail.match(/(?:commodity|品名)\s*[:：][ \t]*([^\r\n]+)/i)?.[1];
   const commodity = heading && (cargo_items.length || packed && review.commodity_clarity.status === "vague") ? evidence(heading, heading)
     : cargo_items.length ? evidence(cargo_items.map(item => item.raw_name).join(" / "), cargo_items[0].evidence.quote)
@@ -893,7 +851,11 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
     code: "transport_conflict", message: "邮件同时给出相互冲突的海运与空运要求。请先确认运输方式及适用班次。",
     evidence_text: conflict,
   });
-  if (originOptions) warnings.push({
+  if (originConflict) warnings.push({
+    code: "origin_options", message: "邮件指定 " + requestedOrigin.value + "，箱单指定 " + specified.value + "，请确认起飞机场后再核价。",
+    evidence_text: [requestedOrigin.evidence_text, lane.route![0].trim()].join("\n"),
+  });
+  else if (originOptions) warnings.push({
     code: "origin_options", message: "客户询价涉及多个起运机场，请分别核价：" + originOptions.codes.join(" / ") + "。",
     evidence_text: originOptions.evidence,
   });
