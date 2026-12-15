@@ -7,7 +7,7 @@ import { HubWorkspace } from "./workspace";
 import { CensusTrend } from "./census-trend";
 import { WorkspaceFooter, WorkspaceHeading } from "@/components/workspace-heading";
 
-export const metadata = { title: "知识与外部资源库", icons: { icon: "/assets/tradepilot.png" } };
+export const metadata = { title: "资源库", icons: { icon: "/assets/tradepilot.png" } };
 
 export default async function HubPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const query = await searchParams;
@@ -18,7 +18,7 @@ export default async function HubPage({ searchParams }: { searchParams: Promise<
   const initialView = query.view === "routes" ? "routes" : query.view === "cards" || initialCard ? "cards" : "routes";
   return (
     <>
-      <WorkspaceHeading title="知识与外部资源库" />
+      <WorkspaceHeading title="资源库" />
       <HubWorkspace key={JSON.stringify([initialCard, prefill, query.view, initialMode, initialSearch])}
         products={products} cards={cards} anchors={zhihuAnchors}
         {...{ initialCard, initialView, initialMode, initialSearch, prefill }} />

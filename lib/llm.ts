@@ -5,7 +5,7 @@ import { InquiryAnalysisSchema, InquiryDetailsSchema, TransportModeSchema, type 
 import { callAiJson, hasInternalLeak } from "@/lib/ai-client";
 import { adoptPrecheck, type Precheck } from "./rules/compliance-precheck";
 import { publicCompliance } from "./compliance-kb";
-import { insertEnglishSnippet } from "@/lib/desk-draft";
+import { insertChineseSnippet, insertEnglishSnippet } from "@/lib/desk-draft";
 import reference from "@/data/freight-reference-kb.json";
 import { a1ReplyPrompt, toneInstructions } from "@/lib/inquiry-reply-prompt";
 import { retrieveComplianceContext, retrieveKnowledgeContext, type RagKnowledgeCard } from "@/lib/knowledge-rag";
@@ -13,7 +13,7 @@ import {
   analyzeLocally, completeInquiry, containerCountMention, cubicCentimeters, groundInquiryDetails,
   reportedContainer, reportedContainerWeight, shipmentText, toNumber,
 } from "@/lib/rules/inquiry-check";
-import { draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
+import { airBrief, draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
 import { checkRisk } from "@/lib/rules/risk-check";
 import { findDraftHsMentions, hasDeclarationContext, isComputerProduct, mainHs6 } from "@/lib/rules/hs-commodity";
 import { simulatorIntent } from "@/lib/simulator-intent";
@@ -44,6 +44,11 @@ const detailSchema = InquiryDetailsSchema.omit({ ocean_load: true }).extend({
   volume: candidate(z.object({ amount: z.number().positive(), unit: z.enum(["cbm", "cft"]) })),
   dimensions: candidate(z.object({ length: z.number().positive(), width: z.number().positive(), height: z.number().positive(), unit: z.enum(["cm", "in"]) })),
   commodity: InquiryAnalysisSchema.shape.commodity.optional(),
+  cargo_items: z.array(z.object({
+    line_id: z.string(), quantity: z.number().positive(), unit: z.string(), raw_name: z.string().optional(),
+    category: z.enum(["金属结构与紧固件", "塑料与橡胶配件", "机电驱动", "电子控制", "其他待确认"]),
+    subcategory: z.string().trim().min(1).max(36),
+  })).optional(),
   hs_reference: z.object({
     hs6: z.array(z.string().catch("")),
     rationale_zh: z.string().optional(),
@@ -56,7 +61,7 @@ const modelSchema = detailSchema.extend({
 });
 const { $schema: _dialect, ...outputJson } = z.toJSONSchema(modelSchema, { unrepresentable: "any" });
 
-export const customerForbiddenTerms = ["supplier identifier", "内部成本", "供应商代号", "供应商代码", "底价", "主管批准", "特批记录"];
+export const customerForbiddenTerms = ["HTM MBS", "cost_floor_usd", "supplier identifier", "内部成本", "供应商代号", "供应商代码", "底价", "主管批准", "特批记录"];
 const inquiryForbiddenTerms = [...customerForbiddenTerms, "internal approval code", "internal approval id", "审批内码", "内部审批编号"];
 
 export function cleanModelText(value: string) {
@@ -374,6 +379,7 @@ function extractDraftCargoNumbers(draft: string) {
     .replace(declaredValue, " ")
     .replace(/(?:^|\n)[ \t]*\d+[.)](?=[ \t])/g, "\n")
     .replace(/\bUN[ \t]*38\.3\b/gi, " ")
+    .replace(/\b(?:[AC]-\d{3}-\d{3}|47\s+CFR\s*§?\s*15\.201|6063(?:-T\d+)?|(?!m3\b)[A-Z]\d+)\b(?!\s*(?:kgs?|pcs|packages?|cbm|cm|mm)\b)/gi, " ")
     .replace(/\bISF[ \t]*10[ \t]*\+[ \t]*2\b/gi, " ")
     .replace(/\bHS(?:[ \t]*code)?[ \t]*[:#]?[ \t]*\d{4,10}(?:\.\d{2,4})?\b/gi, " ")
     .replace(/\b1[ \t]*:[ \t]*167\b/g, " ")
@@ -439,6 +445,8 @@ export async function analyzeInquiry(
     system: [
       a1ReplyPrompt,
       "Only for clearly identified goods with no valid explicit code or local reference, hs_reference may list 1–3 international six-digit HS candidates (chapters 01–97) and short declaration element names. Never guess for vague goods. Never state a final classification, ten-digit code, duty rate or customs clearance guarantee. Keep candidate codes out of customer drafts. Never accuse the customer or cite penalties.",
+      "For itemized lists return cargo_items, one entry per original goods row. Keep exact line_id, raw_name, quantity and unit. Classify synonyms by function. Never count package rows or totals as products. No invented origin, HS, pricing, flights or space. Ask only evidence-based questions for each item. Do not cite other companies.",
+      airBrief(local) ? "The app appends the routing, pickup and line-specific questions. Write a short acknowledgement only. Do not repeat these questions or request supplied sizes." : "",
       toneInstructions[tone],
       `Include these confirmation sentences verbatim: "${conditionEn}" and "${conditionZh}".`,
       ragContext ? `<knowledge_reference>\n${ragContext}\n</knowledge_reference>` : "",
@@ -530,8 +538,18 @@ export async function analyzeInquiry(
   }
 
   const analysis = InquiryAnalysisSchema.parse(completeInquiry(input, fields));
+  for (const item of analysis.cargo_items ?? []) {
+    const matches = parsedDetails.cargo_items?.filter(row => row.line_id === item.line_id);
+    const row = matches?.[0];
+    if (!row || matches?.length !== 1 || row.quantity !== item.quantity || row.unit.toLowerCase() !== item.unit?.toLowerCase()
+      || row.raw_name && !item.evidence.quote.includes(row.raw_name)
+      || item.category !== "其他待确认" && row.category !== item.category
+      || !/^[\p{L} /、（）()-]+$/u.test(row.subcategory) || hasInternalLeak(row.subcategory, inquiryForbiddenTerms)
+      || /违法|禁运|禁止出口|全面合规|征税|税率|illegal|banned/i.test(row.subcategory)) continue;
+    Object.assign(item, { category: row.category, subcategory: row.subcategory, classification_source: "ai" });
+  }
   const hs = parsedDetails.hs_reference;
-  if (hs && (!commodity || groundedCommodity) && analysis.hs_assessment?.source === "missing" && analysis.commodity_clarity?.status === "specific"
+  if (hs && !analysis.cargo_items && (!commodity || groundedCommodity) && analysis.hs_assessment?.source === "missing" && analysis.commodity_clarity?.status === "specific"
     && analysis.commodity && text.includes(analysis.commodity.evidence_text)) {
     const codes = [...new Set(hs.hs6.filter(code => mainHs6.test(code)
       && (code !== "847130" || isComputerProduct(text))))].slice(0, 3);
@@ -571,6 +589,7 @@ export async function analyzeInquiry(
     }
     return false;
   }
+  const brief = airBrief(analysis);
   const acceptedDraft = (field: "draft_en" | "draft_zh", question: string | undefined, condition: string) => {
     if (result.discardedFields.includes(field)) return { reason: "AI 草稿可能泄露内部信息。" };
     const parsed = draftText.safeParse(raw[field]);
@@ -580,10 +599,15 @@ export async function analyzeInquiry(
     const safetyIssue = customerSafetyIssue(cleaned, text, inquiryForbiddenTerms);
     if (safetyIssue) return { reason: safetyIssue };
     const normalized = cleaned.normalize("NFKC");
-    const unverifiedCode = findDraftHsMentions(normalized).some(digits => !originalCodes.has(digits))
+    const scanned = normalized.replace(/\b6063(?:-T\d+)?\b/gi, (all, index) =>
+      /\b(?:alloy|alumin[ui]+m|grade)\s*$|合金\s*$/i.test(normalized.slice(0, index)) && text.includes("6063") ? "alloy" : all);
+    const unverifiedCode = findDraftHsMentions(scanned).some(digits => !originalCodes.has(digits))
       || exposesReferenceCode(normalized);
-    const claim = /走私|违法|罚款|罚金|(?:保证|确保|承诺|包).{0,6}清关|(?:最终|确定|已自动)(?:归类|税号)|\b(?:smuggl\w*|illegal|penalt(?:y|ies)|fines?|guarantee\w*(?:\s+[a-z-]+){0,3}\s+clearance|final (?:classification|HS code))\b|(?:duty|tariff|tax|税率|关税).{0,32}(?:[%％]|\b(?:percent|per\s+cent|pct)\b|百分之|个百分点)/i;
-    if (unverifiedCode || claim.test(normalized)) {
+    const claim = /HTM\s*MBS|禁止出口|禁运|确定征税|已全面合规|export ban|prohibited|embargo|fully compliant|\d+(?:\.\d+)?\s*%[ \t]*(?:tariff|duty|tax)|走私|违法|罚款|罚金|(?:保证|确保|承诺|包).{0,6}清关|(?:最终|确定|已自动)(?:归类|税号)|\b(?:smuggl\w*|illegal|penalt(?:y|ies)|fines?|guarantee\w*(?:\s+[a-z-]+){0,3}\s+clearance|final (?:classification|HS code))\b|(?:duty|tariff|tax|税率|关税).{0,32}(?:[%％]|\b(?:percent|per\s+cent|pct)\b|百分之|个百分点)/i;
+    const unsupported = brief && (
+      !analysis.cargo_items && !/batter|motor|alumin[ui]+m/i.test(text) && /batter|motor|alumin[ui]+m|AD\/CVD|电池|电机|铝型材|双反/i.test(normalized)
+      || /\b(?:operates?|offers?|runs?|has)\b.{0,25}(?:direct flight|nonstop service)|(?:direct flights?|flies)\s+(?:daily|every|on\b)|(?:每周|每天|每日|周[一二三四五六日]).{0,10}直飞|\b(?:USD|CNY|RMB)\s*\d|\$\s*\d|(?:flight|space|seat)s?\s+(?:is |are )?(?:confirmed|available|guaranteed)|(?:直飞|舱位)(?:已确认|有保障)/i.test(normalized));
+    if (unverifiedCode || unsupported || claim.test(normalized)) {
       return { reason: "AI 草稿包含未经核定的归类、税费或合规结论。" };
     }
     if (promisesDeparture(cleaned.normalize("NFKC"))) return { reason: "AI 草稿包含未经确认的舱位或班期承诺。" };
@@ -594,7 +618,9 @@ export async function analyzeInquiry(
     const greeting = /^(?:(?:dear|hello|hi|您好|你好)[^\n]*\n[ \t]*\n)/i.exec(cleaned)?.[0] ?? "";
     const prioritized = question && !cleaned.startsWith(question)
       ? greeting + question + "\n\n" + cleaned.slice(greeting.length).replace(question, "").trimStart() : cleaned;
-    return { text: insertEnglishSnippet(prioritized, condition) };
+    const insert = field === "draft_en" ? insertEnglishSnippet : insertChineseSnippet;
+    const body = brief ? insert(prioritized, field === "draft_en" ? brief.en : brief.zh) : prioritized;
+    return { text: insert(body, condition) };
   };
   const en = acceptedDraft("draft_en", mismatch?.en, conditionEn);
   const zh = acceptedDraft("draft_zh", mismatch?.zh, conditionZh);
@@ -610,7 +636,7 @@ export async function analyzeInquiry(
   const fallbackReason = [en.reason, zh.reason].find(reason => reason && reason !== missingDraft) ?? missingDraft;
   const localDraft = !en.text || !zh.text ? draftInquiryReply(analysis, reply_priority) : undefined;
   const reply = restrictedDraft ? ruleDraft(analysis) : { en: en.text ?? localDraft!.en, zh: zh.text ?? localDraft!.zh };
-  const followUp = analysis.commodity_clarity?.follow_up;
+  const followUp = !analysis.cargo_items && analysis.commodity_clarity?.follow_up;
   const draft = followUp ? adoptPrecheck(reply, [{ id: "commodity-clarity", ...followUp }]) : reply;
   const parsedInsights = insightsSchema.safeParse(raw.ai_insights).data;
   const aiInsights = parsedInsights ? {
@@ -623,7 +649,7 @@ export async function analyzeInquiry(
   } : null;
 
   const modelSupplemented = Boolean(
-    usedModelDraft || aiInsights || reply_priority || groundedCommodity || analysis.hs_assessment?.source === "ai_reference" || Object.values(details).some(Boolean)
+    usedModelDraft || analysis.cargo_items?.some(item => item.classification_source === "ai") || aiInsights || reply_priority || groundedCommodity || analysis.hs_assessment?.source === "ai_reference" || Object.values(details).some(Boolean)
     || fields.transport_mode !== local.transport_mode || fields.pol !== local.pol || fields.pod !== local.pod
     || fields.incoterm !== local.incoterm || fields.pieces !== local.pieces || fields.gross_weight !== local.gross_weight
     || fields.volume !== local.volume || fields.dimensions !== local.dimensions || fields.container !== local.container,

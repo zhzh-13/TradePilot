@@ -14,7 +14,7 @@ import { modeEvent, type RunMode } from "@/lib/run-mode";
 const links = [
   { path: "/desk", label: "询盘工作台", shortLabel: "询盘", icon: Inbox },
   { path: "/simulator", label: "出海实战沙盘", shortLabel: "沙盘", icon: FlaskConical },
-  { path: "/hub", label: "知识与外部资源库", shortLabel: "资源库", icon: BookOpen },
+  { path: "/hub", label: "资源库", shortLabel: "资源库", icon: BookOpen },
   { path: "/timeline", label: "履约时间线", shortLabel: "履约", icon: Route },
 ];
 

@@ -25,11 +25,9 @@ import { TopicIndex } from "./topic-index";
 import { RouteMap } from "./route-map";
 import { CompliancePanel } from "./compliance-panel";
 import type { PublicCompliance } from "@/lib/compliance-kb";
-import { adoptPrecheck, buildPrecheck, currentInput, type ReviewRecord, type Stage } from "@/lib/rules/compliance-precheck";
+import { adoptPrecheck, buildPrecheck, currentInput, type Precheck, findingFingerprint, type ReviewRecord, type Stage } from "@/lib/rules/compliance-precheck";
+import { analyzeLocally } from "@/lib/rules/inquiry-check";
 import styles from "./workspace.module.css";
-
-const complianceMail = "PO TP-1213. Please quote DDP to Ontario, CA 91761, USA via Los Angeles. Pickup: Foshan, China. POL: Yantian. Commodity: Furniture parts. 2 x 40HQ. Total gross weight: 28,500 kg. Value: USD 68,000. Can you confirm a fixed all-in price today?";
-const compliancePacking = "PACKING LIST / PO TP-1213. Flat-packed kitchen cabinet sets for permanent wall installation. MDF panels and solid oak doors. Supplier-declared origin: China. 2 x 40HQ. TOTAL G.W. 28,500 KG.";
 
 const fieldNames = {
   pol: "起运港／机场", pod: "目的港／机场", transport_mode: "运输方式", ocean_load: "海运装载方式",
@@ -38,7 +36,7 @@ const fieldNames = {
   dimensions: "单件尺寸", stackable: "堆叠属性", hs6_candidates: "HS6 候选", service_options: "服务选项",
   pickup_location: "提货地", destination_location: "目的地线索", customer: "发件人", urgency: "时效诉求", isf_filer: "ISF 申报方", special_cargo: "特殊货属性",
   quote_requests: "客户询价关注项", additional_requirements: "附加要求",
-} satisfies Record<Exclude<keyof InquiryAnalysis, "missing_fields" | "warnings" | "dimension_groups" | "hs_assessment" | "commodity_clarity">, string>;
+} satisfies Partial<Record<keyof InquiryAnalysis, string>>;
 
 function HsField({ analysis }: { analysis: InquiryAnalysis }) {
   const { hs_assessment: hs, hs6_candidates: field, commodity_clarity: clarity } = analysis;
@@ -64,6 +62,7 @@ const businessLabels: Record<string, string> = {
 
 const warningNames = {
   vague_commodity: "模糊品名预警", hs_code_review: "HS 编码复核",
+  pickup_transfer: "提货接驳待确认", destination_conflict: "运输目的地待核", importer_address: "收件与进口主体待核",
   ambiguous_date: "货好日歧义", imperial_units: "英制单位", fcc: "FCC 无线核验",
   air_chargeable_weight: "空运计费重", battery_magnetism: "UN38.3 与磁检", isf: "ISF 10+2",
   transport_conflict: "运输方式冲突", origin_options: "多个起运机场", destination_area: "目的机场待确认",
@@ -198,6 +197,73 @@ function displayValue(value: NonNullable<InquiryAnalysis[keyof typeof fieldNames
   return `${value.length} × ${value.width} × ${value.height} ${value.unit}`;
 }
 
+function ShipmentDetails({ analysis }: { analysis: InquiryAnalysis }) {
+  const { alternate_pols, pol, pod, requested_carriers, pickup_options, routing_options, packages, weight_reconciliation: totals } = analysis;
+  if (!packages && !requested_carriers && !pickup_options && !alternate_pols) return null;
+  const airports = alternate_pols?.map(p => p.value).join(" / ");
+  const pickup = /Nantong|南通/i.test(analysis.pickup_location?.value ?? "") ? "南通提货" : analysis.pickup_location?.value;
+  const routes = routing_options?.map(option => option.value);
+  return <section className={styles.part}>
+    {analysis.transport_mode?.value === "air" && <strong>
+      {analysis.incoterm?.value} {pickup && "· " + pickup + " → "}{pol?.value === "SZX" ? "深圳宝安 SZX → " : pol && pol.value + " → "}
+      {pod?.value.join(" / ") ?? "目的地待确认"} · 空运
+      {(!pol || airports) && "（" + [!pol && "默认起飞机场待确认", airports && airports + " 为备选"].filter(Boolean).join("，") + "）"}
+    </strong>}
+    {analysis.warnings.filter(w => ["pickup_transfer", "destination_conflict", "importer_address"].includes(w.code)).map(w => <p key={w.code}>{w.message}</p>)}
+    {requested_carriers && <div className={styles.badgeRow}>{requested_carriers.map(item =>
+      <Badge key={item.code} tone="accent" title={item.evidence_text}>{item.code} · 客户询价，待查</Badge>)}</div>}
+    {routes && <p>{routes.includes("direct") && routes.includes("indirect") ? "直飞与中转分别询价" :
+      routes.includes("direct") ? "直飞询价" : routes.includes("indirect") ? "中转询价" : "询价"}{routes.includes("flight_schedules") && "并附班期"}</p>}
+    {pickup_options && <p>{pickup_options.map(p => p.label).join(" / ")}{pickup_options.some(p => p.kind === "standard") && "（常规提货不做普货鉴定）"}</p>}
+    {packages && totals && <details>
+      <summary>{totals.rows.pieces} 件外包装 · {totals.rows.gross_weight_kg} kg 毛重 · {totals.rows.volume_cbm} m³</summary>
+      <table><thead><tr><th>包装</th><th>尺寸</th><th>毛重</th></tr></thead>
+        <tbody>{packages.map((p, i) => <tr key={i}><td>PKG {p.package_no ?? i + 1}</td>
+          <td>{p.length} × {p.width} × {p.height} {p.unit}<br />{p.reference_note}</td><td>{p.gross_weight_kg} kg</td></tr>)}</tbody></table>
+    </details>}
+    {totals?.conflict && <div role="alert"><strong>包装数据不一致，待核对</strong>
+      {([["邮件", totals.mail], ["分项", totals.rows], ["附件总计", totals.attachment]] as const).map(([label, value]) =>
+        value && <p key={label}>{label} · {value.pieces ?? "—"} 件 / {value.gross_weight_kg ?? "—"} kg / {value.volume_cbm ?? "—"} m³</p>)}
+    </div>}
+  </section>;
+}
+
+function CargoDetails({ analysis, check, open }: { analysis: InquiryAnalysis; check: Precheck | null; open: (key: string | null) => void }) {
+  const items = analysis.cargo_items;
+  if (!items?.length) return null;
+  const categories = [...new Set(items.map(item => item.category))];
+  const ai = items.filter(item => item.classification_source === "ai").length;
+  return <section className={styles.part}>
+    <h3>货物明细</h3>
+    <p>新增 {items.length} 行商品，归入 {categories.length} 类{analysis.packages && "，" + analysis.packages.length + " 件外包装" + (analysis.weight_reconciliation?.conflict ? "待核对" : analysis.weight_reconciliation?.mail?.pieces === analysis.packages.length ? "保持不变" : "")}</p>
+    <small>{ai > 0 && ai + " 行 AI 分类 · "}{ai < items.length ? "本地提取 / 分类待核" : "待复核"}</small>
+    {categories.map(category => <details open key={category} className={styles.part}>
+      <summary><strong>{category}</strong></summary>
+      <table aria-label={category + "明细"}><tbody>
+      {items.filter(item => item.category === category).map(item => {
+        const findings = check?.findings.filter(f => f.item_ids?.includes(item.line_id)) ?? [];
+        return <tr key={item.line_id}><td><details onToggle={event => { if (event.currentTarget.open) open(null); }}>
+          <summary>{item.line_id} · {item.raw_name} · {item.quantity} {item.unit}
+            <br /><small>{findings.some(f => f.priority === "high") ? "重点待核" : findings.length || !check || category === "其他待确认" ? "待确认" : "常规核对（未见专项线索）"}</small>
+          </summary>
+          <p>{item.subcategory} · {item.classification_source === "ai" ? "AI 分类" : "本地提取 / 分类待核"}</p>
+          <p>{item.evidence.source}{item.evidence.page && " · 第 " + item.evidence.page + " 页"}</p>
+          <mark>{item.evidence.quote}</mark>
+          {findings.map(f => <div key={f.title}>
+            <strong>{f.title}</strong><p>{f.reason}</p>
+            <p>首轮问什么 · {f.staged_docs?.first_round.join("、")}</p>
+            <p>什么情况下再要 · {f.staged_docs?.when_updated} · {f.staged_docs?.conditional.join("、")}</p>
+            <p>向谁要 · {f.owner}</p>
+            <div className={styles.badgeRow}>{f.refs.map(ref => <Button key={ref} size="sm" variant="secondary"
+              onClick={() => open(findingFingerprint(check!.inquiryId, f) + "|" + ref)}>{ref.startsWith("US-C") ? "查看真实裁定" : "查看政策"} · {ref}</Button>)}</div>
+          </div>)}
+        </details></td></tr>;
+      })}
+      </tbody></table>
+    </details>)}
+  </section>;
+}
+
 export function DeskWorkspace({ inquiries, products, anchors, complianceEntries }: {
   inquiries: InquirySample[];
   products: RouteProduct[];
@@ -219,6 +285,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   const [stage, setStage] = useState<Stage>("初询");
   const [reviews, setReviews] = useState<Record<string, ReviewRecord>>({});
   const [reviewDraft, setReviewDraft] = useState(false);
+  const [selection, setSelection] = useState<string | null>(null);
   const input = useRef({ inquiryId: "", inputVersion: 0, evidenceVersion: 0 });
   const pending = useRef<AbortController | null>(null);
   const parsedInput = useRef<typeof input.current | null>(null);
@@ -269,16 +336,20 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     if (!parsedResult || !review) return parsedResult;
     const previous = parsedResult.analysis;
     const otherWarnings = previous.warnings.filter(item => item.code !== "vague_commodity" && item.code !== "hs_code_review");
+    if (previous.cargo_items?.length || check?.cargo_items.length) {
+      return { ...parsedResult, analysis: analyzeLocally({ body: [text, ...attachments.map(item =>
+        "--- Attachment: " + item.file.name + " ---\n" + (item.manualText.trim() || item.complianceText || ""))].join("\n") }) };
+    }
     return { ...parsedResult, analysis: {
       ...previous, ...review, commodity: review.commodity ?? (previous.commodity && text.includes(previous.commodity.evidence_text) ? previous.commodity : null),
       warnings: [...review.warnings, ...otherWarnings],
     } };
-  }, [parsedResult, review, text]);
+  }, [parsedResult, review, text, check, attachments]);
   useEffect(() => {
     if (restored) writeDeskSession({ sampleId, text, result, draft, inquiryId, approvals, tone });
   }, [restored, sampleId, text, result, draft, inquiryId, approvals, tone]);
   const analysis = result?.analysis;
-  const routeNeedsConfirmation = analysis?.warnings.some(({ code }) => code === "transport_conflict" || code === "origin_options");
+  const routeNeedsConfirmation = analysis?.warnings.some(({ code }) => code === "transport_conflict" || code === "destination_conflict" || code === "origin_options");
   const missingContainer = analysis?.missing_fields.includes("箱型与箱量");
   const ready = analysis && !analysis.missing_fields.includes("明确的货好日") ? analysis.cargo_ready_date?.value : undefined;
   const strategies = analysis ? deskStrategies(analysis, text, externalRoutes) : [];
@@ -413,7 +484,11 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       setAnchorId("");
       setResult(data);
       if (compliance) setPrecheckStarted(true);
-      if (!compliance || !draft && draftVersion.current === version) setDraft(data.draft);
+      const untouched = !draft || (draft.en === parsedResult?.draft.en && draft.zh === parsedResult?.draft.zh);
+      if (draftVersion.current === version && (!compliance || untouched)) {
+        setDraft(data.draft);
+        setReviewDraft(false);
+      }
       setCopyStatus("");
       if (workspace.current && workspace.current.getBoundingClientRect().top < 0 && matchMedia("(min-width: 741px)").matches) {
         workspace.current.scrollIntoView({ block: "start" });
@@ -557,6 +632,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
                   <strong title={file.name}>{file.name}</strong>
                   {status === "needs_manual_text" && <MascotBadge pose="alert" />}
                   <Badge tone={status === "parsed" ? "accent" : status === "rejected" ? "danger" : "warning"}>{attachmentStatusLabels[status]}</Badge>
+                  {(manualText.trim() || attachment?.source === "manual") && <Badge tone="neutral">人工粘贴</Badge>}
                   <Button type="button" variant="ghost" size="sm" disabled={analyzing && !compliance || preparingAttachments} aria-label={`移除附件 ${file.name}`}
                     onClick={() => { reviseInput(); setAttachments((current) => current.filter((item) => item.id !== id)); }}>移除</Button>
                 </div>
@@ -603,15 +679,6 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
               setCompliance(event.target.checked);
             }} />
         </label>
-        {compliance && <div className={styles.badgeRow}>
-          <Button variant="secondary" size="sm" disabled={preparingAttachments} onClick={() => changeText(complianceMail, "", true)}>载入 TP-1213 邮件</Button>
-          <Button variant="secondary" size="sm" disabled={preparingAttachments || attachments.length >= 3 || attachments.some(item => item.file.name === "02_PL.txt")}
-            onClick={() => {
-              reviseInput();
-              const file = new File([compliancePacking], "02_PL.txt", { type: "text/plain" });
-              setAttachments(current => [...current, { id: crypto.randomUUID(), file, complianceText: compliancePacking, manualText: "" }]);
-            }}>补入同 PO 箱单</Button>
-        </div>}
       </div>
       {result && <InquiryReview result={result} onOpen={openKnowledge} key={inquiryId} />}
       <div className={styles.stack}>
@@ -633,6 +700,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
               </div>
             ) : (
               <>
+                <ShipmentDetails analysis={analysis} />
                 <dl className={styles.fields}>
                   {(Object.keys(fieldNames) as (keyof typeof fieldNames)[]).map((key) => {
                     if (key === "dimensions" && analysis.dimension_groups) {
@@ -661,6 +729,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
                     </dd></div>;
                   })}
                 </dl>
+                <CargoDetails analysis={analysis} check={precheck} open={setSelection} />
                 {analysis.missing_fields.length > 0 && <section className={styles.part}>
                   <h3>待确认字段</h3><div className={styles.badgeRow}>
                     {analysis.missing_fields.map((field) => <Badge key={field}>{field}</Badge>)}
@@ -711,6 +780,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
         </div>}
       </section>
       {precheck && <CompliancePanel key={"compliance-" + precheck.inquiryId} check={precheck} entries={complianceEntries} stage={stage}
+        selection={selection} setSelection={setSelection}
         mode={parsedInput.current && currentInput(parsedInput.current, input.current) ? result?.mode ?? "demo" : "demo"}
         autoOpen={precheckStarted} edited={reviewDraft} onStage={value => { reviseInput(false, false); setStage(value); }}
         onReview={(id, record) => setReviews(current => ({ ...current, [id]: record }))}

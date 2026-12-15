@@ -8,13 +8,13 @@ import styles from "./compliance-panel.module.css";
 
 const groups = ["中国出口", "运输要求", "美国进口"] as const;
 
-export function CompliancePanel({ check, entries, stage, onStage, onReview, onAdopt, autoOpen, mode, edited }: {
+export function CompliancePanel({ check, entries, stage, onStage, onReview, onAdopt, autoOpen, mode, edited, selection, setSelection }: {
+  selection: string | null; setSelection: (key: string | null) => void;
   check: Precheck; entries: PublicCompliance[]; stage: Stage; onStage: (stage: Stage) => void;
   onReview: (id: string, record: ReviewRecord) => void; onAdopt?: () => void; autoOpen: boolean;
   mode: "demo" | "live"; edited: boolean;
 }) {
   const { readiness, findings, facts } = check;
-  const [selection, setSelection] = useState<string | null>(null);
   const [seen, setSeen] = useState<string[]>([]);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [showAll, setShowAll] = useState(false);
@@ -24,11 +24,11 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
   useEffect(() => {
     if (!newFinding) return;
     setSeen(current => [...new Set([...current, ...keys])]);
-    if (autoOpen) setSelection(ranked[keys.indexOf(newFinding)].id);
+    if (autoOpen) setSelection(newFinding);
   }, [newFinding, autoOpen]);
   useEffect(() => setReasons({}), [check.inputVersion]);
-  const selected = findings.find(finding => finding.id === selection);
-  const related = entries.filter(entry => selected?.refs.includes(entry.id));
+  const selected = findings.find(finding => selection?.startsWith(findingFingerprint(check.inquiryId, finding)));
+  const related = entries.filter(entry => selected?.refs.includes(entry.id) && (!selection?.includes("]|") || selection.endsWith("|" + entry.id)));
   const shown = showAll ? ranked : ranked.slice(0, 3);
 
   return <div className={styles.stack}>
@@ -49,7 +49,7 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
     <Card className={styles.card}>
       <div className={styles.heading}><h2>出海合规预审风险</h2><Badge tone="neutral">{findings.length} 项</Badge></div>
       <p>PO {check.po ?? "未知"} · {facts.route ?? "目的地未知"} · {facts.incoterm ?? "条款未知"}{facts.transport ? (" · " + (facts.transport === "ocean" ? "海运" : "空运")) : ""}</p>
-      <p>{facts.containers ?? "—"} × {facts.unitType ?? "柜型未知"} · 毛重 {facts.gross?.toLocaleString("en-US") ?? "未知"} kg
+      <p>{facts.transport === "air" ? (facts.pieces ?? "—") + " 件" : (facts.containers ?? "—") + " × " + (facts.unitType ?? "柜型未知")} · 毛重 {facts.gross?.toLocaleString("en-US") ?? "未知"} kg
         {facts.value && <> · 货值 {facts.value.currency} {facts.value.amount?.toLocaleString("en-US")}</>}</p>
       <details><summary>主体、原产及文件证据</summary>
         <p>委托出口方 {facts.roles.actual_exporter ?? "未知"} · 代理出口方 {facts.roles.export_agent ?? "未知"} · 生产商 {facts.roles.producer ?? "未知"}</p>
@@ -67,8 +67,8 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
           {groupShown.length === 0 && <p className={styles.groupHint}>
             {groupTotal === 0 ? "当前无命中" : `已命中 ${groupTotal} 项，点击下方「展开其余风险」查看`}
           </p>}
-          {groupShown.map(finding => <article key={finding.id} className={styles.finding} data-priority={finding.priority}>
-            <Button size="sm" variant="secondary" onClick={() => setSelection(finding.id)}>{finding.id} · {finding.title}</Button>
+          {groupShown.map(finding => <article key={findingFingerprint(check.inquiryId, finding)} className={styles.finding} data-priority={finding.priority}>
+            <Button size="sm" variant="secondary" onClick={() => setSelection(findingFingerprint(check.inquiryId, finding))}>{finding.id} · {finding.item_ids?.join("、")} {finding.title}</Button>
             <p>{finding.reason}</p><p>责任人 {finding.owner} · 暂缓 {finding.restricted}</p>
             <p>{finding.next}</p>
             <details><summary>原文与依据</summary>{finding.evidence.map((item, index) =>
@@ -130,7 +130,7 @@ function Reference({ entry }: { entry: PublicCompliance }) {
   return <article className={styles.reference}>
     <strong>{entry.id} · {entry.title}</strong>
     <p>{entry.agency} · {entry.published_on ?? "发布日未知"}{entry.actor ? " · 责任主体 " + entry.actor : ""}</p>
-    <p>{entry.citation ?? entry.summary}</p>
+    {entry.citation && <p>{entry.citation}</p>}<p>{entry.summary}</p>
     {entry.version_notes && <p>{entry.version_notes}</p>}
     {entry.official_sources.map(source => <a className="inline-action" key={source.url} href={source.url} rel="noreferrer" target="_blank">{source.label}</a>)}
   </article>;

@@ -1,6 +1,8 @@
 import type { InquiryAnalysis } from "../../shared/schema";
 import { cargoMentions } from "./inquiry-cargo";
 import { cubicCentimeters, reportedContainerWeight } from "./inquiry-check";
+import { itemFindings } from "./compliance-precheck";
+import { usDestination } from "./hs-commodity";
 
 const questions = {
   "运输方式": ["Would you prefer ocean freight or air freight?", "请问您希望采用海运还是空运？"],
@@ -99,7 +101,49 @@ function packingAcknowledgement({ pieces, gross_weight: gross, dimensions, dimen
   };
 }
 
+export function airBrief(analysis: InquiryAnalysis) {
+  const { requested_carriers, pickup_options, routing_options, alternate_pols, cargo_items, pol, pod } = analysis;
+  if (analysis.transport_mode?.value !== "air" || !(requested_carriers || pickup_options || alternate_pols || cargo_items)) return;
+  const options = alternate_pols?.map(item => item.value).join(" / ");
+  const carriers = requested_carriers?.map(item => item.code).join(" / ");
+  const transfer = /Nantong|南通/i.test(analysis.pickup_location?.value ?? "");
+  const conflict = analysis.warnings.some(w => w.code === "destination_conflict");
+  const us = !conflict && usDestination("", pod?.value);
+  const checks = itemFindings(cargo_items ?? [], us, true);
+  const parts: [string, string][] = [];
+  if (conflict) parts.push(["Please confirm the destination airport before we quote.", "请先确认最终目的机场。"]);
+  if (analysis.warnings.some(w => w.code === "importer_address")) parts.push(["Please clarify the consignee’s relationship with the U.S. importer.", "请确认收件方与美国实际进口方关系。"]);
+  if (analysis.weight_reconciliation?.conflict) parts.push(["Please reconcile the email, package rows and packing list totals.", "请核对邮件、各包装分项和箱单总计的差异。"]);
+  if (pol) parts.push(["We will check air freight ex " + pol.value + (conflict || !pod ? "" : " to " + pod.value.join("/")) + ".", "我们将从 " + pol.value + " 起飞的方案开始询价。"]);
+  else parts.push(["Please confirm the preferred departure airport.", "请确认首选起飞机场。"]);
+  if (options) parts.push(["We will also check the alternative ex " + options + ".", "备选起飞机场 " + options + " 也会一并询价。"]);
+  if (carriers) parts.push(["We will request separate quotes from " + carriers + ", subject to availability.", "我们会向 " + carriers + " 分别询价，以实际可用方案为准。"]);
+  const routes = routing_options?.map(option => option.value);
+  if (routes?.length) {
+    const modes = routes.filter(x => x !== "flight_schedules");
+    parts.push(["We will check " + (modes.join(" and ") || "routing") + " options" + (routes.includes("flight_schedules") ? " with flight schedules" : "") + ".",
+      "我们将核对" + modes.map(m => m === "direct" ? "直飞" : "中转").join("与") + "方案" + (routes.includes("flight_schedules") ? "及班期" : "") + "。"]);
+  }
+  if (pickup_options) parts.push(["We will compare " + pickup_options.map(p => p.kind + " pickup").join(" and ") + (transfer ? " in Nantong" : "") + ".",
+    "我们会核对" + (transfer ? "南通" : "") + pickup_options.map(p => p.label).join("与") + "的报价。"]);
+  if (transfer && pol) parts.push(["Please confirm the pickup transfer from Nantong to " + [pol.value, options].filter(Boolean).join(" / ") + ".",
+    "请确认南通提货至 " + [pol.value, options].filter(Boolean).join(" / ") + " 的接驳安排。"]);
+  const generic = analysis.commodity_clarity?.follow_up;
+  if (!cargo_items && generic) parts.push([generic.en, generic.zh]);
+  for (const question of new Map(checks.flatMap(check => check.questions).map(q => [q.id, q])).values()) {
+    parts.push([question.en, question.zh]);
+  }
+  if (checks.some(check => check.refs.includes("US-11"))) parts.push(["Import duties remain subject to review by the importer.", "进口税费待进口方复核。"]);
+  parts.push(["We can check air freight in parallel. Final acceptance is subject to airline review.", "可先并行询空运费，最终收运以航司审核为准。"]);
+  return { en: parts.map(pair => pair[0]).join("\n"), zh: parts.map(pair => pair[1]).join("\n") };
+}
+
 export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof replyPriorities[number] | null) {
+  const brief = airBrief(analysis);
+  if (brief) return {
+    en: "Hello,\n\nThank you for your inquiry.\n\n" + brief.en + "\n\nAny rate, schedule, and space are subject to confirmation.\n\nBest regards,",
+    zh: "您好，\n\n感谢您的询价。\n\n" + brief.zh + "\n\n价格、班期和舱位均以进一步确认为准。\n\n顺祝商祺",
+  };
   const followUps: [string, string][] = [];
   const compliance: [string, string][] = [];
   const warningCodes = new Set(analysis.warnings.map(({ code }) => code));

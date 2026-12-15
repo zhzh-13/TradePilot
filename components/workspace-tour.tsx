@@ -32,7 +32,7 @@ const tours: Record<TourRoute, Tour> = {
     ],
   },
   hub: {
-    title: "知识与外部资源库",
+    title: "资源库",
     steps: [
       { title: "航线筛选与对比", body: "在航线资源视图按运输方式或关键词筛选，再对比时效和指导价。", target: "hub-compare", fallback: "hub-views" },
       { title: "录入外部航线", body: "点击这里打开录入表单，粘贴同行报价后让 AI 填表，再人工核对。", target: "hub-route-entry" },
