@@ -91,7 +91,7 @@ export function findDraftHsMentions(draftText: string): string[] {
     const contexts = [...clause.matchAll(hsContext)];
     if (contexts.length) {
       let numberEnd = clauseStart;
-      for (const match of clause.matchAll(/(?<![\p{L}\p{N}])\d{4}/gu)) {
+      for (const match of clause.matchAll(/(?<![A-Za-z0-9])\d{4}/g)) {
         const offset = clauseStart + match.index;
         if (offset < numberEnd) continue;
         const number = codeAt(text, offset);

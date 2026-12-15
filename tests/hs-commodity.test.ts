@@ -228,6 +228,20 @@ test("draft HS context catches all variants before and after the code label", as
   }
 });
 
+test("draft HS context catches codes adjacent to Chinese text without blocking logistics references", () => {
+  for (const [draft, digits] of [
+    ["税号预计为123456", "123456"],
+    ["用123456作为税号", "123456"],
+    ["建议归入961700", "961700"],
+    ["按9617.00申报税号", "961700"],
+    ["税号大概是123456", "123456"],
+  ]) assert.deepEqual(findDraftHsMentions(draft), [digits], draft);
+
+  for (const draft of ["订单号19617001，请确认税号", "共1200件，请确认税号", "2026年请确认税号", "型号D1800请确认税号"]) {
+    assert.deepEqual(findDraftHsMentions(draft), [], draft);
+  }
+});
+
 test("explicit Chinese HS labels preserve the original code, evidence and six-digit prefix", () => {
   for (const [label, raw, digits] of [
     ["HS编码：", "9403.40.9060", "9403409060"], ["HS 编码为 ", "123456", "123456"],
@@ -271,13 +285,14 @@ test("natural language labels preserve the original digits and verbatim evidence
   }
 });
 
-test("classification context detects headings within 30 characters without treating logistics numbers as codes", () => {
+test("classification context detects headings within the configured window and filters logistics numbers", () => {
   for (const prefix of ["classified under", "classify under", "under heading", "subheading", "tariff heading", "归类为", "归入", "归到", "品目", "税目"]) {
     assert.deepEqual(findDraftHsMentions(prefix + " (proposed) 9403.40.9060"), ["9403409060"], prefix);
   }
   assert.deepEqual(findDraftHsMentions("Classified under heading 9617.00."), ["961700"]);
   assert.deepEqual(findDraftHsMentions("Under heading 9403 40 9060 or 8517.62"), ["9403409060", "851762"]);
-  assert.deepEqual(findDraftHsMentions("归类为" + "请".repeat(31) + "123456"), []);
+  assert.deepEqual(findDraftHsMentions("归类" + "请".repeat(40) + "123456"), ["123456"]);
+  assert.deepEqual(findDraftHsMentions("归类" + "请".repeat(41) + "123456"), []);
   for (const phrase of ["2026-12-15", "2026", "1998", "USD 123456", "123456 USD", "$123456", "PO #123456", "PO TP-1213",
     "订单号 19617001", "PO 9617 00 0090", "123456 kg", "123456 cbm", "123456 pcs", "123456 cartons", "123456 件", "123456箱", "123456托"]) {
     assert.deepEqual(findDraftHsMentions("Under heading " + phrase), [], phrase);
