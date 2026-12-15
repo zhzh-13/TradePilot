@@ -15,7 +15,7 @@ import {
 } from "@/lib/rules/inquiry-check";
 import { draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
 import { checkRisk } from "@/lib/rules/risk-check";
-import { findDraftHsMentions, isComputerProduct, mainHs6 } from "@/lib/rules/hs-commodity";
+import { findDraftHsMentions, hasDeclarationContext, isComputerProduct, mainHs6 } from "@/lib/rules/hs-commodity";
 import { simulatorIntent } from "@/lib/simulator-intent";
 
 export const isLlmConfigured = () => Boolean(process.env.OPENAI_API_KEY?.trim());
@@ -114,6 +114,14 @@ function declaredValues(text: string) {
     return [{ start: match.index, end: match.index + match[0].length,
       key: `${valueCurrency[curr] ?? curr}:${toNumber(match[2] ?? match[3])}` }];
   });
+}
+
+function documentReference(text: string, mention: RegExpExecArray) {
+  const label = text.slice(0, mention.index).match(/(?:\b(p\.?o\.?|purchase order|order|invoice)(?:[ \t]*(?:number|no\.?|id))?|(采购订单|采购单|订单|发票)(?:编号|号)?)[ \t#:=：-]*$/i);
+  if (!label) return;
+  const name = (label[1] ?? label[2]).toLowerCase();
+  const kind = name === "invoice" || name === "发票" ? "invoice" : name === "order" || name === "订单" ? "order" : "po";
+  return kind + ":" + mention[0];
 }
 
 function customerSafetyIssue(text: string, source: string, forbiddenTerms: readonly string[]) {
@@ -543,11 +551,26 @@ export async function analyzeInquiry(
   const allowedCargo = allowedCargoNumbers(text, analysis);
   const originalCodes = new Set(analysis.hs_assessment?.codes.map(code => code.digits));
   const referenceCodes = analysis.hs_assessment?.source === "explicit" ? [] : analysis.hs6_candidates?.value ?? [];
+  const originalText = text.normalize("NFKC");
   const internalOnly = referenceCodes.map(code => {
     const pattern = new RegExp("(?<!\\d)" + code.slice(0, 4) + "[.\\s]*" + code.slice(4) + "(?:[.\\s]*\\d{2}){0,2}(?!\\d)", "g");
-    const originals = new Set((text.normalize("NFKC").match(pattern) ?? []).map(value => value.replace(/\D/g, "")));
-    return { pattern, originals };
+    const references = new Set(Array.from(originalText.matchAll(pattern), match => documentReference(originalText, match)));
+    return { pattern, references };
   });
+  function exposesReferenceCode(draft: string) {
+    if (!internalOnly.length) return false;
+    // Keep "Order No." and "P.O." with their numbers when checking each sentence.
+    for (const sentence of draft.split(/[。!?]|(?<!\bNo)(?<!\bP\.O)\.(?=\s|$)/i)) {
+      for (const { pattern, references } of internalOnly) {
+        for (const mention of sentence.matchAll(pattern)) {
+          if (originalCodes.has(mention[0].replace(/\D/g, ""))) continue;
+          const reference = documentReference(sentence, mention);
+          if (!reference || !references.has(reference) || hasDeclarationContext(sentence)) return true;
+        }
+      }
+    }
+    return false;
+  }
   const acceptedDraft = (field: "draft_en" | "draft_zh", question: string | undefined, condition: string) => {
     if (result.discardedFields.includes(field)) return { reason: "AI 草稿可能泄露内部信息。" };
     const parsed = draftText.safeParse(raw[field]);
@@ -558,8 +581,7 @@ export async function analyzeInquiry(
     if (safetyIssue) return { reason: safetyIssue };
     const normalized = cleaned.normalize("NFKC");
     const unverifiedCode = findDraftHsMentions(normalized).some(digits => !originalCodes.has(digits))
-      || internalOnly.some(({ pattern, originals }) =>
-        normalized.match(pattern)?.some(mention => !originals.has(mention.replace(/\D/g, ""))));
+      || exposesReferenceCode(normalized);
     const claim = /走私|违法|罚款|罚金|保证清关|包清关|(?:最终|确定|已自动)(?:归类|税号)|税率.{0,20}%|\b(?:smuggl\w*|illegal|penalt(?:y|ies)|fines?|guarantee\w* (?:customs )?clearance|final (?:classification|HS code))\b|(?:duty|tariff|tax).{0,20}%/i;
     if (unverifiedCode || claim.test(normalized)) {
       return { reason: "AI 草稿包含未经核定的归类、税费或合规结论。" };
