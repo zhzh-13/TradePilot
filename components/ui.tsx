@@ -37,17 +37,20 @@ export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
   return <textarea {...props} className={`input textarea ${className ?? ""}`} />;
 }
 
-export function Tabs<T extends string>({ value, onChange, items, label }: {
+export function Tabs<T extends string>({ value, onChange, items, label, idPrefix }: {
   value: T;
   onChange: (value: T) => void;
   items: { value: T; label: ReactNode }[];
   label?: string;
+  idPrefix?: string;
 }) {
   const tabs = useRef<HTMLDivElement>(null);
   return (
     <div className="tabs" role="tablist" aria-label={label} ref={tabs}>
       {items.map((item, index) => (
         <button key={item.value} type="button" role="tab" aria-selected={item.value === value}
+          id={idPrefix ? `${idPrefix}-tab-${item.value}` : undefined}
+          aria-controls={idPrefix ? `${idPrefix}-panel-${item.value}` : undefined}
           tabIndex={item.value === value ? 0 : -1} onClick={() => onChange(item.value)}
           onKeyDown={(event) => {
             const nextIndex = {

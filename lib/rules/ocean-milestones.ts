@@ -12,10 +12,10 @@ export const OCEAN_MILESTONE_TEMPLATES = [
 
 export const AIR_MILESTONE_TEMPLATES = [
   { key: "booking", label: "订舱配舱" },
-  { key: "cargo_acceptance", label: "交仓安检与电池／磁检核放" },
-  { key: "departure", label: "截单起飞 ETD" },
-  { key: "arrival", label: "落地清关 ETA" },
-  { key: "delivery", label: "提货派送" },
+  { key: "cargo_acceptance", label: "入仓、安检与出口放行" },
+  { key: "departure", label: "运单、交单与实际起飞" },
+  { key: "arrival", label: "落地、清关与放货" },
+  { key: "delivery", label: "交付与结案" },
 ] as const;
 
 const dayMs = 24 * 60 * 60 * 1000;
@@ -66,7 +66,6 @@ export function buildOceanDemoOrder(
     times = [confirmedAt, pickup, filing, cutoff, departure, arrival,
       destinationTime(product.pod, shiftDate(product.eta, 4), "16:00")];
   } else {
-    // Basic proposal for A to calibrate against airline acceptance and screening.
     times = [confirmedAt, cutoff, departure, arrival,
       destinationTime(product.pod, shiftDate(product.eta, 1), "16:00")];
   }

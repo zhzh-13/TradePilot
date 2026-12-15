@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { callAiJson } from "@/lib/ai-client";
 import { customerForbiddenTerms, safeCustomerText } from "@/lib/llm";
-import { privateOrderIds, publicReferencePrefix, renderTimelineFacts, timelineFacts } from "@/lib/timeline-facts";
+import { createAirSnapshot } from "@/lib/air-fulfillment";
+import { airCustomerDraft, airReview, privateOrderIds, publicReferencePrefix, renderTimelineFacts, timelineFacts } from "@/lib/timeline-facts";
 import { DemoOrderSchema } from "@/shared/schema";
 
 const requestSchema = z.object({ action: z.enum(["progress", "review"]), order: DemoOrderSchema }).strict();
@@ -38,6 +39,12 @@ export async function POST(request: Request) {
   const fail = (error: string, status?: number) => respond({ ok: false, error }, status);
   if (!parsed.success) return fail("订单资料无效，请重新选择订单。", 400);
   const { action, order } = parsed.data;
+  if (order.product.transport_mode === "air") {
+    const air = order.air ?? createAirSnapshot(order);
+    if (action === "progress") return respond({ ok: true, progress: airCustomerDraft(order, air) });
+    const { title, points, english, zhihu, recorded } = airReview(order, air);
+    return recorded.length ? respond({ ok: true, review: { title, points, english, zhihu } }) : fail("请先登记至少一项带凭据的空运子项。");
+  }
   const facts = timelineFacts(order);
   const publicNodes = facts.nodes.map(({ reference: _reference, ...node }) => node);
   if (action === "progress") {

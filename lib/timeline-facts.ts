@@ -1,3 +1,4 @@
+import { airProgress, currentAirEvent } from "./air-fulfillment";
 import { milestoneParts } from "./fulfillment";
 import { destinationZone } from "./rules/ocean-milestones";
 import type { DemoOrder } from "../shared/schema";
@@ -50,6 +51,63 @@ export function timelineFacts(order: DemoOrder) {
       ? [row(node.key as keyof typeof names, planned, node.confirmed_at, node.evidence_reference)] : [];
   });
   return { mode: transport_mode, pol, pod, etd, eta, nodes };
+}
+
+export function airCustomerDraft(order: DemoOrder, air: NonNullable<DemoOrder["air"]>) {
+  const state = airProgress(air);
+  const { pol, pod } = order.product;
+  const actual = (key: Parameters<typeof currentAirEvent>[1]) => {
+    const record = currentAirEvent(air, key);
+    return record.confirmed ? record.event?.actual : null;
+  };
+  const { departed, arrived } = state;
+  const airport = air.scope === "airport";
+  const pendingHandoff = !actual("terminalRelease") ||
+    Boolean(air.events.importRelease && air.events.importRelease.status !== "na" && !actual("importRelease"));
+  const lines: [string, string][] = [[pol + " → " + pod, pol + " → " + pod]];
+  if (state.awaitingFlight) {
+    lines.push(["The shipment is awaiting flight reassignment or confirmation of loading on the revised flight.",
+      "本票待改配或待核实改配航班上的实际装机。"]);
+  } else if (state.exportOrderConflict) {
+    lines.push(["We are checking the export release and departure records before confirming shipment progress.",
+      "正在核对出口放行和实际起飞凭据，运输与交付结果待确认。"]);
+  } else if (arrived) {
+    lines.push([`Actual arrival (ATA): ${arrived}.`, `实际到达 ATA ${arrived}。`]);
+    if (pendingHandoff) lines.push(["Destination clearance or terminal release is still pending.",
+      "目的站清关或货站放货仍待确认。"]);
+  } else if (departed) {
+    lines.push([`Actual departure (ATD): ${departed}.`, `实际起飞 ATD ${departed}。`]);
+  } else {
+    lines.push(actual("bookingReceipt") ? ["Booking confirmed. Actual loading and departure are pending confirmation.",
+      "订舱已确认，实际装机和起飞待核。"] : ["Awaiting written booking confirmation. Actual departure is pending.",
+      "待承运人书面确认订舱，实际起飞待核。"]);
+  }
+  // Retain the original plan internally; neither old nor unconfirmed replacement times belong in this draft.
+  if (!state.awaitingFlight && !state.exportOrderConflict && !departed && air.flight.etd) lines.push([`Estimated departure (ETD): ${air.flight.etd}.`, `预计起飞 ETD ${air.flight.etd}。`]);
+  if (!state.awaitingFlight && !state.exportOrderConflict && !arrived && air.flight.eta) lines.push([`Estimated arrival (ETA): ${air.flight.eta}.`, `预计到达 ETA ${air.flight.eta}。`]);
+  if (state.complete && !state.awaitingFlight) lines.push(airport
+    ? ["Airport handover is complete.", "机场交接已完成。"] : ["Delivery has been confirmed by POD.", "派送签收已确认。"]);
+  else if (!state.awaitingFlight && arrived && state.stages.some(stage => stage.timeConflict)) {
+    lines.push(["We are checking the destination records before confirming handover.", "正在核对目的站记录，交付结果待确认。"]);
+  } else if (!state.awaitingFlight && arrived && !pendingHandoff && !actual(airport ? "airportHandover" : "pod")) lines.push(airport
+    ? ["Airport handover is pending.", "机场交接待确认。"] : ["Delivery is pending confirmation.", "末端交付待确认。"]);
+  if (air.nextUpdate && !state.complete) lines.push([`Next update by ${air.nextUpdate}.`, `下次更新时间 ${air.nextUpdate}。`]);
+  return { en: lines.map(([en]) => en).join("\n"), zh: lines.map(([, zh]) => zh).join("\n") };
+}
+
+export function airReview(order: DemoOrder, air: NonNullable<DemoOrder["air"]>) {
+  const state = airProgress(air);
+  const recorded = state.stages.flatMap((stage) => stage.active.filter(({ confirmed }) => confirmed).map(({ label }) => label));
+  const changes = air.exceptions.length;
+  const outcome = state.complete ? "适用节点均已登记，物流结案。" : "物流仍待核，按本票时间线跟进未完成事项。";
+  const points = [
+    `本票有 ${recorded.length} 个当前有效的凭据项，登记了 ${changes} 条异常。${outcome}`,
+    "逐项核对复磅、报关放行、实装和到达凭据，登记异常及交接结果。",
+  ];
+  const english = state.complete ? "The agreed handover is complete. Thank you."
+    : "We are checking the outstanding shipment milestones and will update you once confirmed.";
+  return { title: `${air.demo ? "模拟 · " : ""}空运履约复盘`, points, english, zhihu: points.join("\n\n"),
+    scenario: `${air.demo ? "合成演示单 · " : ""}空运 ${order.product.pol} → ${order.product.pod}`, outcome, recorded };
 }
 
 type Facts = ReturnType<typeof timelineFacts>;

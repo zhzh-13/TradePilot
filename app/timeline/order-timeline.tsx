@@ -10,6 +10,9 @@ import { MascotBadge } from "@/components/mascot-badge";
 import { ReviewCardForm } from "@/components/review-card";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { confirmOrderNode, milestoneParts, sceneTags } from "@/lib/fulfillment";
+import { AirTimeline } from "./air-timeline";
+import { EvidenceFiles, EvidencePicker } from "./evidence-files";
+import { oceanEvidenceScope, saveWithEvidence } from "@/lib/timeline-evidence";
 import { addOrder, listOrders, useLocalAssets } from "@/lib/local-store";
 import { OCEAN_MILESTONE_TEMPLATES } from "@/lib/rules/ocean-milestones";
 import { customerReference, publicReferencePrefix, timelineFacts } from "@/lib/timeline-facts";
@@ -62,6 +65,24 @@ function describeNode(milestone: DemoOrder["nodes"][number]) {
   const status = confirmed ? "已确认" : received ? "部分确认" : !parts && milestone.confirmed_at
     ? "早期记录" : milestone.scheduled_at ? "计划" : "待安排／待核";
   return { milestone, parts, state, status };
+}
+
+function oceanReceipt(order: DemoOrder, key: string, part?: MilestonePart) {
+  const node = order.nodes.find(item => item.key === key);
+  return part ? node?.parts?.[part] : node;
+}
+
+function OceanDocuments({ order, node, part }: { order: DemoOrder; node: string; part?: MilestonePart }) {
+  const receipt = oceanReceipt(order, node, part);
+  if (!receipt?.confirmed_at || !receipt.evidence_reference) return null;
+  const scope = oceanEvidenceScope(order, node, receipt, part);
+  function isCurrent() {
+    const latest = listOrders().find(item => item.id === order.id);
+    const now = latest && oceanReceipt(latest, node, part);
+    return Boolean(latest && now?.confirmed_at && now.evidence_reference
+      && oceanEvidenceScope(latest, node, now, part) === scope);
+  }
+  return <EvidenceFiles key={scope} scope={scope} supplement isCurrent={isCurrent} />;
 }
 
 function ActualEvidence({ confirmed_at, evidence_reference }: Pick<DemoOrder["nodes"][number], "confirmed_at" | "evidence_reference">) {
@@ -172,11 +193,14 @@ function OrderDrafts({ order, existing, example, complete }: { order: DemoOrder;
   </>;
 }
 
-export function OrderTimeline({ initialOrder, demoOrder, demoReview }: { initialOrder?: string; demoOrder: DemoOrder; demoReview: KnowledgeCard }) {
+export function OrderTimeline({ initialOrder, demoOrder, airDemo, demoReview }: { initialOrder?: string; demoOrder: DemoOrder; airDemo: DemoOrder; demoReview: KnowledgeCard }) {
   const { orders, knowledgeCards } = useLocalAssets();
   const [orderId, setOrderId] = useState(initialOrder ?? "");
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState<{ orderId: string; key: string; label: string; part?: MilestonePart } | null>(null);
+  const [proof, setProof] = useState<File | null>(null);
+  const [savingProof, setSavingProof] = useState(false);
+  const pendingProof = useRef(false);
   const order = orderId ? orders.find((item) => item.id === orderId) : orders.at(-1);
   const missingOrder = orderId && !order;
   const mode = order?.product.transport_mode ?? "ocean";
@@ -187,31 +211,56 @@ export function OrderTimeline({ initialOrder, demoOrder, demoReview }: { initial
   const pendingIndex = nodes.findIndex(({ state }) => state !== "confirmed");
   const deviations = new Map(order ? timelineFacts(order).nodes.map(({ key, dayDifference }) => [key as string, dayDifference]) : []);
 
-  function confirmMilestone(event: FormEvent<HTMLFormElement>) {
+  function closeConfirmation() {
+    if (pendingProof.current) return;
+    setProof(null);
+    setConfirming(null);
+    setError("");
+  }
+
+  async function confirmMilestone(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const current = listOrders().find((item) => item.id === confirming?.orderId);
-    if (!current || !confirming) return;
+    if (pendingProof.current || !confirming) return;
+    const { orderId, key, part } = confirming;
+    const current = listOrders().find(item => item.id === orderId);
     const values = new FormData(event.currentTarget);
+    pendingProof.current = true;
+    setSavingProof(true);
+    setError("");
     try {
+      if (!current) throw new RangeError("订单已变更，请刷新后重新选择。");
       let reference = String(values.get("reference") ?? "").trim();
       if (values.has("publicReference")) {
         const allowed = customerReference(reference, current);
         if (!allowed) throw new RangeError("对客凭据须为 4–40 位字母、数字、短横线或下划线组成的独立编号。");
         reference = publicReferencePrefix + allowed;
       }
-      const updated = confirmOrderNode(current, confirming.key, String(values.get("actual") ?? ""), reference, new Date(), confirming.part);
-      if (updated !== current) addOrder(updated);
+      const now = new Date();
+      const actual = String(values.get("actual") ?? "");
+      const proposed = confirmOrderNode(current, key, actual, reference, now, part);
+      const receipt = oceanReceipt(proposed, key, part);
+      if (proposed === current || !receipt?.confirmed_at) throw new RangeError("节点已更新，请关闭后重新查看。");
+      const scope = oceanEvidenceScope(proposed, key, receipt, part);
+      await saveWithEvidence(proof, scope, () => {
+        const latest = listOrders().find(item => item.id === orderId);
+        if (!latest || latest.confirmed_at !== current.confirmed_at || latest.inquiry_id !== current.inquiry_id) {
+          throw new RangeError("订单已变更，请刷新后重新选择。");
+        }
+        const updated = confirmOrderNode(latest, key, actual, reference, now, part);
+        if (updated === latest) throw new RangeError("节点已更新，请关闭后重新查看。");
+        addOrder(updated);
+      });
+      setProof(null);
       setConfirming(null);
-      setError("");
     } catch (cause) {
       setError(cause instanceof RangeError ? cause.message : "节点未保存，请检查浏览器存储权限后重试。");
-    }
+    } finally { pendingProof.current = false; setSavingProof(false); }
   }
 
-  function loadDemo() {
+  function loadDemo(selected: DemoOrder) {
     try {
-      if (!listOrders().some(({ id }) => id === demoOrder.id)) addOrder(demoOrder);
-      setOrderId(demoOrder.id);
+      if (!listOrders().some(({ id }) => id === selected.id)) addOrder(selected);
+      setOrderId(selected.id);
       setError("");
     } catch {
       setError("演示订单未保存，请检查浏览器存储权限后重试。");
@@ -230,10 +279,12 @@ export function OrderTimeline({ initialOrder, demoOrder, demoReview }: { initial
         <Link className="inline-action" href="/hub?card=planned-and-actual-milestones">
           <BookOpen size={15} aria-hidden="true" />查看 ETD、ETA 与 ATD 说明
         </Link>
-        <Button variant="secondary" onClick={loadDemo} disabled={order?.id === demoOrder.id}>载入订舱演示单</Button>
+        <Button variant="secondary" onClick={() => loadDemo(demoOrder)} disabled={order?.id === demoOrder.id}>载入订舱演示单</Button>
+        <Button variant="secondary" onClick={() => loadDemo(airDemo)}>载入空运演示单 AIR-01</Button>
       </div>
       {error && !confirming && <p className="error-text" role="alert">{error}</p>}
-      <div className={styles.dispatch}>
+      {order && mode === "air" ? <AirTimeline key={order.id} order={order} demo={airDemo}
+        review={knowledgeCards.find(({ id }) => id === `review-${order.id}`)} /> : <div className={styles.dispatch}>
         <section className={`panel ${styles.manifest}`} aria-label="运输计划">
           <div className={styles.photo} data-mode={mode}>
             {order ? <>
@@ -291,6 +342,7 @@ export function OrderTimeline({ initialOrder, demoOrder, demoReview }: { initial
                     : order && state !== "confirmed" && <p className={styles.scheduled}>计划时间待核</p>}
                   {parts && (milestone.confirmed_at || milestone.evidence_reference) && <p className={styles.note}>早期合并记录，具体事项待核。</p>}
                   <ActualEvidence confirmed_at={milestone.confirmed_at} evidence_reference={milestone.evidence_reference} />
+                  {order && !parts && <OceanDocuments order={order} node={milestone.key} />}
                   {order && parts && <div className={styles.parts}>
                     {parts.map(({ key, label }) => {
                       const receipt = milestone.parts?.[key];
@@ -299,7 +351,8 @@ export function OrderTimeline({ initialOrder, demoOrder, demoReview }: { initial
                           <h4>{label}</h4>
                           <span className={styles.status} data-state={receipt ? "confirmed" : "pending"}>{receipt ? "已确认" : "待核"}</span>
                         </div>
-                        {receipt ? <ActualEvidence {...receipt} /> : <Button size="sm" variant="secondary"
+                        {receipt ? <><ActualEvidence {...receipt} /><OceanDocuments order={order} node={milestone.key} part={key} /></>
+                          : <Button size="sm" variant="secondary"
                           onClick={() => { setConfirming({ orderId: order.id, key: milestone.key, label, part: key }); setError(""); }}
                           aria-label={`确认子项 ${label}`}>登记实际与凭据</Button>}
                       </section>;
@@ -320,17 +373,18 @@ export function OrderTimeline({ initialOrder, demoOrder, demoReview }: { initial
             <div className={styles.reviewBody} data-tour-target="timeline-review"><p className="muted">成交后可记录履约复盘。</p></div>
           </section>}
         </div>
-      </div>
-      <Dialog open={!!confirming} title={`登记实际节点 ${confirming?.label ?? ""}`} onClose={() => { setConfirming(null); setError(""); }}>
+      </div>}
+      <Dialog open={!!confirming} title={`登记实际节点 ${confirming?.label ?? ""}`} onClose={closeConfirmation}>
         {confirming && <form className={styles.routeForm} onSubmit={confirmMilestone}>
           <label className={styles.formField}>{confirming.key === "departure" ? "实际离港／起飞 ATD（含时区）" : "实际时间（含时区）"}
             <Input name="actual" placeholder="2026-12-06T13:15+08:00" maxLength={35} required /></label>
           <label className={styles.formField}>凭据编号或来源摘要
             <Input name="reference" placeholder={confirming.part === "empty_return" ? "如设备交接单 EIR 编号或还空回执" : undefined} maxLength={160} required />
           </label>
-          <label className={styles.checkbox}><input type="checkbox" name="publicReference" /> 凭据可用于对客播报</label>
+          <label className={styles.checkbox}><input type="checkbox" name="publicReference" /> 仅将文字编号用于对客播报</label>
+          <EvidencePicker file={proof} pick={file => { setProof(file); setError(""); }} disabled={savingProof} />
           {error && <p role="alert" className="error-text">{error}</p>}
-          <div><Button type="submit">保存实际节点</Button></div>
+          <div><Button type="submit" disabled={savingProof}>{savingProof ? "保存中…" : "保存实际节点"}</Button></div>
         </form>}
       </Dialog>
     </div>

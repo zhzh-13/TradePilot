@@ -898,6 +898,9 @@ export function analyzeLocally(input: InquiryInput): InquiryAnalysis {
     packingSource.match(/(?:\b(?:comm(?:odity)?|description of goods|goods|materials?)|品名|货物名称)[ \t]*[:：](?:[ \t]*\r?\n[ \t]*|[ \t]*)([^,\r\n;，；]{2,100})/i),
     ([, name]) => stripHsSuffix(name).replace(/^(?:consign?ment[ \t]+)?\d[\d,]*[ \t]*[×x*][ \t]*/i, "")
       .replace(/\s*\((?:[^)]*(?:non[- ]?(?:hazardous|dangerous)|stackable)[^)]*)\)\s*$/i, "").trim(),
+  ) ?? fromMatch(
+    packingSource.match(/\bwe\s+(?:have|are\s+shipping)\s+[\d,]+\s+(?:cartons?|boxes|crates?)\s+of\s+([a-z][a-z0-9 /&()'-]{1,99})(?=,\s*[\d,.]+\s*(?:kgs?|lbs?)\b)/i),
+    ([, name]) => name.trim(),
   );
   const pieces = /\b(?:the )?(?:two|three|four|several) groups\b/i.test(packingSource) ? null
     : fromMatch(preferredPackageCount(packingSource, shipmentPackageCounts(packingSource)), (m) => toCount(m[1]));

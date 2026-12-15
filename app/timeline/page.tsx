@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { WorkspaceFooter, WorkspaceHeading } from "@/components/workspace-heading";
 import { OrderTimeline } from "./order-timeline";
+import { createAirSnapshot } from "@/lib/air-fulfillment";
+import { products } from "@/lib/seed-data";
 import { arrivalDate } from "@/lib/desk-business";
 import { confirmOrderNode, sceneTags } from "@/lib/fulfillment";
 import { buildOceanDemoOrder } from "@/lib/rules/ocean-milestones";
@@ -23,6 +25,13 @@ const demoOrder = confirmOrderNode(buildOceanDemoOrder({
   supplier_code: null, cost_floor_usd: 0, guide_quote_usd: 0, advantage_tags: [], remarks: "",
 }, { orderId: demoId, confirmedAt }), "booking", confirmedAt, demoId, new Date(confirmedAt));
 
+const airDemoBase = buildOceanDemoOrder({
+  ...products.find(({ id }) => id === "szx-lax-bsa")!, id: "sim-air-01",
+  carrier_service: "深圳至洛杉矶 · 合成演示", cost_floor_usd: 0, guide_quote_usd: 0,
+  etd: "2026-12-06", eta: "2026-12-06", cut_off: "2026-12-05", valid_until: "2026-12-05",
+}, { orderId: "AIR-01", confirmedAt: "2026-12-03T10:00:00+08:00" });
+const airDemo = { ...airDemoBase, air: createAirSnapshot(airDemoBase, undefined, "", true) };
+
 const demoReview: KnowledgeCard = {
   id: "review-demo-booking-confirmation", title: "船公司已受理订舱，能否告诉客户舱位已确认？",
   summary: "首次订舱或改期时，核对本次船期的书面回执。暂未确认时先告知下次更新时间。",
@@ -44,7 +53,7 @@ export default async function TimelinePage({ searchParams }: { searchParams: Pro
   return (
     <>
       <WorkspaceHeading title="履约时间线" />
-      <OrderTimeline key={initialOrder} initialOrder={initialOrder} demoOrder={{ ...demoOrder, review_tags: tags }} demoReview={demoReview} />
+      <OrderTimeline key={initialOrder} initialOrder={initialOrder} demoOrder={{ ...demoOrder, review_tags: tags }} demoReview={demoReview} airDemo={airDemo} />
       <WorkspaceFooter />
     </>
   );

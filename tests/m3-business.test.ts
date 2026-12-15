@@ -7,7 +7,15 @@ import { buildOceanDemoOrder } from "../lib/rules/ocean-milestones";
 import { draftInquiryReply } from "../lib/rules/inquiry-reply";
 import { checkRisk } from "../lib/rules/risk-check";
 import { census851762, Census851762Schema, inquiries, products } from "../lib/seed-data";
-import { DemoOrderSchema, type KnowledgeCard, type RouteProduct } from "../shared/schema";
+import { DemoOrderSchema, type DemoOrder, type KnowledgeCard, type RouteProduct } from "../shared/schema";
+
+import {
+  airProgress, airWeight, changeAirSettings, createAirSnapshot, currentAirEvent, displayAirTime,
+  recordAirEvent, resolveAirIssue, saveAirCargo, saveAirFlight, saveAirLeg, showsRevisedFlight,
+} from "../lib/air-fulfillment";
+import { airCustomerDraft, airReview } from "../lib/timeline-facts";
+import { airEvidenceScope, inspectEvidence, MAX_EVIDENCE_BYTES, oceanEvidenceScope, saveWithEvidence } from "../lib/timeline-evidence";
+import type { AirEventKey, AirFulfillment } from "../shared/air-fulfillment";
 
 const asOf = "2026-12-02";
 const ready = "2026-12-29";
@@ -194,4 +202,336 @@ test("the abnormal payment example shows original risk clues and human verificat
   const risk = checkRisk(inquiries.find(({ id }) => id === "payment-change")!);
   assert.equal(risk.level, "high");
   assert.ok(risk.findings.some(({ evidence_text, verification_action }) => /verify-payment/.test(evidence_text) && /独立登录/.test(verification_action)));
+});
+
+const airInquiry = "Please quote airport-to-airport air freight from Shenzhen (SZX) to Los Angeles (LAX). We have 24 cartons of plastic cable clips, 600 kg gross, 60 x 50 x 48 cm per carton. No batteries or magnets. We will deliver to your designated warehouse and arrange export customs clearance. Please advise the cargo cut-off and flight schedule.";
+const airProduct = products.find(({ id }) => id === "szx-lax-bsa")!;
+const airOrder = () => createOrder("TP-AIR-QA", "inquiry-air-qa", airProduct,
+  analyzeLocally({ body: airInquiry }), "2026-12-04T10:00:00+08:00", airInquiry);
+const airClock = new Date("2026-12-13T09:00:00+08:00");
+const mockEvidence = { status: "confirmed", planned: "", actual: "2026-12-06T13:00:00+08:00",
+  evidence: "SIM-PRIVATE-015", operator: "演示操作", reason: "" } as const;
+const register = (air: AirFulfillment, key: AirEventKey, changes = {}) => recordAirEvent(air, key, { ...mockEvidence, ...changes }, airClock);
+const observedCargo = { pieces: 24, grossKg: 612, volumeM3: null, groups: [{ pieces: 24, length: 65, width: 50, height: 48 }] };
+const weighed = (air: AirFulfillment) => saveAirCargo(air, "observed", { cargo: observedCargo, divisor: 6000,
+  approvedWeight: null, record: mockEvidence }, airClock);
+
+test("A01/A02 Air desk snapshots keep route evidence and roles isolated from the reusable AIR-01", () => {
+  const order = airOrder();
+  const air = order.air!;
+  const restored = DemoOrderSchema.parse(JSON.parse(JSON.stringify(order))).air!;
+  assert.equal(restored.warehouseMode, "partner");
+  assert.equal(restored.scope, "airport");
+  assert.equal(restored.customsArrangement, "customer");
+  assert.deepEqual(restored.booked.groups, [{ pieces: 24, length: 60, width: 50, height: 48 }]);
+  assert.equal(restored.booked.grossKg, 600);
+  assert.equal(restored.commodity, "plastic cable clips");
+  assert.ok(restored.evidence.some(({ label, excerpt }) => label === "品名" && excerpt.includes("24 cartons of plastic cable clips")));
+  assert.equal(analyzeLocally({ body: airInquiry.replace("plastic cable clips", "20 pcs each") }).commodity, null);
+  assert.ok(restored.evidence.some(({ excerpt }) => excerpt.includes("600 kg")));
+  assert.deepEqual(restored.events, {});
+  const demo = createAirSnapshot(order, undefined, "", true);
+  assert.equal(demo.events.bk?.status, "confirmed");
+  assert.equal(airProgress(demo).stages[0].complete, false);
+  const self = changeAirSettings(air, "self", "door", "customer", { ...air.roles, handoff: "客户地面组" }, "");
+  assert.equal(self.roles.receiving, "客户安排的前置仓／货站");
+  assert.equal(self.roles.preallocation, null);
+  assert.equal(self.roles.customs, "客户／授权报关方");
+  assert.equal(self.roles.handoff, "客户地面组");
+  assert.equal(demo.warehouseMode, "partner");
+});
+
+test("A03 Reweigh reconciles each measure without adding booked pieces and flags previously issued documents", () => {
+  const before = register(airOrder().air!, "mawb");
+  const after = weighed(before);
+  assert.deepEqual(airWeight(after.booked, 6000), { volume: 3.456, dimensional: 576, chargeable: 600 });
+  assert.deepEqual(airWeight(after.observed!, 6000), { volume: 3.744, dimensional: 624, chargeable: 624 });
+  assert.equal(after.observed?.pieces, 24);
+  assert.equal(after.observed?.grossKg, 612);
+  assert.equal(currentAirEvent(after, "mawb").stale, true);
+  assert.equal(currentAirEvent(after, "weigh").confirmed, true);
+  const confirmed = saveAirCargo(after, "final", { cargo: observedCargo, divisor: 6000, approvedWeight: null,
+    record: mockEvidence }, airClock);
+  assert.equal(confirmed.final?.cargo.grossKg, 612);
+  assert.strictEqual(saveAirCargo(confirmed, "final", { cargo: observedCargo, divisor: 6000, approvedWeight: null,
+    record: mockEvidence }, airClock), confirmed);
+  const final = saveAirCargo(after, "final", { cargo: observedCargo, divisor: 6000, approvedWeight: 625,
+    record: { ...mockEvidence, reason: "模拟承运人计费确认" } }, airClock);
+  assert.equal(final.final?.approvedChargeableKg, 625);
+  assert.throws(() => saveAirCargo(after, "final", { cargo: observedCargo, divisor: 6000, approvedWeight: 590,
+    record: mockEvidence }, airClock), /不小于毛重/);
+  assert.throws(() => saveAirCargo(after, "observed", { cargo: { ...observedCargo, pieces: 25 }, divisor: 6000,
+    approvedWeight: null, record: mockEvidence }, airClock), /合计件数/);
+});
+
+test("A04 Customs review never substitutes for release and channel controls require explicit applicability", () => {
+  const air = register(weighed(register(airOrder().air!, "warehouse")), "customsUpdate", { customsStatus: "reviewed" });
+  assert.equal(airProgress(air).stages[1].pending?.key, "exportRelease");
+  assert.equal(airProgress(air).stages[1].active.some(({ key }) => key === "specialDocs"), false);
+  const released = register(air, "exportRelease");
+  assert.equal(airProgress(released).stages[1].complete, true);
+  const active = register(released, "specialDocs", { status: "awaiting", actual: "", evidence: "" });
+  assert.equal(airProgress(active).stages[1].pending?.key, "specialDocs");
+  assert.throws(() => register(active, "specialDocs", { status: "na", actual: "", evidence: "" }), /原因/);
+  assert.equal(airProgress(register(active, "specialDocs", { status: "na", reason: "渠道核对后确认普货", actual: "", evidence: "" }))
+    .stages[1].complete, true);
+});
+
+test("A05/A06 Offload and change keep original flight and do not expose stale movement or private evidence", () => {
+  const order = airOrder();
+  let air = register(register(register(order.air!, "atd"), "loaded"), "mawb");
+  const issue = { kind: "offload" as const, actual: mockEvidence.actual, evidence: mockEvidence.evidence,
+    nextUpdate: "2026-12-07T12:00:00+08:00", operator: "地面组", reason: "模拟拉货" };
+  assert.match(airCustomerDraft(order, air).en, /Actual departure/);
+  air = saveAirFlight(air, air.flight, issue, airClock);
+  const draft = airCustomerDraft(order, air).en;
+  assert.match(draft, /awaiting flight reassignment/);
+  assert.doesNotMatch(draft, /Actual departure|SIM-PRIVATE|地面组|4\.22/);
+  const original = air.flight;
+  air = saveAirFlight(air, { ...air.flight, number: "SIM-REBOOK", etd: "2026-12-07T14:00:00+08:00",
+    eta: "2026-12-07T14:00:00-08:00", cutoff: null }, { ...issue, kind: "rebook" }, airClock);
+  assert.deepEqual(air.exceptions.at(-1)?.previousFlight, original);
+  assert.equal(air.exceptions.at(-1)?.revisedFlight.number, "SIM-REBOOK");
+  assert.equal(currentAirEvent(air, "atd").stale, true);
+  assert.equal(currentAirEvent(air, "mawb").stale, true);
+  air = resolveAirIssue(resolveAirIssue(air, 0, "模拟核对", "操作", airClock), 1, "模拟核对", "操作", airClock);
+  air = register(air, "ata", { actual: "2026-12-07T13:00:00-08:00" });
+  assert.doesNotMatch(airCustomerDraft(order, air).en, /Actual arrival/);
+  air = register(register(air, "loaded", { reason: "改配实装" }), "atd", { reason: "改配实际起飞" });
+  assert.match(airCustomerDraft(order, air).en, /clearance or terminal release is still pending/);
+  assert.equal(airProgress(air).stages[3].complete, false);
+  assert.match(displayAirTime("2027-07-04T20:00:00Z", "LAX", true), /2027-07-04 13:00 America\/Los_Angeles/);
+  const contradiction = register(air, "ata", { actual: "2026-12-05T13:00:00-08:00", reason: "测试矛盾" });
+  assert.equal(airProgress(contradiction).stages[3].timeConflict, true);
+  assert.doesNotMatch(airCustomerDraft(order, contradiction).en, /Actual arrival/);
+});
+
+test("Air offload keeps the original schedule internal while awaiting reassignment", () => {
+  const order = airOrder();
+  const flight = { ...order.air!.flight, cutoff: null, etd: "2026-12-07T13:00:00+08:00", eta: "2026-12-08T01:00:00+08:00" };
+  const scheduled = saveAirFlight(order.air!, flight, undefined, airClock);
+  assert.match(airCustomerDraft(order, scheduled).en, /Estimated departure/);
+  const offloaded = saveAirFlight(scheduled, scheduled.flight, { kind: "offload", actual: mockEvidence.actual,
+    evidence: mockEvidence.evidence, nextUpdate: "2026-12-07T12:00:00+08:00", operator: "地面组", reason: "模拟拉货" }, airClock);
+  const draft = airCustomerDraft(order, offloaded);
+  assert.deepEqual(offloaded.exceptions.at(-1)?.previousFlight, scheduled.flight);
+  assert.match(draft.zh, /待改配/);
+  assert.doesNotMatch(draft.en + draft.zh, /ETD|ETA|2026-12-07T13:00|2026-12-08T01:00/);
+  const revised = saveAirFlight(offloaded, { ...flight, number: "SIM-NEW", etd: "2026-12-07T17:00:00+08:00" },
+    { kind: "rebook", actual: mockEvidence.actual, evidence: mockEvidence.evidence,
+      nextUpdate: "2026-12-07T18:00:00+08:00", operator: "地面组", reason: "模拟改配" }, airClock);
+  const pending = airCustomerDraft(order, revised);
+  assert.doesNotMatch(pending.en + pending.zh, /ETD|ETA|2026-12-07T17:00/);
+  const resolved = resolveAirIssue(resolveAirIssue(revised, 0, "模拟核对", "操作", airClock), 1, "模拟核对", "操作", airClock);
+  assert.match(airCustomerDraft(order, resolved).en, /2026-12-07T17:00/);
+});
+
+test("Air handover before arrival or terminal release blocks closure until corrected", () => {
+  const order = airOrder();
+  let base = weighed(order.air!);
+  for (const key of ["bk", "bookingReceipt", "warehouse", "exportRelease", "draft", "mawb", "handoff",
+    "loaded", "atd", "ata", "arrivalNotice", "terminalRelease"] as const) base = register(base, key);
+  for (const [scope, key] of [["airport", "airportHandover"], ["door", "pod"]] as const) {
+    const scoped = changeAirSettings(base, "partner", scope, "customer", base.roles, "");
+    const early = register(scoped, key, { actual: "2026-12-06T12:00:00+08:00" });
+    const releaseLater = register(register(scoped, key), "terminalRelease", { actual: "2026-12-06T14:00:00+08:00", reason: "更正放货时间" });
+    for (const invalid of [early, releaseLater]) {
+      assert.equal(airProgress(invalid).stages[4].timeConflict, true);
+      assert.equal(airProgress(invalid).complete, false);
+      assert.doesNotMatch(airCustomerDraft(order, invalid).zh, /机场交接已完成|派送签收已确认/);
+      const corrected = register(invalid, key, { actual: "2026-12-06T15:00:00+08:00", reason: "更正交接时间" });
+      assert.equal(airProgress(corrected).complete, true);
+      assert.match(airCustomerDraft(order, corrected).zh, /机场交接已完成|派送签收已确认/);
+    }
+  }
+});
+
+test("Air terminal release must follow ATA across time zones; correction preserves the original evidence", () => {
+  const order = airOrder();
+  let air = weighed(order.air!);
+  for (const key of ["bk", "bookingReceipt", "warehouse", "exportRelease", "draft", "mawb", "handoff",
+    "loaded", "atd", "ata", "arrivalNotice", "airportHandover"] as const) air = register(air, key);
+  // ATA = 05:00Z. Local calendar dates alone are not a valid comparison.
+  const early = register(air, "terminalRelease", { actual: "2026-12-05T20:59:00-08:00" });
+  assert.equal(airProgress(early).stages[3].timeConflict, true);
+  assert.equal(airProgress(early).complete, false);
+  assert.match(airCustomerDraft(order, early).zh, /交付结果待确认/);
+  assert.doesNotMatch(airCustomerDraft(order, early).en, /handover is complete/);
+  const equalTime = register(early, "terminalRelease", { actual: "2026-12-05T21:00:00-08:00", reason: "更正放货时间" });
+  assert.equal(airProgress(equalTime).complete, true);
+  assert.equal(equalTime.history.at(-1)?.record.actual, "2026-12-05T20:59:00-08:00");
+});
+
+test("A07/A08 Contract scope, POD, idempotent corrections, old order records and optional transit legs", () => {
+  const order = airOrder();
+  let air = weighed(order.air!);
+  const keys = ["bk", "bookingReceipt", "warehouse", "exportRelease", "draft", "mawb", "handoff", "loaded", "atd", "ata",
+    "arrivalNotice", "terminalRelease", "airportHandover"] as const;
+  for (const key of keys) air = register(air, key);
+  assert.equal(airProgress(air).complete, true);
+  assert.equal(air.settlements, "pending");
+  assert.match(airReview(order, air).outcome, /物流结案/);
+  air = changeAirSettings(air, "partner", "door", "customer", air.roles, "");
+  assert.equal(airProgress(air).complete, false);
+  assert.equal(airProgress(air).next?.pending?.key, "pod");
+  assert.throws(() => register(air, "pod", { actual: "2027-01-02T14:00:00Z" }), /未来/);
+  assert.throws(() => register(air, "pod", { evidence: "" }), /凭据/);
+  const delivered = register(air, "pod");
+  assert.strictEqual(register(delivered, "pod"), delivered);
+  assert.throws(() => register(delivered, "pod", { evidence: "SIM-POD-2" }), /原因/);
+  const corrected = register(delivered, "pod", { evidence: "SIM-POD-2", reason: "修正模拟收据" });
+  assert.equal(corrected.history.at(-1)?.record.evidence, mockEvidence.evidence);
+  assert.equal(airProgress(corrected).complete, true);
+  assert.match(airCustomerDraft(order, corrected).en, /confirmed by POD/);
+  const landedVia = saveAirLeg(corrected, { from: "SZX", to: "NRT", number: "SIM-LEG", etd: null, eta: null,
+    atd: mockEvidence.actual, ata: "2026-12-06T18:00:00+09:00", operator: "演示", evidence: "SIM-LEG-1" }, airClock);
+  assert.equal(landedVia.legs?.[0].to, "NRT");
+  const { air: _air, ...legacy } = order;
+  legacy.nodes[0] = { ...legacy.nodes[0], confirmed_at: mockEvidence.actual, evidence_reference: "LEGACY-REF" };
+  const restored = DemoOrderSchema.parse(legacy);
+  assert.equal(restored.nodes[0].evidence_reference, "LEGACY-REF");
+  assert.equal(airProgress(createAirSnapshot(restored)).stages[0].complete, false);
+});
+
+test("P2: requesting export customs from the recipient does not assign the customer or the forwarder", () => {
+  const order = airOrder();
+  for (const text of [
+    "Please quote Shenzhen to Los Angeles and arrange export customs clearance.",
+    "We will deliver to your designated warehouse. Could you please arrange export customs clearance?",
+    "We will deliver to your designated warehouse and you will arrange export customs clearance.",
+    "We will deliver to your designated warehouse and please arrange export customs clearance.",
+    "We will not arrange export customs clearance.",
+    "We will arrange export customs clearance unless you can arrange export customs clearance.",
+    "送指定合作仓。请贵司负责出口报关。",
+  ]) {
+    const air = createAirSnapshot(order, undefined, text);
+    assert.equal(air.customsArrangement, null, text);
+    assert.equal(air.roles.customs, null, text);
+  }
+  for (const text of [
+    airInquiry, "Our customs broker will handle export customs clearance.", "我司将自行办理出口报关。",
+  ]) {
+    const air = createAirSnapshot(order, undefined, text);
+    assert.equal(air.customsArrangement, "customer", text);
+    assert.equal(air.roles.customs, "客户／授权报关方");
+  }
+});
+
+function completeAirFixture(order: DemoOrder) {
+  let air = weighed(order.air!);
+  for (const key of ["bk", "bookingReceipt", "warehouse", "exportRelease", "draft", "mawb", "handoff",
+    "loaded", "atd", "ata", "arrivalNotice", "terminalRelease", "airportHandover"] as const) air = register(air, key);
+  return air;
+}
+
+test("P2: export release after departure keeps both proofs but blocks progress and closure until corrected", () => {
+  const order = airOrder();
+  const complete = completeAirFixture(order);
+  assert.equal(airProgress(complete).complete, true);
+  const bad = register(complete, "exportRelease", { actual: "2026-12-06T05:15:00Z",
+    evidence: "SIM-CUSTOMS-VERIFY", reason: "复核实际时刻" });
+  assert.equal(bad.events.exportRelease?.evidence, "SIM-CUSTOMS-VERIFY");
+  assert.equal(currentAirEvent(bad, "atd").confirmed, true);
+  assert.equal(currentAirEvent(bad, "airportHandover").confirmed, true);
+  assert.equal(airProgress(bad).stages[1].conflictReason, "出口实际放行晚于起飞");
+  assert.equal(airProgress(bad).complete, false);
+  assert.equal(airProgress(bad).departed, null);
+  assert.doesNotMatch(airCustomerDraft(order, bad).en, /\b(?:ETD|ETA|ATD|ATA)\b|handover is complete|Delivery has been confirmed/);
+  assert.match(airCustomerDraft(order, bad).zh, /核对出口放行和实际起飞凭据/);
+  assert.doesNotMatch(airReview(order, bad).outcome, /物流结案/);
+  const fixed = register(bad, "exportRelease", { actual: "2026-12-06T04:55:00Z",
+    evidence: "SIM-CUSTOMS-CORRECTED", reason: "报关授权代理确认时区" });
+  assert.ok(fixed.history.some(item => item.record.evidence === "SIM-CUSTOMS-VERIFY"));
+  assert.equal(airProgress(fixed).complete, true);
+  assert.match(airCustomerDraft(order, fixed).en, /Airport handover is complete/);
+  // Only compare the current, applicable cargo record; never confuse an older revision with the new record.
+  assert.equal(airProgress({ ...bad, cargoVersion: bad.cargoVersion + 1 }).exportOrderConflict, false);
+});
+
+test("P2: resolving offload only or carrying over old acceptance cannot revive an old schedule", () => {
+  const order = airOrder();
+  const issue = { kind: "offload" as const, actual: "2026-12-06T08:00:00+08:00", evidence: "SIM-OFFLOAD-01",
+    nextUpdate: "2026-12-06T10:00:00+08:00", operator: "航线操作", reason: "模拟甩货" };
+  const planned = saveAirFlight(order.air!, { ...order.air!.flight, number: "SIM-ORIGINAL", cutoff: null,
+    etd: "2026-12-06T14:00:00+08:00", eta: "2026-12-07T09:00:00+08:00" }, undefined, airClock);
+  const base = register(planned, "bookingReceipt");
+  const offload = saveAirFlight(base, base.flight, issue, airClock);
+  const resolved = resolveAirIssue(offload, 0, "已记录异常", "操作", airClock);
+  assert.equal(airProgress(resolved).awaitingFlight, true);
+  assert.equal(airProgress(resolved).stages[2].blocked, true);
+  assert.equal(currentAirEvent(resolved, "bookingReceipt").stale, true);
+  assert.equal(showsRevisedFlight(resolved.exceptions[0]), false);
+  const newReceipt = register(resolved, "bookingReceipt", { reason: "留存普通订舱回执" });
+  assert.equal(airProgress(newReceipt).awaitingFlight, true);
+  const loadedBeforeOffload = register(newReceipt, "loaded", { actual: "2026-12-06T07:00:00+08:00" });
+  for (const pending of [resolved, newReceipt, loadedBeforeOffload]) {
+    const drafts = airCustomerDraft(order, pending);
+    assert.match(drafts.zh, /待改配/);
+    assert.doesNotMatch(drafts.en + drafts.zh, /ETD|ETA|ATD|ATA/);
+  }
+  const loaded = register(loadedBeforeOffload, "loaded", { reason: "原航班重承运，确认实装", evidence: "SIM-LOAD-NEW" });
+  assert.equal(airProgress(loaded).awaitingFlight, false);
+  assert.match(airCustomerDraft(order, loaded).en, /Estimated departure/);
+  assert.equal(loaded.exceptions[0].previousFlight.etd, base.flight.etd);
+});
+
+test("P2: confirmed rebooking restores only the new time; a second offload invalidates it", () => {
+  const order = airOrder();
+  const issue = { kind: "offload" as const, actual: "2026-12-06T08:00:00+08:00", evidence: "SIM-OFFLOAD-01",
+    nextUpdate: "2026-12-06T10:00:00+08:00", operator: "航线操作", reason: "模拟甩货" };
+  const planned = saveAirFlight(order.air!, { ...order.air!.flight, number: "SIM-ORIGINAL", cutoff: null,
+    etd: "2026-12-06T14:00:00+08:00", eta: "2026-12-07T09:00:00+08:00" }, undefined, airClock);
+  const offload = saveAirFlight(planned, planned.flight, issue, airClock);
+  const replacement = { ...offload.flight, number: "SIM-REVISED", cutoff: null,
+    etd: "2026-12-07T12:00:00+08:00", eta: "2026-12-07T18:00:00+08:00" };
+  for (const [invalid, reportedAt] of [
+    [{ ...replacement, number: offload.flight.number, etd: offload.flight.etd }, issue.actual],
+    [replacement, "2026-12-06T07:00:00+08:00"],
+  ] as const) assert.throws(() => saveAirFlight(offload, invalid, { ...issue, kind: "rebook", actual: reportedAt }, airClock), /有效的新航班/);
+  const revised = saveAirFlight(offload, replacement, { ...issue, kind: "rebook" }, airClock);
+  const confirmed = resolveAirIssue(resolveAirIssue(revised, 0, "旧异常留档", "操作", airClock), 1, "新航班书面确认", "操作", airClock);
+  assert.equal(showsRevisedFlight(confirmed.exceptions[1]), true);
+  assert.match(airCustomerDraft(order, confirmed).en, /2026-12-07T12:00/);
+  const oldLoad = register(confirmed, "loaded", { actual: "2026-12-07T11:30:00+08:00" });
+  const second = saveAirFlight(oldLoad, oldLoad.flight, { ...issue, actual: "2026-12-07T11:45:00+08:00",
+    nextUpdate: "2026-12-07T14:00:00+08:00", evidence: "SIM-OFFLOAD-02" }, airClock);
+  const resolved = resolveAirIssue(second, 2, "已记录第二次拉货", "操作", airClock);
+  assert.equal(currentAirEvent(resolved, "loaded").stale, true);
+  assert.equal(airProgress(resolved).awaitingFlight, true);
+  assert.doesNotMatch(airCustomerDraft(order, resolved).en, /2026-12-07T12:00|ETD|ETA/);
+  assert.equal(resolved.exceptions[2].previousFlight.etd, confirmed.flight.etd);
+});
+
+test("fulfillment evidence accepts only small PDF/JPEG/PNG files with matching MIME and signature", async () => {
+  const pdf = new Uint8Array([37,80,68,70,45,49,46,52,10]);
+  const png = new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]);
+  assert.equal(await inspectEvidence(new File([pdf], "SIM-booking.PDF", { type: "application/pdf" })), "application/pdf");
+  assert.equal(await inspectEvidence(new File([png], "SIM-doc.png")), "image/png");
+  assert.equal(await inspectEvidence(new File([new Uint8Array([0xff,0xd8,0xff,0xe0])], "SIM-doc.jpeg", { type: "image/jpeg" })), "image/jpeg");
+  await assert.rejects(inspectEvidence(new File([pdf], "SIM-booking.svg", { type: "image/svg+xml" })), /只支持/);
+  await assert.rejects(inspectEvidence(new File([pdf], "SIM-booking.pdf", { type: "text/html" })), /只支持/);
+  await assert.rejects(inspectEvidence(new File(["<html>spoof</html>"], "SIM-fake.png", { type: "image/png" })), /内容与格式不符/);
+  await assert.rejects(inspectEvidence(new File([], "SIM-empty.jpg", { type: "image/jpeg" })), /不能为空/);
+  await assert.rejects(inspectEvidence(new File([new Uint8Array(MAX_EVIDENCE_BYTES + 1)], "SIM-tall.png")), /5 MB/);
+});
+
+test("fulfillment attachments bind to order, precise subitem and flight history without touching the receipt shape", async () => {
+  const order = { id:"SIM-ONE", confirmed_at:"2026-12-03T10:00:00+08:00" };
+  const receipt = { confirmed_at:"2026-12-05T10:00:00+08:00", evidence_reference:"SIM-DOC" };
+  const scope = oceanEvidenceScope(order, "isf_ams", receipt, "isf");
+  assert.notEqual(scope, oceanEvidenceScope(order, "isf_ams", receipt, "ams"));
+  assert.notEqual(scope, oceanEvidenceScope(order, "isf_ams", receipt));
+  assert.notEqual(scope, oceanEvidenceScope({ ...order, id:"SIM-TWO" }, "isf_ams", receipt, "isf"));
+  assert.notEqual(scope, oceanEvidenceScope({ ...order, confirmed_at:"2026-12-04T10:00:00+08:00" }, "isf_ams", receipt, "isf"));
+  assert.ok(!scope.includes(receipt.evidence_reference));
+  const air = { recorded:"2026-12-06T03:00:00Z", cargoVersion:1, flightVersion:1 };
+  const flight = airEvidenceScope(order, "mawb", air);
+  assert.notEqual(flight, airEvidenceScope(order, "hawb", air));
+  assert.notEqual(flight, airEvidenceScope(order, "mawb", { ...air, recorded:"2026-12-06T08:00:00Z" }));
+  assert.notEqual(flight, airEvidenceScope(order, "mawb", { ...air, flightVersion:2 }));
+  let confirmed = 0;
+  await saveWithEvidence(null, null, () => { confirmed++; });
+  assert.equal(confirmed, 1);
+  await assert.rejects(saveWithEvidence(new File(["bad"], "SIM-invalid.pdf"), scope, () => { confirmed++; }), /内容与格式不符/);
+  assert.equal(confirmed, 1);
 });
