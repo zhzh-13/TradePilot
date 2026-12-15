@@ -106,11 +106,25 @@ const inquiryFields = z.object({
 });
 
 export const InquiryWarningCodeSchema = z.enum([
+  "vague_commodity", "hs_code_review",
   "ambiguous_date", "imperial_units", "fcc", "air_chargeable_weight", "battery_magnetism", "isf",
   "transport_conflict", "origin_options", "destination_area", "packing_confirmation", "packing_mismatch", "past_schedule", "stackability_conflict",
 ]);
 export const InquiryAnalysisSchema = inquiryFields.extend({
   ...InquiryDetailsSchema.shape,
+  hs_assessment: z.object({
+    source: z.enum(["explicit", "local_reference", "ai_reference", "missing"]),
+    codes: z.array(z.object({
+      raw: text, digits: text, hs6: hs6.nullable(), evidence_text: text, issue: text.optional(),
+    })),
+    cross_border_note: text.optional(),
+    declaration_elements: z.array(text),
+  }).optional(),
+  commodity_clarity: z.object({
+    status: z.enum(["specific", "vague", "clarified_by_attachment"]),
+    matched_term: text.optional(), category: text.optional(), risks: z.array(text),
+    required_elements: z.array(text), follow_up: z.object({ en: text, zh: text }).optional(),
+  }).optional(),
   dimension_groups: z.array(evidence(dimensions.extend({ pieces: count })).unwrap()).min(2).optional(),
   missing_fields: z.array(text),
   warnings: z.array(z.object({

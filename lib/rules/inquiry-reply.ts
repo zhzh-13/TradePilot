@@ -350,6 +350,7 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
     ]);
   }
 
+  const followUp = analysis.commodity_clarity?.follow_up;
   return {
     en: [
       "Hello,",
@@ -360,6 +361,7 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
       orderedQuestions.length ? "Could you please confirm the following details so we can prepare a quotation?\n"
         + orderedQuestions.map(([question]) => `- ${question}`).join("\n") : "We'll review the shipment details and follow up with available options.",
       `Any rate, ${schedule}, and space are subject to confirmation.`,
+      followUp?.en,
       "Best regards,",
     ].filter(Boolean).join("\n\n"),
     zh: [
@@ -371,6 +373,7 @@ export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof r
       orderedQuestions.length ? "为便于准备报价，烦请确认以下信息。\n"
         + orderedQuestions.map(([, question]) => `- ${question}`).join("\n") : "我们会核对货运资料，确认可选方案后再与您联系。",
       `价格、${scheduleZh}和舱位均以进一步确认为准。`,
+      followUp?.zh,
       "顺祝商祺！",
     ].filter(Boolean).join("\n\n"),
   };

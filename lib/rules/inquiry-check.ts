@@ -1,6 +1,7 @@
 import reference from "../../data/freight-reference-kb.json";
 import type { InquiryAnalysis, InquiryInput } from "../../shared/schema";
 import { cargoMentions, genericCommodityPattern } from "./inquiry-cargo";
+import { attachmentHeading, reviewCommodity, scopedEvidence, stripHsSuffix, usDestination } from "./hs-commodity";
 import type { InquiryMissingField } from "./inquiry-reply";
 
 const oceanOrigins = [
@@ -142,7 +143,6 @@ const serviceDestination = /\b(?:air|ocean|sea)(?:[ \t-]+(?:freight|rates?|shipm
 const incompleteAddress = /\b(?:detailed|full|street) (?:pickup )?address (?:omitted|withheld|to follow)\b|(?:详细地址|详细门牌|门牌号?)[^）)]{0,8}(?:略|待确认)|\[[^\]\r\n]*\bredacted\b[^\]\r\n]*\]/i;
 const doorToDoor = /\bdoor[ -]+to[ -]+door\b|门到门/i;
 const sectionHeading = /^[ \t]*(?:(?:[-–—]{2,}|attachment[ \t]+extract[ \t]*[-–—:])[ \t]*)?(?:同[ \t]*PO[ \t]*|commercial[ \t]+)?(customer email|客户邮件|packing list|箱单|important notice|重要声明|(?:sea[ \t]+)?transport report|MSDS|SDS)(?:[ \t]*[（(][^)）\r\n]*[)）])?[ \t]*(?:[-–—]{2,}[ \t]*)?(?:[:：][ \t]*|(?=\r?$))/gim;
-const attachmentHeading = /^[ \t]*---[ \t]*(?:attachment|附件)[:：][^\r\n]*?---[ \t]*(?=\r?$)/gim;
 const attachmentPageLabel = /^\[附件[:：] [^\r\n]* · 第 \d+ 页(?:（扫描件视觉识别）)?\]\r?$/gm;
 const packingHeading = /^(?:packing list|箱单)$/i;
 const mailHeading = /^(?:customer email|客户邮件)$/i;
@@ -234,7 +234,7 @@ function inquirySources(input: InquiryInput) {
   const inheritedPickup = /\b(?:pick[- ]?up|collection) (?:address|place|location|point)\b|(?:提货|揽收)(?:地址|地|点)/i.test(carry)
     ? pickupLocation(previousMail) : null;
   const inheritedDestination = /\bdestination\b|目的(?:地|城市|地址)/i.test(carry) ? destinationLocation(previousMail) : null;
-  return { current, rawBody: input.body, currentStart, currentEnd, packing, subject, shipment, amended,
+  return { current, rawBody: input.body, currentStart, currentEnd, packing, subject, shipment, amended, attachmentOnly: !!attachedMail,
     inheritedReadyDate, inheritedPickup, inheritedDestination };
 }
 
@@ -523,7 +523,18 @@ function activeShipmentText({ subject, shipment, amended, inheritedReadyDate, in
     inheritedDestination?.evidence_text].filter(Boolean).join("\n");
 }
 
-export const shipmentText = (input: InquiryInput) => activeShipmentText(inquirySources(input));
+function commodityDocuments({ current, subject, packing, amended, attachmentOnly, rawBody }: ReturnType<typeof inquirySources>) {
+  if (attachmentOnly) return rawBody.replace(attachmentPageLabel, "");
+  if (amended) return [current];
+  const mail = [subject, current].filter(Boolean).join("\n");
+  return [mail, ...packing.map(item => item.text.replace(attachmentPageLabel, ""))];
+}
+
+export function shipmentText(input: InquiryInput) {
+  const sources = inquirySources(input);
+  if (sources.amended || !sources.packing.length && !sources.attachmentOnly) return activeShipmentText(sources);
+  return scopedEvidence(commodityDocuments(sources)).texts.filter(Boolean).join("\n");
+}
 
 function dimensionsFromMatch(match: RegExpExecArray, headingUnit?: string) {
   const units = [match[2], match[4], match[6]].map((unit) => unit ?? headingUnit).map((unit) => {
@@ -706,9 +717,13 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
     ? destinations(labeledDestination.value, air ? airDestinations : oceanDestinations) : result.pod) ?? fallback?.pod ?? null;
   const pol = (exwRouteWithoutMode || parallel ? null : airports?.first ?? result.pol) ?? fallback?.pol ?? null;
   const originOptions = airports?.options;
-  const packingSource = amended ? shipment : [subject, shipment].filter(Boolean).join("\n");
+  const mail = amended ? current : [subject, current].filter(Boolean).join("\n");
+  const scope = scopedEvidence(commodityDocuments(sources));
+  const packingSource = scope.texts.filter(Boolean).join("\n");
   const packing = packageSizes(packingSource);
-  const commodity = result.commodity ?? packing.commodity;
+  const review = reviewCommodity(scope, usDestination(mail, pod?.value));
+  const commodity = review.commodity_clarity.status !== "specific" ? review.commodity
+    : result.commodity ?? packing.commodity ?? review.commodity;
   const checkTotals = !!conflict || hasPackageMeasure(packingSource);
   const containerWeight = conflict || transport_mode?.value !== "ocean" ? null : container;
   const gross_weight = checkTotals || packing.groups.length ? reportedWeight(packingSource, containerWeight, evidenceSource) : result.gross_weight;
@@ -804,7 +819,7 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   ];
   const missing_fields = checks.filter(([missing]) => missing).map(([, label]) => label);
 
-  const warnings: InquiryAnalysis["warnings"] = [];
+  const warnings: InquiryAnalysis["warnings"] = [...review.warnings];
   if (sizeMismatch) {
     const declared = [
       independentCount && `${pieces!.value} 件`,
@@ -869,16 +884,16 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
     code: "isf", message: "核对 ISF 10+2 的 ISF Importer 与申报代理，一般货物应在境外装船前 24 小时提交主要数据。",
     evidence_text: isf_filer?.evidence_text ?? pod?.evidence_text ?? null,
   });
-  return { ...result, transport_mode, pol, pod, commodity, pickup_location, destination_location, stackable, service_options,
+  return { ...result, ...review, transport_mode, pol, pod, commodity, pickup_location, destination_location, stackable, service_options,
     ocean_load, quote_requests, pieces, dimensions, dimension_groups, gross_weight, volume, chargeable_weight_kg,
     cargo_ready_date, special_cargo, missing_fields, warnings };
 }
 
 export function analyzeLocally(input: InquiryInput): InquiryAnalysis {
   const sources = inquirySources(input);
-  const { current, subject, shipment, amended } = sources;
+  const { current, subject, amended } = sources;
   const text = [subject, current].filter(Boolean).join("\n");
-  const packingSource = amended ? shipment : [subject, shipment].filter(Boolean).join("\n");
+  const packingSource = scopedEvidence(commodityDocuments(sources)).texts.filter(Boolean).join("\n");
   const container = reportedContainer(amended ? current : text);
   const modeText = requestText(sources);
   const explicitAir = modeText.match(airRequest);
@@ -891,17 +906,12 @@ export function analyzeLocally(input: InquiryInput): InquiryAnalysis {
   const pod = destinations(text, isAir ? airDestinations : oceanDestinations);
   const commodity = textEvidence(packingSource.match(genericCommodityPattern)) ?? fromMatch(
     packingSource.match(/(?:\b(?:comm(?:odity)?|description of goods|goods|materials?)|品名|货物名称)[ \t]*[:：](?:[ \t]*\r?\n[ \t]*|[ \t]*)([^,\r\n;，；]{2,100})/i),
-    ([, name]) => name.replace(/^(?:consign?ment[ \t]+)?\d[\d,]*[ \t]*[×x*][ \t]*/i, "")
-      .replace(/[ \t]+HS(?:[ \t]+code)?[ \t]*[:：].*$/i, "")
+    ([, name]) => stripHsSuffix(name).replace(/^(?:consign?ment[ \t]+)?\d[\d,]*[ \t]*[×x*][ \t]*/i, "")
       .replace(/\s*\((?:[^)]*(?:non[- ]?(?:hazardous|dangerous)|stackable)[^)]*)\)\s*$/i, "").trim(),
   ) ?? fromMatch(
     packingSource.match(/\bwe\s+(?:have|are\s+shipping)\s+[\d,]+\s+(?:cartons?|boxes|crates?)\s+of\s+([a-z][a-z0-9 /&()'-]{1,99})(?=,\s*[\d,.]+\s*(?:kgs?|lbs?)\b)/i),
     ([, name]) => name.trim(),
   );
-  const explicitHs = packingSource.match(/\bHS(?:\s*(?:6|code))?\s*[:#]?\s*(\d{6})(?:\.\d{2,4})?\b/i);
-  const hs6_candidates = explicitHs ? evidence([explicitHs[1]], explicitHs[0])
-    : commodity && /\b(?:routers?|network(?:ing)? switches)\b/i.test(commodity.value) ?
-      evidence(["851762"], commodity.evidence_text) : null;
   const pieces = /\b(?:the )?(?:two|three|four|several) groups\b/i.test(packingSource) ? null
     : fromMatch(preferredPackageCount(packingSource, shipmentPackageCounts(packingSource)), (m) => toCount(m[1]));
   const gross_weight = reportedWeight(packingSource, transport_mode?.value === "ocean" ? container : null);
@@ -917,7 +927,7 @@ export function analyzeLocally(input: InquiryInput): InquiryAnalysis {
   const customer = input.from ? evidence(input.from, input.from) : textEvidence(current.match(/^From:[ \t]*(.+)$/im));
 
   return completeInquiry(input, {
-    transport_mode, pol, pod, customer, commodity, hs6_candidates, pieces, gross_weight, dimensions: null, volume, container,
+    transport_mode, pol, pod, customer, commodity, hs6_candidates: null, pieces, gross_weight, dimensions: null, volume, container,
     chargeable_weight_kg: null, cargo_ready_date: null, incoterm, urgency, isf_filer, special_cargo: null, additional_requirements,
     missing_fields: [], warnings: [],
   });

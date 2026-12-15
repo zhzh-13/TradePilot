@@ -18,4 +18,4 @@ export function cargoMentions(text: string) {
     });
   });
 }
-export const genericCommodityPattern = /\b(?:Wi-?Fi routers?|wireless routers?|Bluetooth headsets?|(?:100%\s+)?cotton thread|food shipment|network(?:ing)? (?:equipment|switches)|(?:electronic|industrial) (?:goods|equipment|components|controllers|modules|sensors)|power adapters?|consumer electronics|electronics|lithium[- ]ion batter(?:y|ies)|LED (?:lights?|fixtures?)|printed circuit boards?|tablets?|laptops?|furniture|apparel)\b/i;
+export const genericCommodityPattern = /\b(?:Wi-?Fi routers?|wireless routers?|Bluetooth headsets?|(?:100%\s+)?cotton thread|food shipment|network(?:ing)? (?:equipment|switches)|(?:electronic|industrial) (?:goods|equipment|components|controllers|modules|sensors)|power adapters?|consumer electronics|electronics|lithium[- ]ion batter(?:y|ies)|LED (?:lights?|fixtures?)|printed circuit boards?|tablet (?:computers?|PCs?)|iPads?|laptops?|furniture|apparel)\b/i;
