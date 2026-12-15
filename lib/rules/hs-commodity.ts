@@ -12,8 +12,10 @@ export function usDestination(mail: string, destinations?: string[]) {
   return /(?:\b(?:to|POD|destination|DDP|DAP)\b|→|->|目的(?:港|地|国)|至|到)[ \t:：]*(?:[^.;\n]{0,45},\s*)?(?:\b(?:US|USA|United States|Los Angeles|New York|Savannah|Chicago|Seattle|Houston)\b|U\.S\.|美国|洛杉矶|纽约)|美国进口|赴美/i.test(mail);
 }
 
+const poLabel = /\bP\.?O\.?(?:[ \t]*(?:no\.?|number))?[ \t:#：]+([A-Z0-9]+(?:[-_/][A-Z0-9]+)*)\b/i;
+
 export function orderNumber(text: string) {
-  return text.match(/\bP\.?O\.?(?:[ \t]*(?:no\.?|number))?[ \t:#：]+([A-Z0-9]+(?:[-_/][A-Z0-9]+)*)\b/i)?.[1].toUpperCase() ?? null;
+  return text.match(poLabel)?.[1].toUpperCase() ?? null;
 }
 
 export const attachmentHeading = /^[ \t]*---[ \t]*(?:attachment|附件)[:：]([^\r\n]*?)---[ \t]*(?=\r?$)/gim;
@@ -29,6 +31,7 @@ function currentDocuments(input: Documents) {
 const hsLabel = /(?:\b(?:HS6?|HTS(?:US)?|tariff)(?:[ \t]*(?:codes?\b|编码)|\b)|\b(?:commodity|customs)[ \t]+codes?\b|税号|海关编码|商品编码|税则编码)[ \t]*(?:(?:[:：#(（=-]|\b(?:is|are|was|be|may|might|could|should|would|of|as|under|number|no)\b\.?|为|是|可为|可能是|拟为|拟用|建议为|建议填|填报|参考|按)[ \t]*)*/gi;
 const hsContext = /\b(?:HS6?|HTS(?:US)?|tariff)(?:[ \t]*(?:codes?\b|编码)|\b)|\b(?:heading|subheading|classif(?:y|ied|ication)|(?:commodity|customs)[ \t]+codes?|customs[ \t]+declaration)\b|税号|海关编码|商品编码|税则编码|归类|归入|归到|品目|税目|报关单|报关编码|申报编码/gi;
 const hsNumber = /(?:\d{4}(?:\.|[ \t]+)\d{1,2}(?:(?:\.|[ \t]+)\d{1,4})?|\d{6}(?:\.|[ \t]+)\d{2,4}|\d{4,})(?![A-Za-z0-9]|\.\d|[-/]\d{1,2}(?!\d)|[ \t]*(?:cartons?|ctns?|pcs|pieces?|pallets?|kg|cbm|lbs?|件|箱|托|千克|公斤))/iy;
+const dateLead = /(?:\b(?:ETD|ETA|ATD|ATA|date|ready|ship(?:ping|ment)?|sailing|cut[- ]?off|deadline|valid|until)|预计|发货|出运|开船|到港|截关|交期|货好|日期)(?:[ \t]+(?:is|of|on)|为)?[ \t:：=,-]*$/i;
 
 export function stripHsSuffix(name: string) {
   const label = name.search(hsLabel);
@@ -46,9 +49,12 @@ function codeAt(text: string, offset: number, explicitLabel = false) {
     || /^\s*(?:USD|CNY|RMB|EUR|GBP|HKD|美元|元|年|%)/i.test(after)
     || /^(?:19|20)\d{2}$/.test(digits)
     || /\b\d{1,2}[-./]$/.test(before)) return { raw, digits: null };
-  // Chapters 19 and 20 can look exactly like a calendar date.
+  // Only 1901-1905 and 2001-2009 can double as headings and calendar years.
   if (!explicitLabel && (/^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/.test(digits)
-    || /^(?:19|20)\d{2}\.(?:0?[1-9]|1[0-2])\.(?:0?[1-9]|[12]\d|3[01])$/.test(raw))) return { raw, digits: null };
+    || /^(?:19|20)\d{2}\.(?:0?[1-9]|1[0-2])\.(?:0?[1-9]|[12]\d|3[01])$/.test(raw))) {
+    const possibleHeading = /^(?:190[1-5]|200[1-9])(?:\.\d{2}\.\d{2}|\d{4})$/.test(raw);
+    if (!possibleHeading || dateLead.test(before)) return { raw, digits: null };
+  }
   return { raw, digits };
 }
 
@@ -167,7 +173,8 @@ export function isComputerProduct(text: string) {
 const references: [RegExp, string][] = [
   [/\b(?:(?:wi[- ]?fi|wireless) routers?|network(?:ing)? switches)\b|路由器|(?:网络)?交换机/i, "851762"],
   [/\b(?:flat[- ]packed )?(?:(?:wooden|wood|MDF) )?kitchen cabinet(?: sets?|s)?\b|木制橱柜|厨房木柜/i, "940340"],
-  [/\b(?:li[- ]?ion|lithium[- ]ion) batter(?:y|ies)\b|锂离子电池/i, "850760"],
+  // A battery packed with the goods does not identify the main product.
+  [/(?<!\bpacked[ \t]+with[ \t]+)\b(?:li[- ]?ion|lithium[- ]ion) batter(?:y|ies)\b|锂离子电池/i, "850760"],
   [/\blead[- ]acid batter(?:y|ies)\b|铅酸电池/i, "850720"],
   [/\b(?:cordless|electric|power) drills?\b|\bhand[- ]held power tools?\b|电动手钻|手持电动工具/i, "846721"],
   [/\b(?:LED (?:lights?|fixtures?|luminaires?)|(?:ex|explosion)[- ]proof flood ?lights?)\b|LED灯具|防爆泛光灯/i, "940542"],
@@ -206,7 +213,8 @@ function productIn(text: string) {
 }
 
 type Item = { text: string; line?: number; sku?: string };
-const itemMarker = /(?:\b(?:SKU|Item\s*Code|P\/N|Part\s*No\.?)[ \t:#：]+|\b(?:Model|Style)(?:[ \t]*No\.[ \t:#：]*|[ \t]*No[ \t:#：]+|[ \t]*[:：#][ \t]*|[ \t]+(?=[A-Z0-9_-]*\d))|(?:款号|料号|货号|商品编号|型号|品号|产品编号|物料编码)[ \t:#：]*)([A-Z0-9_-]+)|(?:\b(?:Line|Item|No\.?)[ \t:#：]*|#)(\d+)\b|第\s*(\d+)\s*[行项]/gi;
+const itemMarker = /(?:\b(?:SKU|Item\s*Code|P\/N|Part\s*No\.?)[ \t:#：]+|\b(?:Model|Style)(?:[ \t]*No\.[ \t:#：]*|[ \t]*No[ \t:#：]+|[ \t]*[:：#][ \t]*|[ \t]+(?=[A-Z0-9._/-]*\d))|(?:款号|料号|货号|商品编号|型号|品号|产品编号|物料编码)[ \t:#：]*)([A-Z0-9]+(?:[._/-][A-Z0-9]+)*)|(?:\b(?:Line|Item|No\.?)[ \t:#：]*|#)(\d+)\b|第\s*(\d+)\s*[行项]/gi;
+const nonItemPrefix = /(?:\b(?:P\.?O|B\.?L|order|invoice|ref|tel|UN|suite|unit|apt|bldg|container|seal|flight|tracking|HS6?|HTS(?:US)?|tariff|codes?)|订单|发票|编码|税号)\.?[ \t]*[(（\[]?[ \t]*$/i;
 const categoryOf = (text: string) => categories.find(item => item.pattern.test(text));
 const hasDescription = (text: string) => Boolean(categoryOf(text) || productIn(text));
 
@@ -217,7 +225,10 @@ function itemsIn(text: string) {
     let row: Item = { text: "" };
     let start = 0;
     for (const marker of line.matchAll(itemMarker)) {
-      if (/(?:\b(?:P\.?O\.?|HS6?|HTS(?:US)?|tariff)|codes?|编码|税号)\s*$/i.test(line.slice(0, marker.index))) continue;
+      if (/^(?:No|#)/i.test(marker[0])) {
+        const before = line.slice(0, marker.index);
+        if (!/(?:^|[.;；(（\[])[ \t]*$/.test(before) || nonItemPrefix.test(before)) continue;
+      }
       const sku = marker[1]?.toUpperCase();
       if (sku && /^(?:model|style)/i.test(marker[0]) && /^(?:AND|OR|OF|FOR|THE|IS|TO|WITH)$/.test(sku)) continue;
       // Adjacent line and SKU labels identify one row. Repeated labels start another.
@@ -259,12 +270,14 @@ function matchingRows(source: Item, packing: Item[], singleItem: boolean) {
     if (exact.length) return exact;
   }
   if (source.line !== undefined) {
-    return packing.filter(row => row.line === source.line && !(source.sku && row.sku));
+    const sameLine = packing.filter(row => row.line === source.line && !(source.sku && row.sku));
+    if (sameLine.length) return sameLine;
   }
-  if (source.sku || !singleItem || packing.length !== 1 || (packing[0].line ?? 1) !== 1) return [];
+  if (!singleItem || packing.length !== 1) return [];
   const row = packing[0];
-  if (!row.sku && row.line === undefined) return packing;
-  // A packing list can introduce its own identifier for the same specific product.
+  if ((source.line ?? 1) !== 1 || (row.line ?? 1) !== 1 || (source.sku && row.sku)) return [];
+  if (!source.sku && source.line === undefined && !row.sku && row.line === undefined) return packing;
+  // Only one side of a single-item order may have supplied an identifier.
   if (vagueCategory(source.text) || vagueCategory(row.text)) return [];
   const requested = productIn(source.text);
   const listed = productIn(row.text);
@@ -273,10 +286,12 @@ function matchingRows(source: Item, packing: Item[], singleItem: boolean) {
     return sameCode || normalizedItemName(requested.name) === normalizedItemName(listed.name) ? packing : [];
   }
   // Outside the reference table require an exact match to the declared product name.
-  const declared = source.text.match(/(?:\bcommodity|品名|货物名称)[ \t]*[:：]([^\r\n]+)/i)?.[1];
-  const name = declared && normalizedItemName(declared);
-  const description = row.text.split(itemMarker).at(-1) ?? "";
-  return name && name === normalizedItemName(description) ? packing : [];
+  const label = /(?:\bcommodity|品名|货物名称)[ \t]*[:：]([^\r\n]+)/i;
+  const declared = source.text.match(label)?.[1];
+  if (!declared) return [];
+  const description = row.text.match(label)?.[1] ?? row.text.replace(poLabel, "").replace(/^[\s.。]+/, "");
+  const name = normalizedItemName(declared.replace(itemMarker, ""));
+  return name && name === normalizedItemName(description.replace(itemMarker, "")) ? packing : [];
 }
 
 export function scopedEvidence(input: Documents) {

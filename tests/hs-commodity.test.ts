@@ -218,6 +218,49 @@ test("mock Live uses validated long-tail references only, rejects customer claim
 });
 
 const bottle = "Commodity: 304 stainless steel vacuum insulated water bottles";
+test("Live blocks date-shaped chapter 19 and 20 codes in declarations but allows shipment dates", async t => {
+  let draft_en = "";
+  let draft_zh = "";
+  mockLive(t, () => ({ reply_priority: "shipment", draft_en, draft_zh }));
+  for (const code of ["2009.12.25", "20091225", "1901.10.11", "19051231", "2001.01.01"]) {
+    draft_en = "Please enter " + code + " on the customs declaration.";
+    draft_zh = "请在报关单填写 " + code + "。";
+    const result = await post(bottle, "192.0.2.8");
+    assert.equal(result.mode, "live");
+    assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "rule_fallback" }, code);
+    assert.ok(!result.draft.en.includes(code) && !result.draft.zh.includes(code));
+  }
+  for (const date of ["2026.12.15", "20261215", "2009.12.25", "19051231"]) {
+    draft_en = "Under heading, ETD " + date + ".";
+    draft_zh = "税号待核，预计 " + date + " 发货。";
+    const result = await post(bottle, "192.0.2.8");
+    assert.deepEqual(result.draft_sources, { en: "ai", zh: "ai" }, date);
+  }
+  for (const phrase of ["税号待核，预计 2026.1.8 发货", "HS code is 2026-12-15", "Under heading, ETD 2009.12.25",
+    "Customs declaration, ETA: 20091225", "税号待核，交期：1901.10.11", "Under heading, 1906.12.25", "Under heading, 20100101"]) {
+    assert.deepEqual(findDraftHsMentions(phrase), [], phrase);
+  }
+});
+
+test("Live separates document references from customs questions and still rejects bare codes on a new line", async t => {
+  let draft_en = "";
+  let draft_zh = "";
+  mockLive(t, () => ({ hs_reference: { hs6: ["961700"] }, draft_en, draft_zh }));
+  const input = bottle + ". Order number 961700.";
+  for (const [en, zh] of [["\n", "！"], ["\r\n", "？"], ["\r", "\n"]]) {
+    draft_en = "Order number 961700" + en + "Please confirm customs broker details.";
+    draft_zh = "订单号 961700" + zh + "请确认清关行。";
+    const result = await post(input, "192.0.2.9");
+    assert.deepEqual(result.analysis.hs6_candidates.value, ["961700"]);
+    assert.deepEqual(result.draft_sources, { en: "ai", zh: "ai" });
+  }
+  draft_en = "Please enter on the customs declaration:\r\n961700";
+  draft_zh = "请在报关单填写：\n961700";
+  const result = await post(input, "192.0.2.9");
+  assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "rule_fallback" });
+  assert.doesNotMatch(result.draft.en + result.draft.zh, /961700/);
+});
+
 test("a matching order number never authorizes a candidate on a customs declaration", async t => {
   mockLive(t, () => ({ hs_reference: { hs6: ["961700"] },
     draft_en: "Please enter 961700 on the customs declaration.", draft_zh: "请在报关单填写 961700。" }));
@@ -434,6 +477,71 @@ test("original codes may be repeated but another six-digit code is not authorize
 
 const cabinet = "Flat-packed kitchen cabinet sets for permanent wall installation. MDF panels and solid oak doors.";
 const order = (line: string, rows: string) => "PO TP-1213. " + line + ": Furniture parts\n--- Attachment: 02_PL.txt ---\nPO TP-1213. " + rows;
+
+test("item identifiers retain internal dots and slashes but stop before sentence punctuation", () => {
+  for (const [first, other] of [["SKU: CAB.01", "SKU: CAB.02"], ["型号：A/1", "型号：A/2"],
+    ["Model A/1", "Model A/2"], ["Style CAB.01", "Style CAB.02"], ["SKU X_A/1.2-B", "SKU X_A/1.3-B"]]) {
+    const input = order(first, other + ": " + cabinet + " HS 940340");
+    const result = local(input);
+    assert.equal(result.commodity_clarity?.status, "vague", input);
+    assert.equal(result.hs6_candidates, null);
+    assert.deepEqual(extractHsCodes(input), []);
+    assert.doesNotMatch(buildPrecheck({ text: input }).modelEvidence, /cabinet|940340/i);
+    assert.equal(local(order(first, first + ": " + cabinet)).commodity_clarity?.status, "clarified_by_attachment");
+  }
+  const matching = local(order("SKU: FP-01.", "SKU FP-01: " + cabinet));
+  assert.equal(matching.commodity_clarity?.status, "clarified_by_attachment");
+  assert.deepEqual(matching.hs6_candidates?.value, ["940340"]);
+});
+
+test("document and address numbers never discard a single packing list", () => {
+  for (const reference of ["Order No. 961700", "Invoice No. 202601", "Ship to Ontario, CA 91761, Suite #200",
+    "P.O. No. 961700", "B.L. #1440", "Ref. No. 1234", "Tel. #4567", "UN No. 3481", "Unit #31",
+    "Apt. #200", "Bldg. #200", "Container No. 6789", "Seal #45", "Flight No. 6677", "Tracking #8989",
+    "HS #851762", "HTS No. 851762", "tariff #851762", "订单 #2026", "发票 No. 202601", "编码 #851762", "税号 #851762"]) {
+    const input = "PO TP-1213. " + reference + ". Commodity: Wi-Fi routers.\n--- Attachment: PL.txt ---\n"
+      + "PO TP-1213. Wi-Fi routers, 120 cartons, 600 kg.";
+    const result = local(input);
+    assert.equal(result.pieces?.value, 120, reference);
+    assert.deepEqual(result.gross_weight?.value, { amount: 600, unit: "kg" }, reference);
+  }
+});
+
+test("standalone No. and # markers still associate an explicit product line", () => {
+  for (const prefix of [". ", "\n", ". (", ". [", "；"]) {
+    for (const marker of ["No. 1", "#1"]) {
+      const input = order("Line 1", marker + ": " + cabinet + "\nLine 2: Wi-Fi routers HS 851762")
+        .replace("PO TP-1213. " + marker, "PO TP-1213" + prefix + marker);
+      assert.deepEqual(local(input).hs6_candidates?.value, ["940340"], input);
+    }
+  }
+});
+
+test("single-item packing may omit the mail's identifier only for the same specific goods", () => {
+  const input = (name: string, row: string) => "PO TP-8890. Commodity: " + name
+    + "\n--- Attachment: PL.txt ---\nPO TP-8890. " + row + ", 56 cartons, 18,200 kg";
+  const drills = "Cordless drills packed with Li-ion battery";
+  for (const name of ["Cordless drills (model D18) packed with Li-ion battery", "Line 1: Cordless drills", "SKU D18: Cordless drills"]) {
+    const result = local(input(name, drills));
+    assert.equal(result.pieces?.value, 56, name);
+    assert.deepEqual(result.gross_weight?.value, { amount: 18200, unit: "kg" }, name);
+    assert.deepEqual(result.hs6_candidates?.value, ["846721"]);
+  }
+  const other = cabinet + " HS 940340";
+  const vague = local(input("SKU FP-01: Furniture parts", other));
+  assert.equal(vague.commodity_clarity?.status, "vague");
+  for (const result of [vague, local(input("SKU WB-01: insulated water bottles", other)),
+    local(input("Bluetooth headsets (model BT10) packed with Li-ion battery", drills)),
+    local(input("Line 2: Cordless drills", drills)), local(input("Cordless drills model D18", "Cordless drills model D19")),
+    local(input("SKU D18: Cordless drills", "Line 2: " + drills))]) {
+    assert.equal(result.pieces, null);
+    assert.equal(result.gross_weight, null);
+    assert.deepEqual(result.hs_assessment?.codes, []);
+  }
+  const mugs = local(input("SKU M/1: Ceramic coffee mugs", "Ceramic coffee mugs"));
+  assert.equal(mugs.pieces?.value, 56);
+  assert.equal(mugs.hs6_candidates, null);
+});
 
 test("Chinese model and material identifiers isolate mismatched packing evidence including model input", async t => {
   const requests: string[] = [];

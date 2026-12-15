@@ -560,7 +560,7 @@ export async function analyzeInquiry(
   function exposesReferenceCode(draft: string) {
     if (!internalOnly.length) return false;
     // Keep "Order No." and "P.O." with their numbers when checking each sentence.
-    for (const sentence of draft.split(/[。!?]|(?<!\bNo)(?<!\bP\.O)\.(?=\s|$)/i)) {
+    for (const sentence of draft.split(/[\r\n。！？!?]|(?<!\bNo)(?<!\bP\.O)\.(?=\s|$)/i)) {
       for (const { pattern, references } of internalOnly) {
         for (const mention of sentence.matchAll(pattern)) {
           if (originalCodes.has(mention[0].replace(/\D/g, ""))) continue;
