@@ -10,9 +10,10 @@ import { census851762, Census851762Schema, inquiries, products } from "../lib/se
 import { DemoOrderSchema, type DemoOrder, type KnowledgeCard, type RouteProduct } from "../shared/schema";
 
 import {
-  airProgress, airWeight, changeAirSettings, createAirSnapshot, currentAirEvent, displayAirTime,
+  airProgress, airTime, airWeight, changeAirSettings, createAirSnapshot, currentAirEvent, displayAirTime,
   recordAirEvent, resolveAirIssue, saveAirCargo, saveAirFlight, saveAirLeg, showsRevisedFlight,
 } from "../lib/air-fulfillment";
+import { resetDemoState } from "../lib/local-store";
 import { airCustomerDraft, airReview } from "../lib/timeline-facts";
 import { airEvidenceScope, inspectEvidence, MAX_EVIDENCE_BYTES, oceanEvidenceScope, saveWithEvidence } from "../lib/timeline-evidence";
 import type { AirEventKey, AirFulfillment } from "../shared/air-fulfillment";
@@ -513,6 +514,60 @@ test("fulfillment evidence accepts only small PDF/JPEG/PNG files with matching M
   await assert.rejects(inspectEvidence(new File(["<html>spoof</html>"], "SIM-fake.png", { type: "image/png" })), /内容与格式不符/);
   await assert.rejects(inspectEvidence(new File([], "SIM-empty.jpg", { type: "image/jpeg" })), /不能为空/);
   await assert.rejects(inspectEvidence(new File([new Uint8Array(MAX_EVIDENCE_BYTES + 1)], "SIM-tall.png")), /5 MB/);
+});
+
+test("air fulfillment accepts the form's minute-precision example and stores a valid timestamp", () => {
+  assert.equal(airTime("2026-12-06T13:15+08:00"), "2026-12-06T13:15:00+08:00");
+  assert.equal(airTime("2026-12-06T05:15Z"), "2026-12-06T05:15:00Z");
+  assert.equal(airTime("2026-12-06T13:15:45+08:00"), "2026-12-06T13:15:45+08:00");
+  assert.throws(() => airTime("2026-12-06T13:15"), /请输入带时区/);
+  assert.throws(() => airTime("2026-12-06T13:15+08:00", new Date("2026-12-06T05:14:59Z")), /实际时间不能在未来/);
+});
+
+test("global asset reset clears the entire evidence store before removing the order data", async (t) => {
+  const actions: string[] = [];
+  let abort = true;
+  const database = {
+    close() {},
+    transaction(name: string, mode: string) {
+      assert.equal(mode, "readwrite");
+      const transaction: { onabort?: () => void; oncomplete?: () => void } = {};
+      return Object.assign(transaction, {
+        objectStore(store: string) {
+          assert.equal(store, name);
+          return {
+            clear() {
+              actions.push("clear " + store);
+              queueMicrotask(() => abort ? transaction.onabort?.() : transaction.oncomplete?.());
+              return { result: undefined };
+            },
+          };
+        },
+      });
+    },
+  };
+  const globals = {
+    indexedDB: { open() {
+      const request: { result: typeof database; onsuccess?: () => void } = { result: database };
+      queueMicrotask(() => request.onsuccess?.());
+      return request;
+    } },
+    window: {
+      localStorage: { removeItem(key: string) { actions.push("remove " + key); } },
+      dispatchEvent(event: Event) { actions.push(event.type); },
+    },
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : Reflect.deleteProperty(globalThis, name));
+  }
+
+  await assert.rejects(async () => { await resetDemoState(); });
+  assert.deepEqual(actions, ["clear documents"]);
+  abort = false;
+  await resetDemoState();
+  assert.deepEqual(actions, ["clear documents", "clear documents", "remove tradepilot.demo.assets.v1", "tradepilot:assets"]);
 });
 
 test("fulfillment attachments bind to order, precise subitem and flight history without touching the receipt shape", async () => {

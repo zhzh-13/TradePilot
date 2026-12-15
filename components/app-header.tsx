@@ -27,6 +27,7 @@ export function AppHeader() {
   const [observed, setObserved] = useState<Partial<Record<"llm" | "zhihu", RunMode>>>({});
   const [open, setOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [error, setError] = useState("");
   const live = (observed.llm ? observed.llm === "live" : configured.llm)
     && (observed.zhihu ? observed.zhihu === "live" : configured.zhihu);
@@ -36,6 +37,19 @@ export function AppHeader() {
     setOpen(false);
     setConfirmReset(false);
     setError("");
+  }
+
+  async function clearAssets() {
+    setResetting(true);
+    setError("");
+    try {
+      await resetDemoState();
+      closeAssets();
+    } catch {
+      setError("未完成本地资产清空。请检查浏览器存储权限后重试。");
+    } finally {
+      setResetting(false);
+    }
   }
 
   useEffect(() => {
@@ -93,7 +107,7 @@ export function AppHeader() {
           <ZhihuLoginControl />
         </div>
       </div>
-      <Dialog open={open} onClose={closeAssets} title="本地资产">
+      <Dialog open={open} onClose={() => { if (!resetting) closeAssets(); }} title="本地资产">
         <dl className="asset-detail">
           <div><dt>外部航线</dt><dd>{externalRoutes.length}</dd></div>
           <div><dt>复盘知识卡</dt><dd>{knowledgeCards.length}</dd></div>
@@ -101,15 +115,12 @@ export function AppHeader() {
         </dl>
         {error && <p className="error-text" role="alert">{error}</p>}
         {confirmReset ? <>
-          <p>将清除 {externalRoutes.length} 条外部航线、{knowledgeCards.length} 张复盘卡、{orders.length} 票订单。</p>
+          <p>将清除 {externalRoutes.length} 条外部航线、{knowledgeCards.length} 张复盘卡、{orders.length} 票订单及本浏览器保存的全部履约凭证文件。</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button variant="secondary" autoFocus onClick={() => { setConfirmReset(false); setError(""); }}>取消</Button>
-            <Button variant="danger" disabled={!total} onClick={() => {
-              try { resetDemoState(); closeAssets(); }
-              catch { setError("浏览器未允许清除本地资产。"); }
-            }}>确认清空</Button>
+            <Button variant="secondary" autoFocus disabled={resetting} onClick={() => { setConfirmReset(false); setError(""); }}>取消</Button>
+            <Button variant="danger" disabled={resetting} onClick={() => void clearAssets()}>{resetting ? "清空中…" : "确认清空"}</Button>
           </div>
-        </> : <Button variant="danger" disabled={!total} onClick={() => setConfirmReset(true)}><RotateCcw size={15} />重置演示资产</Button>}
+        </> : <Button variant="danger" onClick={() => setConfirmReset(true)}><RotateCcw size={15} />重置演示资产</Button>}
       </Dialog>
     </header>
   );
