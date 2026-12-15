@@ -366,7 +366,7 @@ export function scopedEvidence(input: Documents) {
   return { items, texts, attachments: scopedAttachments };
 }
 
-type Description = { clarity: Clarity; product: ReturnType<typeof productIn> };
+type Description = { clarity: Clarity; declared?: string; product: ReturnType<typeof productIn> };
 
 function describe({ items, texts }: ReturnType<typeof scopedEvidence>): Description {
   const specific: Clarity = { status: "specific", risks: [], required_elements: [] };
@@ -384,7 +384,10 @@ function describe({ items, texts }: ReturnType<typeof scopedEvidence>): Descript
     }
     const risks = ["笼统品名可能导致 CBP AMS/ACAS 舱单拒收，也会影响中国出口规范申报和监管条件核对。"];
     if (consolidated.test(row.text)) risks.push("分单（HBL）不可仅写 consolidated。");
-    return { clarity: { ...details, status: "vague", risks, follow_up: { en: category.en, zh: category.zh } }, product: null };
+    const line = row.text.split("\n").find(line => category.pattern.test(line));
+    const declared = line?.match(declaredName)?.[1].split(/\.(?=\s|$)|[。！？!?]/, 1)[0].trim();
+    return { declared: declared && category.pattern.test(declared) ? stripHsSuffix(declared) : undefined,
+      clarity: { ...details, status: "vague", risks, follow_up: { en: category.en, zh: category.zh } }, product: null };
   }
   return result;
 }
@@ -407,7 +410,8 @@ export function suggestLocalHs6(input: Documents) {
 export function reviewCommodity(input: Documents | ReturnType<typeof scopedEvidence>, us: boolean) {
   const scope = typeof input === "object" && "texts" in input ? input : scopedEvidence(input);
   const codes = explicitCodes(scope.texts);
-  const { clarity, product } = describe(scope);
+  const { clarity, product, declared } = describe(scope);
+  const name = clarity.status === "vague" ? declared ?? clarity.matched_term : product?.name;
   const valid = codes.filter(code => code.hs6);
   const reference = valid.length ? null : localReference(product);
   const assessment: Assessment = {
@@ -421,14 +425,13 @@ export function reviewCommodity(input: Documents | ReturnType<typeof scopedEvide
   const warnings: InquiryAnalysis["warnings"] = [];
   if (clarity.status === "vague") warnings.push({
     code: "vague_commodity", message: clarity.risks.join("") + "请补充" + clarity.required_elements.join("、") + "。",
-    evidence_text: clarity.matched_term ?? null,
+    evidence_text: name ?? null,
   });
   const issues = codes.filter(code => code.issue);
   if (issues.length || assessment.cross_border_note) warnings.push({
     code: "hs_code_review", message: [...new Set(issues.map(code => code.issue)), assessment.cross_border_note].join("").trim(),
     evidence_text: (issues[0] ?? codes.find(code => code.digits.length > 6))?.evidence_text ?? null,
   });
-  const name = clarity.status === "vague" ? clarity.matched_term : product?.name;
   return { commodity_clarity: clarity, hs_assessment: assessment, hs6_candidates: candidates, warnings,
     commodity: name ? { value: name, evidence_text: name } : null };
 }
