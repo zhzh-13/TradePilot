@@ -200,6 +200,67 @@ test("mock Live uses validated long-tail references only, rejects customer claim
 });
 
 const bottle = "Commodity: 304 stainless steel vacuum insulated water bottles";
+const hsDraftProbes = [
+  ["HS编码：123456", "123456"],
+  ["HS 编码为 123456", "123456"],
+  ["HTS编码 9403.40", "940340"],
+  ["The HS code for this item is 123456.", "123456"],
+  ["The HS code appears to be 123456.", "123456"],
+  ["HS code = 123456", "123456"],
+  ["税号预计为 123456", "123456"],
+  ["税号大概是 123456", "123456"],
+  ["税号可以填 123456", "123456"],
+  ["Use 123456 as the HS code.", "123456"],
+  ["用 123456 作为税号", "123456"],
+  ["按 9617.00 申报税号", "961700"],
+] as const;
+
+test("draft HS context catches all variants before and after the code label", async t => {
+  for (const [draft, digits] of hsDraftProbes) assert.deepEqual(findDraftHsMentions(draft), [digits], draft);
+  let draft = "";
+  mockLive(t, () => ({ reply_priority: "shipment", draft_en: draft, draft_zh: draft }));
+  for (const [probe] of hsDraftProbes) {
+    draft = probe;
+    const result = await post(bottle, "192.0.2.4");
+    assert.equal(result.draft_source, "rule_fallback", probe);
+    assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "rule_fallback" }, probe);
+    assert.ok(!result.draft.en.includes(probe) && !result.draft.zh.includes(probe), probe);
+  }
+});
+
+test("explicit Chinese HS labels preserve the original code, evidence and six-digit prefix", () => {
+  for (const [label, raw, digits] of [
+    ["HS编码：", "9403.40.9060", "9403409060"], ["HS 编码为 ", "123456", "123456"],
+    ["HTS编码 ", "9403.40", "940340"], ["tariff编码：", "940340", "940340"],
+    ["HScodes = ", "123456", "123456"],
+  ]) {
+    const text = label + raw;
+    assert.deepEqual(extractHsCodes(text).map(c => [c.raw, c.digits, c.hs6, c.evidence_text]), [[raw, digits, digits.slice(0, 6), text]]);
+    assert.equal(local(text).hs_assessment?.source, "explicit");
+  }
+  const packed = local(attached("PO TP-1213. HS编码 #9403.40.9060.\n" + packing));
+  assert.equal(packed.commodity_clarity?.status, "clarified_by_attachment");
+  assert.deepEqual(packed.hs6_candidates?.value, ["940340"]);
+});
+
+test("draft HS context stops at clause boundaries and filters logistics numbers on either side", async t => {
+  const en = "For 50 cartons, please confirm the HS code.";
+  const zh = "订单号 19617001，请确认税号。";
+  for (const draft of [en, zh, "For 123456 cartons, please confirm the HS code.", "Please confirm the HS code for USD 123456.",
+    "For $123456, confirm the HS code.", "On 2026-12-15 confirm the HS code.", "In 2026 confirm the HS code.",
+    "On 2026.1.8 confirm the HS code.",
+    "Invoice No. 123456, confirm the HS code.", "发票号 123456，请确认税号。", "PO 123456, confirm the HS code.",
+    "Please confirm the classification for 123456 kg.", "请确认 123456 件的税号", "请确认 123456箱的税号",
+    "123456；请确认税号", "123456\nPlease confirm the HS code.", "Please confirm the HS code. Ref 123456",
+    "Please confirm the HS code!" + "123456"]) {
+    assert.deepEqual(findDraftHsMentions(draft), [], draft);
+  }
+  assert.deepEqual(findDraftHsMentions("9617.00 as the HS code; classification might reasonably be 9403.40.9060"), ["961700", "9403409060"]);
+  mockLive(t, () => ({ draft_en: en, draft_zh: zh }));
+  const result = await post(bottle + ". 50 cartons. Order number 19617001.", "192.0.2.4");
+  assert.deepEqual(result.draft_sources, { en: "ai", zh: "ai" });
+});
+
 test("natural language labels preserve the original digits and verbatim evidence", () => {
   for (const label of ["HS code is", "HTS number is", "HTSUS could be", "HS6 should be", "tariff code no.",
     "customs code (", "commodity code as", "税号建议填", "税则编码拟用", "海关编码可能是", "商品编码（"]) {
@@ -302,6 +363,27 @@ test("original codes may be repeated but another six-digit code is not authorize
 
 const cabinet = "Flat-packed kitchen cabinet sets for permanent wall installation. MDF panels and solid oak doors.";
 const order = (line: string, rows: string) => "PO TP-1213. " + line + ": Furniture parts\n--- Attachment: 02_PL.txt ---\nPO TP-1213. " + rows;
+
+test("Chinese item identifiers and English model or style labels isolate conflicting rows", () => {
+  for (const [first, other] of [
+    ["款号 FP-01", "款号 CAB-02"], ["Model A1", "Model B2"], ["Model No. A1", "Model No. B2"],
+    ["Style No. A1", "Style B2"], ["料号 FP-01", "料号 CAB-02"], ["货号 FP-01", "货号 CAB-02"],
+    ["商品编号 FP-01", "商品编号 CAB-02"],
+  ]) {
+    for (const rowPrefix of ["", "Line 1 "]) {
+      const input = order(rowPrefix + first, rowPrefix + other + ": " + cabinet + " HS 9403.40.9060");
+      assert.equal(local(input).commodity_clarity?.status, "vague", input);
+      assert.equal(local(input).hs6_candidates, null, input);
+      assert.deepEqual(extractHsCodes(input), [], input);
+    }
+    const matching = order(first, first + ": " + cabinet + " HS 9403.40.9060");
+    assert.equal(local(matching).commodity_clarity?.status, "clarified_by_attachment", matching);
+    assert.deepEqual(local(matching).hs6_candidates?.value, ["940340"], matching);
+  }
+  const drills = local("Commodity: Cordless drills model D18");
+  assert.equal(drills.commodity_clarity?.status, "specific");
+  assert.deepEqual(drills.hs6_candidates?.value, ["846721"]);
+});
 
 test("an unrelated explicit cabinet code never authorizes a vague line", () => {
   const first = "Line 1 (SKU FP-01)";

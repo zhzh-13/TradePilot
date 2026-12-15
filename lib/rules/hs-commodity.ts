@@ -26,8 +26,8 @@ function currentDocuments(input: Documents) {
 }
 
 // A second code may share the first code's label. Never scan unlabeled weights, dates or PO numbers.
-const hsLabel = /(?:\b(?:HS6?|HTS(?:US)?|tariff)(?:[ \t]*codes?)?\b|\b(?:commodity|customs)[ \t]+codes?\b|税号|海关编码|商品编码|税则编码)[ \t]*(?:(?:[:：#(（-]|\b(?:is|are|was|be|may|might|could|should|would|of|as|under|number|no)\b\.?|为|是|可为|可能是|拟为|拟用|建议为|建议填|填报|参考|按)[ \t]*)*/gi;
-const classification = /\b(?:(?:classified|classify)\s+under|(?:under|tariff)\s+heading|subheading)\b|归类为|归入|归到|品目|税目/gi;
+const hsLabel = /(?:\b(?:HS6?|HTS(?:US)?|tariff)(?:[ \t]*(?:codes?\b|编码)|\b)|\b(?:commodity|customs)[ \t]+codes?\b|税号|海关编码|商品编码|税则编码)[ \t]*(?:(?:[:：#(（=-]|\b(?:is|are|was|be|may|might|could|should|would|of|as|under|number|no)\b\.?|为|是|可为|可能是|拟为|拟用|建议为|建议填|填报|参考|按)[ \t]*)*/gi;
+const hsContext = /\b(?:HS6?|HTS(?:US)?|tariff)(?:[ \t]*(?:codes?\b|编码)|\b)|\b(?:heading|subheading|classif(?:y|ied|ication)|(?:commodity|customs)[ \t]+codes?)\b|税号|海关编码|商品编码|税则编码|归类|归入|归到|品目|税目/gi;
 const hsNumber = /(?:\d{4}(?:\.|[ \t]+)\d{1,2}(?:(?:\.|[ \t]+)\d{1,4})?|\d{6}(?:\.|[ \t]+)\d{2,4}|\d{4,})(?![A-Za-z0-9]|\.\d|[-/]\d{1,2}(?!\d)|[ \t]*(?:cartons?|ctns?|pcs|pieces?|pallets?|kg|cbm|lbs?|件|箱|托|千克|公斤))/iy;
 
 export function stripHsSuffix(name: string) {
@@ -42,9 +42,10 @@ function codeAt(text: string, offset: number) {
   const digits = raw.replace(/\D/g, "");
   const before = text.slice(Math.max(0, offset - 30), offset);
   const after = text.slice(offset + raw.length);
-  if (/(?:[$¥€£]|\b(?:USD|CNY|RMB|EUR|GBP|HKD|P\.?O\.?|order|invoice)|订单号?|金额|货值)(?:\s*(?:no\.?|number))?[\s#：:-]*(?:[A-Z0-9]+[-_/])*$/i.test(before)
+  if (/(?:[$¥€£]|\b(?:USD|CNY|RMB|EUR|GBP|HKD|P\.?O\.?|order|invoice)|订单(?:编号|号)?|发票(?:编号|号)?|金额|货值)(?:[ \t]*(?:no\.?|number|id))?[ \t#：:-]*(?:[A-Z0-9]+[-_/])*$/i.test(before)
     || /^\s*(?:USD|CNY|RMB|EUR|GBP|HKD|美元|元|年|%)/i.test(after)
     || /^(?:19|20)\d{2}(?:(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))?$/.test(digits)
+    || /^(?:19|20)\d{2}\.(?:0?[1-9]|1[0-2])\.(?:0?[1-9]|[12]\d|3[01])$/.test(raw)
     || /\b\d{1,2}[-./]$/.test(before)) return { raw, digits: null };
   return { raw, digits };
 }
@@ -84,17 +85,24 @@ export function extractHsCodes(input: Documents) {
 export function findDraftHsMentions(draftText: string): string[] {
   const text = draftText.normalize("NFKC");
   const digits = new Set(explicitCodes([text]).map(code => code.digits));
-  for (const context of text.matchAll(classification)) {
-    const start = context.index + context[0].length;
-    let end = start;
-    for (const match of text.slice(start, start + 34).matchAll(/(?<![A-Za-z0-9])\d{4}/g)) {
-      const offset = start + match.index;
-      if (offset < end) continue;
-      const number = codeAt(text, offset);
-      if (!number) continue;
-      end = offset + number.raw.length;
-      if (number.digits && number.digits.length <= 10) digits.add(number.digits);
+  let clauseStart = 0;
+  for (const boundary of text.matchAll(/[\r\n。；;!?]|(?<!\d)\.(?!\d)|$/g)) {
+    const clause = text.slice(clauseStart, boundary.index);
+    const contexts = [...clause.matchAll(hsContext)];
+    if (contexts.length) {
+      let numberEnd = clauseStart;
+      for (const match of clause.matchAll(/(?<![\p{L}\p{N}])\d{4}/gu)) {
+        const offset = clauseStart + match.index;
+        if (offset < numberEnd) continue;
+        const number = codeAt(text, offset);
+        if (!number) continue;
+        numberEnd = offset + number.raw.length;
+        if (numberEnd > boundary.index || !number.digits || number.digits.length > 10) continue;
+        if (contexts.some(context => match.index >= context.index - 30
+          && match.index <= context.index + context[0].length + 40)) digits.add(number.digits);
+      }
     }
+    clauseStart = boundary.index + boundary[0].length;
   }
   return [...digits];
 }
@@ -192,7 +200,7 @@ function productIn(text: string) {
 }
 
 type Item = { text: string; line?: number; sku?: string };
-const itemMarker = /\b(?:SKU|Item\s*Code|P\/N|Part\s*No\.?)[ \t:#：]+([A-Z0-9_-]+)|(?:\b(?:Line|Item|No\.?)[ \t:#：]*|#)(\d+)\b|第\s*(\d+)\s*[行项]/gi;
+const itemMarker = /(?:\b(?:SKU|Item\s*Code|P\/N|Part\s*No\.?|(?:Model|Style)(?:[ \t]*No\.?)?)|款号|料号|货号|商品编号)[ \t:#：]+([A-Z0-9_-]+)|(?:\b(?:Line|Item|No\.?)[ \t:#：]*|#)(\d+)\b|第\s*(\d+)\s*[行项]/gi;
 const categoryOf = (text: string) => categories.find(item => item.pattern.test(text));
 const hasDescription = (text: string) => Boolean(categoryOf(text) || productIn(text));
 
@@ -203,7 +211,7 @@ function itemsIn(text: string) {
     let row: Item = { text: "" };
     let start = 0;
     for (const marker of line.matchAll(itemMarker)) {
-      if (/\b(?:P\.?O\.?|HS6?|HTS(?:US)?|tariff|code)\s*$/i.test(line.slice(0, marker.index))) continue;
+      if (/(?:\b(?:P\.?O\.?|HS6?|HTS(?:US)?|tariff)|codes?|编码|税号)\s*$/i.test(line.slice(0, marker.index))) continue;
       const sku = marker[1]?.toUpperCase();
       // Adjacent line and SKU labels identify one row. Repeated labels start another.
       if (sku ? row.sku : row.line !== undefined) {
