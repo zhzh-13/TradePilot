@@ -9,6 +9,7 @@
 .page .board {
   --rule: #dbe6ee;
   --gutter: 22px;
+  --heading-height: 60px;
   display: grid;
   grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
   grid-template-rows: clamp(576px, 100dvh - 284px, 800px) auto;
@@ -22,7 +23,7 @@
 .inbox, .results { display: flex; flex-direction: column; min-height: 0; }
 .inbox > :global(.panel-heading), .navigation {
   flex: none;
-  height: 60px;
+  height: var(--heading-height);
   border-bottom: 1px solid var(--rule);
   padding: 0 var(--gutter);
 }
@@ -97,7 +98,7 @@
 .navigation :global(.tabs) button[aria-selected="true"] { border-color: #1468c2; background: transparent; color: var(--accent); }
 .navigation button > span, .routeHeading, .lane h2, .readiness { display: flex; align-items: center; gap: 7px; }
 .short { display: none; }
-.overview, .fields, .routes, .precheck { padding: 18px var(--gutter); scrollbar-width: thin; }
+.overview, .fields, .routes { padding: 18px var(--gutter); scrollbar-width: thin; }
 .results h2 { font-size: 16px; }
 .routeHeading { justify-content: space-between; }
 .routes > figure { margin: 14px 0 18px; border-color: #c3ddec; border-radius: 8px; background-color: #bfdced; }
@@ -177,6 +178,13 @@
 .risks details[open] { padding-bottom: 12px; }
 .risks article[data-risk="high"] :is(.riskTitle, .riskIcon) { color: #932e2e; }
 .risks article p { font-size: 13px; color: var(--muted); }
+.precheck {
+  --precheck-gutter: var(--gutter);
+  --precheck-spacing: 18px;
+  padding: 0 var(--precheck-gutter) var(--precheck-spacing);
+  scrollbar-width: thin;
+}
+.precheck > p, .precheck > .detail { margin-top: var(--precheck-spacing); }
 .precheck > div { display: flex; flex-direction: column; gap: 16px; }
 .precheck :global(.panel) { max-height: none; overflow: visible; background: #f3f8fd; border-color: var(--rule); box-shadow: none; }
 .precheck > .policyBar {
@@ -185,6 +193,8 @@
   z-index: 1;
   align-items: flex-end;
   padding-block: 6px 8px;
+  padding-inline: var(--precheck-gutter);
+  margin-inline: calc(-1 * var(--precheck-gutter));
   background: var(--surface);
   border-bottom: 1px solid var(--rule);
   margin-bottom: 10px;
@@ -238,7 +248,7 @@
   .submit label { display: none; }
   .submit button { margin-right: 44px; min-width: 120px; }
   .results { min-height: 0; }
-  .navigation { position: sticky; top: 0; background: var(--surface); border-radius: 12px 12px 0 0; z-index: 1; }
+  .navigation { position: sticky; top: 0; background: var(--surface); border-radius: 12px 12px 0 0; z-index: 2; }
   .navigation :global(.tabs) { justify-content: start; gap: 24px; }
   .navigation:has(button:nth-child(3)) :global(.tabs) { justify-content: space-between; gap: 0; }
   .navigation:not(:has(button:nth-child(3))) button > span { flex-direction: row; font-size: 14px; }
@@ -255,7 +265,7 @@
   .drop { gap: 4px; }
   .drop button { padding-inline: 2px; }
   .drop details { min-width: 130px; }
-  .precheck { padding: 8px; }
-  .precheck > .policyBar { top: 60px; }
+  .precheck { --precheck-gutter: 8px; --precheck-spacing: 8px; }
+  .precheck > .policyBar { top: var(--heading-height); }
   .precheck :global(.panel) { padding: 10px; }
 }
