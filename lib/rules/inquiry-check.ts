@@ -728,7 +728,7 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const pol = specified ? evidence(specified.value, lane.route![0].trim())
     : flight.alternate_pols?.some(option => option.value === primary?.value) ? null : primary;
   const originOptions = airports?.options;
-  const pod = air && lane.pod ? evidence([lane.pod], mail.match(/\bPOD\s*[:：]\s*[A-Z]{3}\b/i)?.[0] ?? lane.pod)
+  const pod = air && lane.pod && (!requiresAirport || !areaEvidence || /\b(?:JFK|EWR|LGA)\b/.test(lane.pod)) ? evidence([lane.pod], mail.match(/\bPOD\s*[:：]\s*[A-Z]{3}\b/i)?.[0] ?? lane.pod)
     : (exwRouteWithoutMode || parallel ? null : areaEvidence ? explicitAirports : labeledDestination && transport_mode
     ? destinations(labeledDestination.value, air ? airDestinations : oceanDestinations) : result.pod) ?? fallback?.pod ?? null;
   const packed = packageSummary(scope.texts[0], documents);

@@ -248,11 +248,32 @@ export function buildPrecheck({ text, attachments = [], stage = "初询", review
   }
   const docs: { id: string; name: string; why_needed: string; condition: string; category: string; provider: string;
     status: FileState; evidence_quote: Evidence[]; source_refs: string[]; review?: ReviewRecord }[] = [];
-  function file(id: string, name: string, why: string, provider: string, category: string, refs: string[], evidence: Evidence[] = [], mentions = false, conflict = false) {
+  function file(id: string, name: string, why: string, provider: string, category: string, refs: string[], evidence: Evidence[] = [], mentions = false, conflict = false, requested = false) {
     const record = reviews[id];
     const review = record?.at && record.reason.trim() ? record : undefined;
-    const status = review?.status ?? (conflict ? "内容不符" : evidence.some(item => item.sourceId !== "mail") ? "收到待核" : mentions || evidence.length ? "仅提及" : "未提供");
+    const status = review?.status ?? (requested ? "未提供" : conflict ? "内容不符" : evidence.some(item => item.sourceId !== "mail") ? "收到待核" : mentions || evidence.length ? "仅提及" : "未提供");
     docs.push({ id, name, why_needed: why, condition: why, provider, category, status, evidence_quote: evidence, source_refs: refs, review });
+  }
+  for (const finding of findings) {
+    const item = finding.item_ids?.[0];
+    if (!item) continue;
+    const requestFile = (key: string, name: string, condition: string) =>
+      file(key + "-" + item, item + " · " + name, condition, finding.owner, "适用性待核",
+        finding.refs, finding.evidence, false, false, true);
+    if (finding.refs.includes("US-11")) {
+      requestFile("alloy", "合金材质证明与截面图", "输美中国原产挤压铝型材范围复核");
+    }
+    if (finding.id === "TP-R14") {
+      requestFile("motor-spec", "电机规格书", "首轮核对电机型号、永磁体与包装");
+      requestFile("motor-magnetic", "最终包装磁检资料", "确认含磁或航司要求时，提交最终包装的磁场测量或磁检报告");
+    }
+    if (finding.id === "TP-R15" && finding.group === "运输要求") {
+      requestFile("remote-battery", "电池规格及包装资料", "确认遥控器随附电池时，提供电池类型、规格及包装方式");
+      requestFile("remote-un38", "UN 38.3 测试摘要", "仅在确认含锂电池并适用时提供");
+    }
+    if (finding.id === "TP-R15" && finding.group === "美国进口") {
+      requestFile("remote-fcc", "射频规格与 FCC 授权资料", "确认有 RF 发射功能后核对适用授权及 FCC ID");
+    }
   }
 
   if (lane.conflict) add("TP-R11", "运输要求", "运输目的地待核", "邮件与运输路线的目的地不同，请先确认。", "订舱岗", "目的地相关承诺",

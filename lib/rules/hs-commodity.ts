@@ -340,7 +340,7 @@ export function scopedEvidence(input: Documents) {
   const packing = attachments.map(itemsIn);
   const unmarked = rows.every(row => !row.sku && row.line === undefined);
   const wholeOrder = unmarked && !hasDescription(mail) && !declaredName.test(mail);
-  const breakdown = unmarked && vagueCategory(mail)?.category === "零配件"
+  const breakdown = unmarked && Boolean(vagueCategory(mail))
     && attachments.some(text => /goods description|packing list (?:ref|no)|商品明细/i.test(text)
       && cargoRows([{ name: "附件", text }]).length > 0);
   if (wholeOrder || breakdown) {

@@ -15,7 +15,7 @@ import {
 } from "@/lib/rules/inquiry-check";
 import { airBrief, draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
 import { checkRisk } from "@/lib/rules/risk-check";
-import { findDraftHsMentions, hasDeclarationContext, isComputerProduct, mainHs6 } from "@/lib/rules/hs-commodity";
+import { extractHsCodes, findDraftHsMentions, hasDeclarationContext, isComputerProduct, mainHs6 } from "@/lib/rules/hs-commodity";
 import { simulatorIntent } from "@/lib/simulator-intent";
 
 export const isLlmConfigured = () => Boolean(process.env.OPENAI_API_KEY?.trim());
@@ -446,7 +446,7 @@ export async function analyzeInquiry(
       a1ReplyPrompt,
       "Only for clearly identified goods with no valid explicit code or local reference, hs_reference may list 1–3 international six-digit HS candidates (chapters 01–97) and short declaration element names. Never guess for vague goods. Never state a final classification, ten-digit code, duty rate or customs clearance guarantee. Keep candidate codes out of customer drafts. Never accuse the customer or cite penalties.",
       "For itemized lists return cargo_items, one entry per original goods row. Keep exact line_id, raw_name, quantity and unit. Classify synonyms by function. Never count package rows or totals as products. No invented origin, HS, pricing, flights or space. Ask only evidence-based questions for each item. Do not cite other companies.",
-      airBrief(local) ? "The app appends the routing, pickup and line-specific questions. Write a short acknowledgement only. Do not repeat these questions or request supplied sizes." : "",
+      airBrief(local) ? "Write a concise reply. Cover the routing, pickup and line-specific questions when applicable. Do not request dimensions already supplied." : "",
       toneInstructions[tone],
       `Include these confirmation sentences verbatim: "${conditionEn}" and "${conditionZh}".`,
       ragContext ? `<knowledge_reference>\n${ragContext}\n</knowledge_reference>` : "",
@@ -599,9 +599,10 @@ export async function analyzeInquiry(
     const safetyIssue = customerSafetyIssue(cleaned, text, inquiryForbiddenTerms);
     if (safetyIssue) return { reason: safetyIssue };
     const normalized = cleaned.normalize("NFKC");
-    const scanned = normalized.replace(/\b6063(?:-T\d+)?\b/gi, (all, index) =>
-      /\b(?:alloy|alumin[ui]+m|grade)\s*$|合金\s*$/i.test(normalized.slice(0, index)) && text.includes("6063") ? "alloy" : all);
+    const scanned = /\b6063\b/i.test(text) ? normalized.replace(/\b6063(-T\d+)?\b/gi, (all, temper, index) =>
+      temper || /\b(?:alloy|alumin[ui]+m|grade)\s*$|合金\s*$/i.test(normalized.slice(0, index)) ? "alloy" : all) : normalized;
     const unverifiedCode = findDraftHsMentions(scanned).some(digits => !originalCodes.has(digits))
+      || scanned !== normalized && extractHsCodes(normalized).some(code => !originalCodes.has(code.digits))
       || exposesReferenceCode(normalized);
     const claim = /HTM\s*MBS|禁止出口|禁运|确定征税|已全面合规|export ban|prohibited|embargo|fully compliant|\d+(?:\.\d+)?\s*%[ \t]*(?:tariff|duty|tax)|走私|违法|罚款|罚金|(?:保证|确保|承诺|包).{0,6}清关|(?:最终|确定|已自动)(?:归类|税号)|\b(?:smuggl\w*|illegal|penalt(?:y|ies)|fines?|guarantee\w*(?:\s+[a-z-]+){0,3}\s+clearance|final (?:classification|HS code))\b|(?:duty|tariff|tax|税率|关税).{0,32}(?:[%％]|\b(?:percent|per\s+cent|pct)\b|百分之|个百分点)/i;
     const unsupported = brief && (
@@ -615,12 +616,15 @@ export async function analyzeInquiry(
     if (hasSourceCargo && !cargoNumbersGrounded(cleaned, allowedCargo)) {
       return { reason: "AI 草稿包含与原文或复算不符的货况数字。" };
     }
-    const greeting = /^(?:(?:dear|hello|hi|您好|你好)[^\n]*\n[ \t]*\n)/i.exec(cleaned)?.[0] ?? "";
-    const prioritized = question && !cleaned.startsWith(question)
-      ? greeting + question + "\n\n" + cleaned.slice(greeting.length).replace(question, "").trimStart() : cleaned;
-    const insert = field === "draft_en" ? insertEnglishSnippet : insertChineseSnippet;
-    const body = brief ? insert(prioritized, field === "draft_en" ? brief.en : brief.zh) : prioritized;
-    return { text: insert(body, condition) };
+    // Render the confirmation once, after all routing and compliance questions.
+    const content = cleaned.replaceAll(condition, "").replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, "\n\n").trim();
+    const greeting = /^(?:(?:dear|hello|hi|您好|你好)[^\n]*\n[ \t]*\n)/i.exec(content)?.[0] ?? "";
+    const prioritized = question && !content.startsWith(question)
+      ? greeting + question + "\n\n" + content.slice(greeting.length).replace(question, "").trimStart() : content;
+    const lang = field === "draft_en" ? "en" : "zh";
+    const insert = lang === "en" ? insertEnglishSnippet : insertChineseSnippet;
+    const missing = brief?.flatMap(part => part.missing(prioritized, lang) ?? []).join("\n");
+    return { text: insert(missing ? insert(prioritized, missing) : prioritized, condition) };
   };
   const en = acceptedDraft("draft_en", mismatch?.en, conditionEn);
   const zh = acceptedDraft("draft_zh", mismatch?.zh, conditionZh);
@@ -636,7 +640,7 @@ export async function analyzeInquiry(
   const fallbackReason = [en.reason, zh.reason].find(reason => reason && reason !== missingDraft) ?? missingDraft;
   const localDraft = !en.text || !zh.text ? draftInquiryReply(analysis, reply_priority) : undefined;
   const reply = restrictedDraft ? ruleDraft(analysis) : { en: en.text ?? localDraft!.en, zh: zh.text ?? localDraft!.zh };
-  const followUp = !analysis.cargo_items && analysis.commodity_clarity?.follow_up;
+  const followUp = !brief && !analysis.cargo_items && analysis.commodity_clarity?.follow_up;
   const draft = followUp ? adoptPrecheck(reply, [{ id: "commodity-clarity", ...followUp }]) : reply;
   const parsedInsights = insightsSchema.safeParse(raw.ai_insights).data;
   const aiInsights = parsedInsights ? {

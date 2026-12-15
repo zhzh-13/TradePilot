@@ -6,6 +6,7 @@ import { analyzeLocally } from "../lib/rules/inquiry-check";
 import { buildPrecheck, findingFingerprint, adoptPrecheck } from "../lib/rules/compliance-precheck";
 import { draftInquiryReply } from "../lib/rules/inquiry-reply";
 import { orderNumber, suggestLocalHs6 } from "../lib/rules/hs-commodity";
+import { readFileSync } from "node:fs";
 import { InquiryAnalysisSchema } from "../shared/schema";
 
 const mail = `Subject: Air rates to JFK / EXW Nantong / TP-JFK-01
@@ -199,17 +200,111 @@ test("T09 · Live validates classifications and protects both languages", async 
   assert.ok(demo.analysis.cargo_items?.every(row => row.classification_source === "local"));
   process.env.OPENAI_API_KEY = "fixture-jfk";
   let draft = "Please confirm 6063 alloy and M6 specifications. If applicable, please check UN 38.3 and 47 CFR §15.201.";
+  let chinese: string | undefined;
   t.mock.method(globalThis, "fetch", async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
-    draft_en: draft, draft_zh: draft, cargo_items: demo.analysis.cargo_items!.map(({ line_id, raw_name, category, subcategory, quantity, unit }, i) =>
+    draft_en: draft, draft_zh: chinese ?? draft, cargo_items: demo.analysis.cargo_items!.map(({ line_id, raw_name, category, subcategory, quantity, unit }, i) =>
       ({ line_id, raw_name, category, subcategory, quantity: i === 1 ? 500 : quantity, unit: i === 2 ? "pairs" : unit })),
   }) } }] }));
   const live = await run();
   assert.equal(live.mode, "live");
   assert.deepEqual(live.draft_sources, { en: "ai", zh: "ai" });
   assert.deepEqual(live.analysis.cargo_items?.slice(0, 3).map(item => item.classification_source), ["ai", "local", "local"]);
-  for (draft of ["HTM MBS LLC", "KJ operates direct flights daily.", "D0 每周三直飞。", "KJ USD 5/kg confirmed", "D0 space is confirmed", "duty will be 25%", "违法，禁运", "cost_floor_usd"]) {
+  const condition = "Any rate, schedule, and space are subject to confirmation.";
+  const conditionZh = "价格、班期和舱位均以进一步确认为准。";
+  const fullEn = "Thanks for sending the packing list. We will price direct and connecting flights from Shenzhen (SZX) to JFK, "
+    + "with Hong Kong (HKG) as an alternative, and send flight timetables. We will get individual rates from KJ and D0 "
+    + "and compare dedicated truck pickup with regular collection in Nantong. Please confirm the inland transfer from Nantong to the airports. "
+    + "Could you send the mill certificate and profile cross-sectional drawing for the 6063-T5 aluminum profiles on A1 and confirm the assembly, complete kit, manufacturer and exporter? "
+    + "For the A5 motor, please share the model and packing and confirm if it uses permanent magnets. For the A6 remotes, are batteries included? "
+    + "Please specify battery type and packing, and confirm whether the remote uses RF or infrared only and share any FCC ID. "
+    + "The importer will review any applicable import duties. Airline approval is required for final acceptance.";
+  const fullZh = "谢谢您发来的箱单。我们会分别向 KJ 和 D0 询价，核对深圳 SZX 至 JFK 的直航及转机方案并提供时刻表，香港 HKG 作备选。"
+    + "我们会对比南通独立车辆提货和平常的常规揽收，请确认南通至机场的中转安排。"
+    + "A1 的 6063-T5 铝型材请提供材质证书和截面图，并说明组装方式、是否整套及生产商、出口商。"
+    + "请提供 A5 电机型号和包装信息，并说明是否有永磁体。请确认 A6 是否带电池，并告知规格和包装。"
+    + "遥控器是射频还是红外？如适用请提供 FCC ID。进口税费由进口商核实，最终收运须经航空公司确认。";
+  for (const [bodyEn, bodyZh] of [[fullEn, fullZh], ["Thank you for the packing list.", "感谢提供箱单。"]] as const) {
+    draft = bodyEn + "\n\n" + condition + "\n\nBest regards,\nTradePilot";
+    chinese = bodyZh + "\n\n" + conditionZh + "\n\n顺祝商祺\n贸航";
+    const reply = await run();
+    assert.deepEqual(reply.draft_sources, { en: "ai", zh: "ai" });
+    for (const [value, statement, closing] of [
+      [reply.draft.en, condition, "Best regards,"], [reply.draft.zh, conditionZh, "顺祝商祺"],
+    ]) {
+      assert.equal(value.split(statement).length, 2);
+      assert.ok(value.includes("\n\n" + statement + "\n\n" + closing));
+      for (const term of ["KJ", "D0", "SZX", "HKG"]) assert.equal(value.split(term).length, 2, term + " in " + value);
+    }
+    if (bodyEn === fullEn) {
+      assert.equal(reply.draft.en, draft);
+      assert.equal(reply.draft.zh, chinese);
+    } else {
+      assert.match(reply.draft.en, /cross-section drawing[\s\S]*permanent magnets[\s\S]*batteries[\s\S]*RF or infrared/);
+      assert.match(reply.draft.zh, /截面图[\s\S]*永磁体[\s\S]*电池[\s\S]*射频还是仅红外/);
+    }
+  }
+  draft = "We will check direct flights and quote KJ. Please send the mill certificate for the 6063-T5 aluminum profiles for the customs declaration.";
+  chinese = "我们会核对直航并向 KJ 询价，请提供铝型材的材质证书。";
+  const partial = await run();
+  assert.deepEqual(partial.draft_sources, { en: "ai", zh: "ai" });
+  assert.match(partial.draft.en, /indirect options with flight schedules/);
+  assert.match(partial.draft.en, /also provide the cross-section drawing/);
+  assert.match(partial.draft.zh, /另提供截面图/);
+  for (const value of [partial.draft.en, partial.draft.zh]) {
+    assert.equal(value.split("KJ").length, 2);
+    assert.match(value, /D0/);
+  }
+  assert.doesNotMatch(partial.draft.en, /alloy certificate/);
+  assert.doesNotMatch(partial.draft.zh, /合金材质证明/);
+  chinese = undefined;
+  for (draft of ["HTM MBS LLC", "Declare HS 6063-T5.", "KJ operates direct flights daily.", "D0 每周三直飞。", "KJ USD 5/kg confirmed", "D0 space is confirmed", "duty will be 25%", "违法，禁运", "cost_floor_usd"]) {
     const answer = await run();
     assert.ok(!JSON.stringify(answer.draft).includes(draft), draft);
     assert.notEqual(answer.draft_sources?.en, "ai", draft);
   }
+});
+
+test("air destinations accept airport codes, excluding city codes and unknown codes", () => {
+  const nyc = local("air freight to NYC");
+  assert.equal(nyc.pod, null);
+  assert.ok(nyc.warnings.some(w => w.code === "destination_area"));
+  for (const code of ["LON", "PAR", "TYO", "CHI", "WAS", "MIL", "ROM", "STO", "BJS", "XXX"]) {
+    assert.equal(local("Air freight to " + code).pod, null, code);
+  }
+  assert.deepEqual(local("air freight to JFK").pod?.value, ["JFK"]);
+});
+
+test("duplicate alternate airports retain the first evidence and general cargo accepts a matching breakdown", () => {
+  const alternatives = local(mail.replace("ex HKG also.", "ex HKG also and consider ex HKG also. Check options ex hkg."));
+  assert.deepEqual(alternatives.alternate_pols, [{ value: "HKG", evidence_text: "check options ex HKG" }]);
+  const general = full.replace("Industrial frame parts and accessories", "General cargo");
+  assert.equal(local(general).cargo_items?.length, 6);
+  assert.deepEqual(lines(general, "TP-R13")[0]?.item_ids, ["A1"]);
+});
+
+test("item-specific file requirements have conditional triggers and grounded references", () => {
+  const docs = check(full).docs;
+  for (const [pattern, id, refs] of [
+    [/合金材质证明.*截面图/, "A1", ["US-11", "US-C01"]],
+    [/电机规格/, "A5", ["US-13"]],
+    [/最终包装磁检/, "A5", ["US-13"]],
+    [/电池规格/, "A6", ["US-13"]],
+    [/UN 38\.3/, "A6", ["US-13"]],
+    [/射频规格.*FCC/, "A6", ["US-12"]],
+  ] as const) {
+    const doc = docs.find(doc => pattern.test(doc.name));
+    assert.ok(doc, pattern.toString());
+    assert.match(doc.name, new RegExp(id));
+    assert.deepEqual(doc.source_refs, refs);
+    assert.equal(doc.status, "未提供");
+    assert.ok(doc.evidence_quote[0].quote.startsWith(id));
+  }
+  assert.doesNotMatch(check(full.replace("6 pcs", "6 pcs. No batteries included. Infrared only.")).docs.map(d => d.name).join(), /A6/);
+});
+
+test("workspace keeps parsed compliance evidence and single references omit empty sections", () => {
+  const workspace = readFileSync(new URL("../app/desk/workspace.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(new URL("../app/desk/compliance-panel.tsx", import.meta.url), "utf8");
+  assert.ok(/parsedResult\?\.compliance_texts/.test(workspace));
+  assert.ok(/if \(singleReference && !matches\.length\) return null/.test(panel));
 });

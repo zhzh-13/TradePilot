@@ -1,3 +1,4 @@
+import reference from "../../data/freight-reference-kb.json";
 import type { InquiryAnalysis } from "../../shared/schema";
 
 type CargoItem = NonNullable<InquiryAnalysis["cargo_items"]>[number];
@@ -110,8 +111,12 @@ export function flightRequest(mail: string) {
       if (!excluded.test(code) && /[A-Z]/.test(code) && !carriers.has(code)) carriers.set(code, { code, status: "requested", evidence_text: match[0] });
     }
   }
-  const alternate_pols = Array.from(mail.matchAll(/\b(?:check\s+options?\s+ex\s+([A-Z]{3})|ex\s+([A-Z]{3})\s+also)\b/gi),
-    match => ({ value: (match[1] ?? match[2]).toUpperCase(), evidence_text: match[0] }));
+  const alternatives = new Map<string, { value: string; evidence_text: string }>();
+  for (const match of mail.matchAll(/\b(?:check\s+options?\s+ex\s+([A-Z]{3})|ex\s+([A-Z]{3})\s+also)\b/gi)) {
+    const value = (match[1] ?? match[2]).toUpperCase();
+    if (!alternatives.has(value)) alternatives.set(value, { value, evidence_text: match[0] });
+  }
+  const alternate_pols = [...alternatives.values()];
   const pickup_options = (["dedicated", "standard"] as const).flatMap(kind => {
     const label = kind === "dedicated" ? "专车提货" : "常规提货";
     const evidence_text = mail.match(new RegExp("(?:express rate with |general rate with )?" + kind + " pick[- ]?up", "i"))?.[0];
@@ -125,12 +130,17 @@ export function flightRequest(mail: string) {
     ...(pickup_options.length && { pickup_options }), ...(routing_options.length && { routing_options }) };
 }
 
+// The KB flags individual airports that serve multi-airport cities too. Filter city codes themselves.
+const airportCodes = new Set(reference.airports.map(airport => airport.iata)
+  .filter(code => !/^(?:NYC|LON|PAR|TYO|CHI|WAS|MIL|ROM|STO|BJS)$/.test(code)));
+
 export function shipmentRoute(mail: string, documents: string[]) {
   const requested = mail.match(/\bPOD\s*[:：]\s*([A-Z]{3})\b/i)?.[1]?.toUpperCase()
     ?? mail.match(/\b(?:air (?:rates?|freight)|fly)\s+to\s+([A-Z]{3})\b/i)?.[1]?.toUpperCase();
-  const pod = requested && !/^(?:THE|LOS|NEW|SAN|USA)$/.test(requested) ? requested : undefined;
+  const pod = requested && airportCodes.has(requested) ? requested : undefined;
   const route = [mail, ...documents].join("\n").match(/^\s*shipping route\s*[:：]\s*(.+?)\s+to\s+([A-Z]{3})\b.*/im);
-  const routePod = route?.[2].toUpperCase();
+  const code = route?.[2].toUpperCase();
+  const routePod = code && airportCodes.has(code) ? code : undefined;
   const conflict = !!(pod && routePod && pod !== routePod);
   const address = [mail, ...documents].join("\n").match(/^.*\b(?:Sharjah|Dubai|U\.?A\.?E\.?)\b.*$/im)?.[0];
   return { pod: pod ?? routePod, route, conflict, address };

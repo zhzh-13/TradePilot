@@ -325,11 +325,20 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   const sample = inquiries.find((item) => item.id === sampleId);
   const activeInput = input.current;
   const evidenceChanged = !!parsedResult && (parsedInput.current?.evidenceVersion ?? 0) !== activeInput.evidenceVersion;
+  const evidenceAttachments = useMemo(() => {
+    if (attachments.length || evidenceChanged) return attachments.map(item => ({
+      id: item.id, name: item.file.name, text: item.manualText.trim() || item.complianceText || "",
+    }));
+    return (parsedResult?.compliance_texts ?? []).map((text, index) => ({
+      id: "saved-" + index, name: parsedResult?.attachment_results?.[index]?.name ?? "附件 " + (index + 1), text,
+    }));
+  }, [attachments, evidenceChanged, parsedResult]);
+  const complianceTexts = useMemo(() => evidenceAttachments.map(item => item.text), [evidenceAttachments]);
   const needsCheck = evidenceChanged || compliance && !!(parsedResult || precheckStarted);
   const check = useMemo(() => needsCheck ? buildPrecheck({
     ...activeInput, text, stage, reviews,
-    attachments: attachments.map(item => ({ id: item.id, name: item.file.name, text: item.manualText.trim() || item.complianceText || "" })),
-  }) : null, [needsCheck, activeInput, text, stage, reviews, attachments]);
+    attachments: evidenceAttachments,
+  }) : null, [needsCheck, activeInput, text, stage, reviews, evidenceAttachments]);
   const precheck = compliance ? check : null;
   const review = evidenceChanged ? check?.commodityReview : null;
   const result = useMemo(() => {
@@ -337,14 +346,15 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     const previous = parsedResult.analysis;
     const otherWarnings = previous.warnings.filter(item => item.code !== "vague_commodity" && item.code !== "hs_code_review");
     if (previous.cargo_items?.length || check?.cargo_items.length) {
-      return { ...parsedResult, analysis: analyzeLocally({ body: [text, ...attachments.map(item =>
-        "--- Attachment: " + item.file.name + " ---\n" + (item.manualText.trim() || item.complianceText || ""))].join("\n") }) };
+      return { ...parsedResult, compliance_texts: complianceTexts, analysis: analyzeLocally({
+        body: [text, ...evidenceAttachments.map(item => "--- Attachment: " + item.name + " ---\n" + item.text)].join("\n"),
+      }) };
     }
-    return { ...parsedResult, analysis: {
+    return { ...parsedResult, compliance_texts: complianceTexts, analysis: {
       ...previous, ...review, commodity: review.commodity ?? (previous.commodity && text.includes(previous.commodity.evidence_text) ? previous.commodity : null),
       warnings: [...review.warnings, ...otherWarnings],
     } };
-  }, [parsedResult, review, text, check, attachments]);
+  }, [parsedResult, review, text, check, evidenceAttachments, complianceTexts]);
   useEffect(() => {
     if (restored) writeDeskSession({ sampleId, text, result, draft, inquiryId, approvals, tone });
   }, [restored, sampleId, text, result, draft, inquiryId, approvals, tone]);
@@ -482,7 +492,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       setInquiryId((current) => current || started.inquiryId);
       parsedInput.current = started;
       setAnchorId("");
-      setResult(data);
+      setResult({ ...data, compliance_texts });
       if (compliance) setPrecheckStarted(true);
       const untouched = !draft || (draft.en === parsedResult?.draft.en && draft.zh === parsedResult?.draft.zh);
       if (draftVersion.current === version && (!compliance || untouched)) {

@@ -28,7 +28,8 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
   }, [newFinding, autoOpen]);
   useEffect(() => setReasons({}), [check.inputVersion]);
   const selected = findings.find(finding => selection?.startsWith(findingFingerprint(check.inquiryId, finding)));
-  const related = entries.filter(entry => selected?.refs.includes(entry.id) && (!selection?.includes("]|") || selection.endsWith("|" + entry.id)));
+  const singleReference = selection?.includes("]|");
+  const related = entries.filter(entry => selected?.refs.includes(entry.id) && (!singleReference || selection?.endsWith("|" + entry.id)));
   const shown = showAll ? ranked : ranked.slice(0, 3);
 
   return <div className={styles.stack}>
@@ -114,6 +115,7 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
       <p className="muted">本地知识快照 · 核验日 {check.as_of_date}</p>
       {(["policy", "case"] as const).map(kind => {
         const matches = related.filter(entry => entry.kind === kind);
+        if (singleReference && !matches.length) return null;
         return <section key={kind}><h3>{kind === "policy" ? "官方政策" : "执法案例"}</h3>
           {matches.length ? <>
             <Reference entry={matches[0]} />
@@ -121,7 +123,7 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
           </> : <p className="muted">本票暂无可展示的相关公开依据。</p>}
         </section>;
       })}
-      <section><h3>行业动态</h3><p className="muted">暂无已核实的相关动态</p></section>
+      {!singleReference && <section><h3>行业动态</h3><p className="muted">暂无已核实的相关动态</p></section>}
     </aside>}
   </div>;
 }

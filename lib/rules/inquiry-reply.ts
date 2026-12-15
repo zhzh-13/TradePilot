@@ -101,48 +101,116 @@ function packingAcknowledgement({ pieces, gross_weight: gross, dimensions, dimen
   };
 }
 
+type BriefPart = { en: string; zh: string; missing: (draft: string, lang: "en" | "zh") => string | undefined };
+
 export function airBrief(analysis: InquiryAnalysis) {
   const { requested_carriers, pickup_options, routing_options, alternate_pols, cargo_items, pol, pod } = analysis;
   if (analysis.transport_mode?.value !== "air" || !(requested_carriers || pickup_options || alternate_pols || cargo_items)) return;
-  const options = alternate_pols?.map(item => item.value).join(" / ");
-  const carriers = requested_carriers?.map(item => item.code).join(" / ");
   const transfer = /Nantong|南通/i.test(analysis.pickup_location?.value ?? "");
   const conflict = analysis.warnings.some(w => w.code === "destination_conflict");
-  const us = !conflict && usDestination("", pod?.value);
-  const checks = itemFindings(cargo_items ?? [], us, true);
-  const parts: [string, string][] = [];
-  if (conflict) parts.push(["Please confirm the destination airport before we quote.", "请先确认最终目的机场。"]);
-  if (analysis.warnings.some(w => w.code === "importer_address")) parts.push(["Please clarify the consignee’s relationship with the U.S. importer.", "请确认收件方与美国实际进口方关系。"]);
-  if (analysis.weight_reconciliation?.conflict) parts.push(["Please reconcile the email, package rows and packing list totals.", "请核对邮件、各包装分项和箱单总计的差异。"]);
-  if (pol) parts.push(["We will check air freight ex " + pol.value + (conflict || !pod ? "" : " to " + pod.value.join("/")) + ".", "我们将从 " + pol.value + " 起飞的方案开始询价。"]);
-  else parts.push(["Please confirm the preferred departure airport.", "请确认首选起飞机场。"]);
-  if (options) parts.push(["We will also check the alternative ex " + options + ".", "备选起飞机场 " + options + " 也会一并询价。"]);
-  if (carriers) parts.push(["We will request separate quotes from " + carriers + ", subject to availability.", "我们会向 " + carriers + " 分别询价，以实际可用方案为准。"]);
-  const routes = routing_options?.map(option => option.value);
-  if (routes?.length) {
-    const modes = routes.filter(x => x !== "flight_schedules");
-    parts.push(["We will check " + (modes.join(" and ") || "routing") + " options" + (routes.includes("flight_schedules") ? " with flight schedules" : "") + ".",
-      "我们将核对" + modes.map(m => m === "direct" ? "直飞" : "中转").join("与") + "方案" + (routes.includes("flight_schedules") ? "及班期" : "") + "。"]);
+  const checks = itemFindings(cargo_items ?? [], !conflict && usDestination("", pod?.value), true);
+  const parts: BriefPart[] = [];
+  const add = (en: string, zh: string, enPatterns: RegExp[], zhPatterns: RegExp[]) => {
+    parts.push({ en, zh, missing: (draft, lang) => (lang === "en" ? enPatterns : zhPatterns).every(pattern => pattern.test(draft)) ? undefined : lang === "en" ? en : zh });
+  };
+  const addGroup = <T,>(topics: readonly T[], render: (topics: T[]) => { en: string; zh: string },
+    covered: (topic: T, draft: string, lang: "en" | "zh") => boolean) => {
+    parts.push({ ...render([...topics]), missing(draft, lang) {
+      const missing = topics.filter(topic => !covered(topic, draft, lang));
+      return missing.length ? render(missing)[lang] : undefined;
+    } });
+  };
+  const codePattern = (code: string) => new RegExp("\\b" + code + "\\b", "i");
+  if (conflict) add("Please confirm the destination airport before we quote.", "请先确认最终目的机场。",
+    [/destination airport/i], [/目的机场|到达机场/]);
+  if (analysis.warnings.some(w => w.code === "importer_address")) add(
+    "Please clarify the consignee’s relationship with the U.S. importer.", "请确认收件方与美国实际进口方关系。",
+    [/consignee/i, /importer/i], [/收件/, /进口方|进口商/]);
+  if (analysis.weight_reconciliation?.conflict) add(
+    "Please reconcile the email, package rows and packing list totals.", "请核对邮件、各包装分项和箱单总计的差异。",
+    [/reconcile|discrepancy|mismatch/i, /totals?|gross weight/i], [/核对|差异/, /总计|毛重/]);
+  if (pol) add("We will check air freight ex " + pol.value + (conflict || !pod ? "" : " to " + pod.value.join("/")) + ".",
+    "我们将从 " + pol.value + " 起飞的方案开始询价。", [codePattern(pol.value)], [codePattern(pol.value)]);
+  else add("Please confirm the preferred departure airport.", "请确认首选起飞机场。",
+    [/departure airport|airport of origin/i], [/起飞|始发|起运机场/]);
+  for (const { value } of alternate_pols ?? []) add(
+    "We will also check the alternative ex " + value + ".", "备选起飞机场 " + value + " 也会一并询价。",
+    [codePattern(value)], [codePattern(value)]);
+  const carriers = requested_carriers?.map(item => item.code) ?? [];
+  if (carriers.length) {
+    addGroup(carriers, codes => ({
+      en: "We will request " + (codes.length > 1 ? "separate quotes" : "a quote") + " from " + codes.join(" / ") + ", subject to availability.",
+      zh: "我们会向 " + codes.join(" / ") + (codes.length > 1 ? " 分别" : " ") + "询价，以实际可用方案为准。",
+    }), (code, draft) => codePattern(code).test(draft));
   }
-  if (pickup_options) parts.push(["We will compare " + pickup_options.map(p => p.kind + " pickup").join(" and ") + (transfer ? " in Nantong" : "") + ".",
-    "我们会核对" + (transfer ? "南通" : "") + pickup_options.map(p => p.label).join("与") + "的报价。"]);
-  if (transfer && pol) parts.push(["Please confirm the pickup transfer from Nantong to " + [pol.value, options].filter(Boolean).join(" / ") + ".",
-    "请确认南通提货至 " + [pol.value, options].filter(Boolean).join(" / ") + " 的接驳安排。"]);
+  const routes = routing_options?.map(option => option.value) ?? [];
+  if (routes.length) {
+    const mentions = {
+      direct: { en: /\b(?:direct|nonstop|non-stop)\b/i, zh: /直飞|直航/ },
+      indirect: { en: /indirect|connect(?:ing|ion)|layovers?|via a hub|one.stop/i, zh: /中转|转机/ },
+      flight_schedules: { en: /schedules?|timetables?/i, zh: /班期|时刻表|航班表/ },
+    };
+    addGroup(routes, options => {
+      const modes = options.filter(x => x !== "flight_schedules");
+      const schedules = options.includes("flight_schedules");
+      return {
+        en: "We will check " + (modes.length ? modes.join(" and ") + " options" + (schedules ? " with flight schedules" : "") : "flight schedules") + ".",
+        zh: "我们将核对" + modes.map(m => m === "direct" ? "直飞" : "中转").join("与")
+          + (modes.length ? "方案" : "") + (schedules ? (modes.length ? "及" : "") + "班期" : "") + "。",
+      };
+    }, (value, draft, lang) => mentions[value][lang].test(draft));
+  }
+  if (pickup_options?.length) {
+    const mentions = {
+      dedicated: { en: /(?:dedicated|exclusive|private)(?: [\w-]+){0,3} (?:pick.?up|collection|truck)/i, zh: /专车|独立车辆|专属车辆/ },
+      standard: { en: /(?:standard|regular|routine|normal)(?: [\w-]+){0,3} (?:pick.?up|collection)/i, zh: /(?:常规|普通|标准).{0,6}(?:提货|揽收|取件)/ },
+    };
+    addGroup(pickup_options, options => ({
+      en: "We will " + (options.length > 1 ? "compare " : "check ") + options.map(p => p.kind + " pickup").join(" and ") + (transfer ? " in Nantong" : "") + ".",
+      zh: "我们会核对" + (transfer ? "南通" : "") + options.map(p => p.label).join("与") + "的报价。",
+    }), (option, draft, lang) => mentions[option.kind][lang].test(draft));
+  }
+  if (transfer && pol) add("Please confirm the pickup transfer from Nantong to the departure airport.", "请确认南通提货至起飞机场的接驳安排。",
+    [/Nantong/i, /(?:inland|domestic|pickup) transfer|ground transport|trucking|feeder/i], [/南通/, /接驳|转运|中转|转送/]);
   const generic = analysis.commodity_clarity?.follow_up;
-  if (!cargo_items && generic) parts.push([generic.en, generic.zh]);
+  if (!cargo_items && generic) add(generic.en, generic.zh, [/product|goods|parts/i, /material/i, /function|use/i], [/品名|商品|零件|货物/, /材质|成分/, /用途|功能/]);
+  const questionCoverage: Record<string, [RegExp[], RegExp[]]> = {
+    "profile-origin": [[/country of origin|where.*(?:made|produced)/i], [/原产地|原产国|产地/]],
+    motor: [[/permanent magnets?/i], [/永磁体|永磁铁/]],
+    "remote-power": [[/batter(?:y|ies)/i, /includ|suppl|contain|with|pack/i], [/电池/, /随附|带|附带|包含|内置|规格/]],
+    "remote-rf": [[/\bRF\b|radio frequency/i, /infrared|\bIR\b/i], [/射频|无线电|\bRF\b/i, /红外|\bIR\b/i]],
+  };
   for (const question of new Map(checks.flatMap(check => check.questions).map(q => [q.id, q])).values()) {
-    parts.push([question.en, question.zh]);
+    if (question.id === "profile") {
+      const topics = [
+        { en: "the alloy certificate", zh: "合金材质证明", patterns: { en: /(?:alloy|material|mill).{0,24}(?:certificate|certification|report)|\bMTC\b/i, zh: /合金.*证明|材质.*证[书明]|材质报告/ } },
+        { en: "the cross-section drawing", zh: "截面图", patterns: { en: /cross.section|profile drawing/i, zh: /截面图|断面图/ } },
+      ];
+      parts.push({ ...question, missing(draft, lang) {
+        const missing = topics.filter(topic => !topic.patterns[lang].test(draft));
+        if (missing.length === topics.length) return question[lang];
+        if (!missing.length) return;
+        return lang === "en" ? "For the aluminum profiles, please also provide " + missing[0].en + "."
+          : "铝型材请另提供" + missing[0].zh + "。";
+      } });
+      continue;
+    }
+    const coverage = questionCoverage[question.id];
+    if (coverage) add(question.en, question.zh, ...coverage);
   }
-  if (checks.some(check => check.refs.includes("US-11"))) parts.push(["Import duties remain subject to review by the importer.", "进口税费待进口方复核。"]);
-  parts.push(["We can check air freight in parallel. Final acceptance is subject to airline review.", "可先并行询空运费，最终收运以航司审核为准。"]);
-  return { en: parts.map(pair => pair[0]).join("\n"), zh: parts.map(pair => pair[1]).join("\n") };
+  if (checks.some(check => check.refs.includes("US-11"))) add(
+    "Import duties remain subject to review by the importer.", "进口税费待进口方复核。",
+    [/dut(?:y|ies)|tax(?:es)?/i, /subject to|pending|confirm|review|verify/i], [/进口税费|关税/, /待|核实|复核|确认/]);
+  add("We can check air freight in parallel. Final acceptance is subject to airline review.", "可先并行询空运费，最终收运以航司审核为准。",
+    [/acceptance|carriage/i, /airline|carrier/i, /subject to|approval|review|confirm/i], [/收运|承运/, /航司|航空公司|承运人/, /审核|确认|为准/]);
+  return parts;
 }
 
 export function draftInquiryReply(analysis: InquiryAnalysis, priority?: typeof replyPriorities[number] | null) {
   const brief = airBrief(analysis);
   if (brief) return {
-    en: "Hello,\n\nThank you for your inquiry.\n\n" + brief.en + "\n\nAny rate, schedule, and space are subject to confirmation.\n\nBest regards,",
-    zh: "您好，\n\n感谢您的询价。\n\n" + brief.zh + "\n\n价格、班期和舱位均以进一步确认为准。\n\n顺祝商祺",
+    en: "Hello,\n\nThank you for your inquiry.\n\n" + brief.map(part => part.en).join("\n") + "\n\nAny rate, schedule, and space are subject to confirmation.\n\nBest regards,",
+    zh: "您好，\n\n感谢您的询价。\n\n" + brief.map(part => part.zh).join("\n") + "\n\n价格、班期和舱位均以进一步确认为准。\n\n顺祝商祺",
   };
   const followUps: [string, string][] = [];
   const compliance: [string, string][] = [];
