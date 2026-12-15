@@ -62,7 +62,7 @@ function matcher(text: string, value: string, exactCase = false) {
 const euCountries = /\b(?:Austria|Belgium|Bulgaria|Croatia|Cyprus|Czech(?:ia| Republic)|Denmark|Estonia|Finland|France|Germany|Greece|Hungary|Ireland|Italy|Latvia|Lithuania|Luxembourg|Malta|Netherlands|Poland|Portugal|Romania|Slovakia|Slovenia|Spain|Sweden|European Union|EU)\b|欧盟|奥地利|比利时|保加利亚|克罗地亚|塞浦路斯|捷克|丹麦|爱沙尼亚|芬兰|法国|德国|希腊|匈牙利|爱尔兰|意大利|拉脱维亚|立陶宛|卢森堡|马耳他|荷兰|波兰|葡萄牙|罗马尼亚|斯洛伐克|斯洛文尼亚|西班牙|瑞典/i;
 const gbGeography = /\b(?:U\.?K\.?|Great Britain|United Kingdom|England|Scotland|Wales|London|Heathrow|Gatwick|LHR|LGW|STN|GB[A-Z]{3})\b|英国|大不列颠|英格兰|苏格兰|威尔士|伦敦/i;
 const niGeography = /\b(?:Northern Ireland|Belfast|BFS|BHD|GBBEL)\b|北爱尔兰|贝尔法斯特/i;
-const usCountry = /\bUnited States\b|\bU\.S(?:\.A)?(?:\.|\b)|美国|美西|美东/i;
+const usCountry = /\b(?:United States|USA|the US)\b|\bU\.S(?:\.A)?(?:\.|\b)|美国|美西|美东/i;
 const portNames = (port: (typeof reference.seaports)[number]) => [port.locode, port.name_en, port.name_zh, ...port.name_en.split("/")];
 const airportNames = (airport: (typeof reference.airports)[number]) => [airport.iata, airport.city, airport.name_en, airport.name_zh, ...airport.aliases ?? []];
 const euTerminals = [
@@ -77,7 +77,7 @@ const usTerminals = [
 function jurisdiction(place: string) {
   if (niGeography.test(place)) return "NI";
   if (gbGeography.test(place)) return "GB";
-  const us = usCountry.test(place) || /\b(?:US|USA|NYC|US[A-Z]{3})\b/.test(place)
+  const us = usCountry.test(place) || /\b(?:US|NYC|US[A-Z]{3})\b/.test(place)
     || usTerminals.some(name => name && matcher(place, name, /^[A-Z\d]{3,5}$/.test(name)));
   const eu = euCountries.test(place)
     || euTerminals.some(name => name && matcher(place, name, /^[A-Z\d]{3,5}$/.test(name)));
@@ -98,7 +98,9 @@ function filingScope(text: string) {
   // Do not use an origin, old quoted email, or party address as an import destination.
   const current = text.split(/^(?:[ \t]*>|[ \t]*[-–—]{2,}[ \t]*(?:original|forwarded) message\b)/im, 1)[0];
   const imports = citedPlaces(current, /(?:\b(?:country of import|import(?:ing)? country|import destination|import(?:s|ed|ing)?\s+(?:into|to))\b[ \t]*[:=]?[ \t]*|进口(?:国|地|至|到)[ \t]*[:=]?[ \t]*)(?=([^\r\n]{1,140}))/gi);
-  const routeDestinations = citedPlaces(current, /(?:\b(?:POD|AOD|destination(?: country| city| address)?|delivery address|ship to|deliver(?:y|ed)? to|DDP to|(?:air|sea|ocean) freight to)\b[ \t]*[:=]?[ \t]*|\bfrom[ \t]+[^\r\n;。]{1,95}?\bto[ \t]+|(?:→|->|⇒|[ \t]+[-–—][ \t]+)[ \t]*|(?:运往|送达|目的地|目的港)[ \t]*[:=]?[ \t]*|(?:到|至)(?!门|货|港|站|场|达|时|付|期|柜|手)(?=[\u4e00-\u9fa5]))(?=([^\r\n]{1,140}))/gi);
+  const routeDestinations = citedPlaces(current, /(?:\b(?:POD|AOD|destination(?: country| city| address)?|delivery address|deliver(?:y|ed)? to|DDP to|(?:air|sea|ocean) freight to)\b[ \t]*[:=]?[ \t]*|\bfrom[ \t]+[^\r\n;。]{1,95}?\bto[ \t]+|(?:→|->|⇒|[ \t]+[-–—][ \t]+)[ \t]*|(?:运往|送达|目的地|目的港)[ \t]*[:=]?[ \t]*|(?:到|至)(?!门|货|港|站|场|达|时|付|期|柜|手)(?=[\u4e00-\u9fa5]))(?=([^\r\n]{1,140}))/gi);
+  const shippingDestinations = citedPlaces(current, /\bship(?:ping|ped)?[ \t]+to\b[ \t]*[:=]?[ \t]*(?=([^\r\n]{1,140}))/gi);
+  routeDestinations.push(...shippingDestinations);
   const headingRoutes = [...current.matchAll(/^[ \t]*(?:subject:[ \t]*)?(?:DDP[ \t]+)?([^\r\n.;:]{1,50}?)[ \t]+to[ \t]+(?=([^\r\n]{1,140}))/gim)]
     .filter(([, origin]) => !/\b(?:phone|write|reply|send|quote|delivery|ship)\b/i.test(origin)
       && (jurisdiction(origin) !== "unknown" || /\b(?:China|Shanghai|Shenzhen|Guangzhou|Ningbo|CNSHA|CNSHG|CNYTN|CNSZX)\b|中国|上海|深圳|广州|宁波/i.test(origin)))
@@ -118,7 +120,8 @@ function filingScope(text: string) {
     .replace(/\b(?:no|not|without)\s+(?:(?:EU|European Union)\s+)?(?:ICS2|ENS|MRN|EORI|DNL|first entry|transit|customs entry)\b|\bICS2\s+(?:is\s+)?not\s+(?:used|required|applicable)\b|(?:无需|不走|不使用|不适用)\s*(?:欧盟\s*)?ICS2\b/gi, "");
   const explicitEuFiling = /\b(?:EU|European Union)\s+(?:ICS2|ENS|customs entry|first entry|transit)\b|欧盟\s*(?:ICS2|ENS|过境|入境摘要)|(?:入境|过境)欧盟/i.test(euFilingText);
   const gbOnly = !euRoute && (scopes.has("GB") || gbGeography.test(current));
-  return { current, usImport, euFiling: euRoute || explicitEuFiling || (/\bICS2\b/i.test(euFilingText) && !gbOnly), euFilingText };
+  const usShipping = usImport && shippingDestinations.some(place => jurisdiction(place) === "US");
+  return { current, usImport, usShipping, euFiling: euRoute || explicitEuFiling || (/\bICS2\b/i.test(euFilingText) && !gbOnly), euFilingText };
 }
 
 function requestsFalseValue(text: string) {
@@ -231,7 +234,7 @@ export function retrieveKnowledgeContext(queryText: string, customCards: RagKnow
   const isAir = /\b(?:air|a\/f|flight|airport|courier)\b/i.test(normalized)
     || /\b(?:DXB|DWC|MCT|PVG|SHA|SZX|HKG|DUB)\b/.test(normalized)
     || /空运|航班|机场/.test(normalized);
-  const { current, usImport, euFiling, euFilingText } = filingScope(normalized);
+  const { current, usImport, usShipping, euFiling, euFilingText } = filingScope(normalized);
   const falseValue = requestsFalseValue(current);
 
   const scored = [...byId.values()].map((card) => {
@@ -244,6 +247,8 @@ export function retrieveKnowledgeContext(queryText: string, customCards: RagKnow
       const explicitOfac = card.id === "trade-us-ofac" && /\b(?:OFAC|SDN)\b/i.test(current);
       if ((needsUs && !usImport && !explicitOfac) || (needsEuFiling && !euFiling)) return { card, score: 0 };
       const matches = complianceSignals[card.id]?.test(needsEuFiling ? euFilingText : normalized)
+        // A shipment explicitly headed to the US can warrant checking who imports it, not a DDP assumption.
+        || (card.id === "trade-us-ior" && usShipping)
         || (card.id === "trade-us-value" && falseValue);
       return { card, score: matches ? 18 : 0 };
     }

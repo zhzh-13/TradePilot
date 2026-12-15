@@ -554,6 +554,26 @@ const ragPr30Cases = [
   { name: "a refusal to underdeclare is not an underdeclaration request", text: "Hamburg import. Do not declare a lower customs value. 不低报货值。", absent: [falseValueCard] },
 ] as const;
 
+const usShippingCases = [
+  { name: "capitalized US destination country", text: "DDP to USA", present: [iorCard] },
+  { name: "lowercase US destination country", text: "DDP to usa", present: [iorCard] },
+  { name: "lowercase US after the country article", text: "DDP to the us", present: [iorCard] },
+  { name: "explicit US shipping warrants an IOR check only", text: "Shipping to New York, USA", present: [iorCard], absent: [/先问哪几句|美国进口估价|能借用其他客户|OFAC 名单|UFLPA 溯源/] },
+  { name: "shipping with a DDP variant", text: "Shipping to New York, USA. DDP.", present: [iorCard] },
+  { name: "shipping with an explicit IOR question", text: "Shipping to New York, USA. Please confirm importer of record.", present: [iorCard] },
+  { name: "origin does not become import country", text: "Shipping from New York, USA to Hamburg, Germany", absent: [outOfScopeUs] },
+  { name: "explicit foreign import country takes precedence", text: "Shipping to New York, USA. Country of import: United Kingdom.", absent: [outOfScopeUs, euEnsCard, euMrnCard] },
+  { name: "the English pronoun us does not specify a country", text: "DDP to us", absent: [outOfScopeUs] },
+] as const;
+
+test("US shipping and country spelling trigger only the appropriate IOR card", () => {
+  for (const fixture of usShippingCases) {
+    const context = retrieveKnowledgeContext(fixture.text);
+    for (const pattern of "present" in fixture ? fixture.present : []) assert.match(context, pattern, fixture.name);
+    for (const pattern of "absent" in fixture ? fixture.absent : []) assert.doesNotMatch(context, pattern, fixture.name);
+  }
+});
+
 test("compliance RAG respects import place and explicit filing across US, GB, NI and EU legs", () => {
   for (const fixture of ragPr30Cases) {
     const context = retrieveKnowledgeContext(fixture.text);
@@ -577,7 +597,7 @@ test("RAG retains the general refusal within default budget and enforces reserve
 });
 
 test("POST /api/analyze sends only relevant compliance cards in its model knowledge block", async t => {
-  const fixtureIndexes = [0, 1, 3, 6, 8, 11, 14] as const;
+  const fixtures = [...[0, 1, 3, 6, 8, 11, 14].map(index => ragPr30Cases[index]), ...usShippingCases];
   // The test invokes the actual route handler, with synthetic local fixtures and a mock model transport.
   const oldKey = process.env.OPENAI_API_KEY;
   const oldUrl = process.env.OPENAI_BASE_URL;
@@ -596,18 +616,18 @@ test("POST /api/analyze sends only relevant compliance cards in its model knowle
       draft_zh: "感谢您的询盘。价格、班期和舱位均以进一步确认为准。",
     }) } }] });
   });
-  for (const [i, index] of fixtureIndexes.entries()) {
+  for (const [i, fixture] of fixtures.entries()) {
     const response = await analyze(new Request("https://tradepilot.test/api/analyze", {
       method: "POST", headers: { "X-Real-IP": "192.0.2." + (120 + i) },
-      body: JSON.stringify({ text: ragPr30Cases[index].text, compliance: true }),
+      body: JSON.stringify({ text: fixture.text, compliance: true }),
     }));
     assert.equal(response.status, 200);
     const result = await response.json() as AnalysisResult;
     assert.equal(result.mode, "live", result.draft_fallback_reason);
   }
-  assert.equal(mock.mock.callCount(), fixtureIndexes.length);
+  assert.equal(mock.mock.callCount(), fixtures.length);
   for (const [i, { url, system, user }] of captured.entries()) {
-    const fixture = ragPr30Cases[fixtureIndexes[i]];
+    const fixture = fixtures[i];
     assert.equal(url, "https://fixture.example/v1/chat/completions");
     const comparable = (text: string) => text.replace(/[.;]\s*|\s+/g, " ").trim();
     assert.ok(comparable(user).includes(comparable(fixture.text)), fixture.name);
