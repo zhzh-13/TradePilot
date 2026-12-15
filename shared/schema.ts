@@ -112,7 +112,7 @@ const shipmentTotals = z.object({
   pieces: count.optional(), gross_weight_kg: quantity.optional(), volume_cbm: quantity.optional(), evidence_text: text,
 });
 export const CargoItemSchema = z.object({
-  line_id: text, raw_name: text, specs: text.optional(), quantity: quantity.optional(), unit: text.optional(),
+  line_id: text, item_key: text.optional(), raw_name: text, specs: text.optional(), quantity: quantity.optional(), unit: text.optional(),
   origin: text.nullish(), category: text, subcategory: text, classification_source: z.enum(["local", "ai"]),
   transport_tags: z.array(text).optional(), risk_status: z.enum(["pending", "evidence_review", "verified"]),
   evidence: z.object({ source: text, page: count.optional(), quote: text }),

@@ -86,7 +86,7 @@ export function itemFindings(items: NonNullable<InquiryAnalysis["cargo_items"]>,
     const { source, quote, page } = item.evidence;
     function review(id: RuleId, group: Group, title: string, reason: string, owner: string, refs: string[],
       question: Question, conditional: string[], when_updated: string) {
-      findings.push({ id, group, title, reason, owner, refs, item_ids: [item.line_id],
+      findings.push({ id, group, title, reason, owner, refs, item_ids: [item.item_key ?? item.line_id],
         evidence: [{ sourceId: source, label: source + (page ? " · 第 " + page + " 页" : ""), quote }],
         restricted: group === "运输要求" ? "最终收运" : "进口合规与税费结论",
         check: id === "TP-R13" ? "importScope" : "specialDocs", priority: id === "TP-R13" ? "high" : "review",
@@ -156,7 +156,8 @@ export function buildPrecheck({ text, attachments = [], stage = "初询", review
   const destinationEvidence = route?.split(/\s+via\s+/i)[0];
   const scope = scopedEvidence(active.map(source => source.text));
   const lane = shipmentRoute(sources[0].text, scope.texts.slice(1));
-  const cargo_items = cargoRows(scope.texts.map((text, i) => ({ text, name: active[i]?.label ?? "附件" })));
+  const cargo_items = cargoRows([{ text: scope.texts[0], name: active[0].label }, ...scope.attachments.map(({ source, text }) =>
+    ({ text, name: active.slice(1).find(doc => doc.text === source)?.label ?? "附件" }))]);
   const destination = lane.conflict ? null : lane.pod && usDestination("", [lane.pod]) ? "US" : Object.entries(country).find(([, pattern]) => pattern.test(lane.pod ?? destinationEvidence ?? ""))?.[0] ?? null;
   const us = destination === "US";
   const explicitAir = /\b(?:air(?:\s*freight)?|courier|flight)\b|空运|快递/i;
@@ -277,7 +278,7 @@ export function buildPrecheck({ text, attachments = [], stage = "初询", review
   }
 
   if (lane.conflict) add("TP-R11", "运输要求", "运输目的地待核", "邮件与运输路线的目的地不同，请先确认。", "订舱岗", "目的地相关承诺",
-    lines(/POD|shipping route/i), [], "consistency", [q("destination", "Please confirm the destination airport.", "请确认最终目的机场。")], true);
+    lines(/POD|shipping route/i), [], "consistency", [q("destination", "Please confirm the destination airport before we quote.", "请确认最终目的机场。")], true);
   if (us && lane.address) add("TP-R10", "美国进口", "收件方关系待核", "通信地址与运输目的地分开核对。", "进口方", "进口主体确认",
     lines(/Sharjah|Dubai|U\.?A\.?E/i), [], "parties", [q("consignee", "Please clarify the consignee’s relationship with the U.S. importer.", "请确认收件方与美国实际进口方关系。")]);
   if (us && fixed) {

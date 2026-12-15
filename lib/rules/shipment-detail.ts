@@ -18,7 +18,9 @@ const classifications: [RegExp, string, string, string?][] = [
 
 export function cargoRows(sources: { name: string; text: string }[]) {
   const items = new Map<string, CargoItem>();
-  for (const source of sources) {
+  const lineIds = new Set<string>();
+  const normalize = (value: string) => value.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+  for (const [documentIndex, source] of sources.entries()) {
     let page: number | undefined;
     let name = source.name;
     const lines = source.text.split(/\r?\n/);
@@ -32,8 +34,12 @@ export function cargoRows(sources: { name: string; text: string }[]) {
       const continuation = lines[index + 1]?.trim();
       if (/^(?:no (?:batteries|magnets?)|infrared only|IR only|non-magnetic)\b/i.test(continuation ?? "")) quote += "\n" + continuation;
       const quantity = Number(row[4].replaceAll(",", ""));
-      if (!(quantity > 0) || items.has(line_id)) continue;
+      if (!(quantity > 0)) continue;
       const raw_name = row[3].split(/\s+(?=(?:for\b|origin\b|[a-z]?\d{1,5}[-\w]*\b))/i)[0];
+      const identity = JSON.stringify([line_id, normalize(raw_name), quantity, normalize(row[5])]);
+      if (items.has(identity)) continue;
+      const item_key = lineIds.has(line_id) ? line_id + "@" + (documentIndex + 1) + ":" + (index + 1) : undefined;
+      lineIds.add(line_id);
       const specs = row[3].slice(raw_name.length).trim();
       const origin = quote.match(/(?:\borigin\s*[:：]|\bmade in\b|原产国[:：]?)\s*([^,;.\n]+?)(?=\s+\d|[,;.\n]|$)/i)?.[1]?.trim() ?? null;
       const [, category, subcategory, tag] = classifications.find(([pattern]) => pattern.test(row[3])) ?? [null, "其他待确认", "待确认"];
@@ -43,7 +49,7 @@ export function cargoRows(sources: { name: string; text: string }[]) {
         if (/no batter(?:y|ies)|batter(?:y|ies) (?:are )?not included|不含电池/i.test(quote)) transport_tags.push("no_battery");
         if (/(?:infrared|IR) only|仅红外/i.test(quote)) transport_tags.push("ir_only");
       }
-      items.set(line_id, { line_id, raw_name, specs: specs || undefined, quantity, unit: row[5], origin,
+      items.set(identity, { line_id, item_key, raw_name, specs: specs || undefined, quantity, unit: row[5], origin,
         category, subcategory, classification_source: "local", risk_status: tag ? "evidence_review" : "pending",
         transport_tags, evidence: { source: name, page, quote } });
     }
@@ -64,7 +70,7 @@ function packageRows(text: string) {
   const rows: Package[] = [];
   for (const line of text.split(/\r?\n/)) {
     const match = line.trim().match(/^(?:PKG\s*([\w-]+)\s+(?:(\d+)\s+)?)?(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*(cm|in)?\s*[-–—]?\s*(\d+(?:\.\d+)?)\s*(kg[s]?)?$/i);
-    if (!match || !match[1] && (!match[6] || !match[8])) continue;
+    if (!match || !match[1] && (!match[8] || !match[6] && !/[-–—]/.test(match[0]))) continue;
     const [, package_no, cut, l, w, h, sizeUnit, kg] = match;
     const [length, width, height, gross_weight_kg] = [l, w, h, kg].map(Number);
     if (Math.min(length, width, height, gross_weight_kg) <= 0) continue;
@@ -84,6 +90,18 @@ function totals(text: string): Totals | undefined {
     gross_weight_kg: amount(/([\d,.]+)\s*kgs?\b/i), volume_cbm: amount(/([\d.]+)\s*(?:cbm|m³)/i), evidence_text };
 }
 
+function independentTotals(mail: string): Totals | undefined {
+  const rows = mail.split(/\r?\n/).filter(line => !/\d\s*[x×*]\s*\d\s*[x×*]\s*\d/.test(line));
+  const count = rows.map(line => line.match(/\b([\d,]+)\s*(?:packages?|pkgs?|ctns?|cartons?|pallets?)\b(?![ \t]*(?:\/|per\b))/i)).find(Boolean);
+  const gross = rows.map(line => line.match(/\b(?:gross(?:[ \t]+weight)?|g\.?w\.?)[ \t]*[:=]?[ \t]*([\d,.]+)[ \t]*kgs?\b(?![ \t]*(?:\/|per\b|each\b))/i)
+    ?? line.match(/\b(?:packages?|pkgs?|ctns?|cartons?|pallets?)[ \t]*[,/;][ \t]*([\d,.]+)[ \t]*kgs?\b(?![ \t]*(?:\/|per\b|each\b|net\b))/i)).find(Boolean);
+  const total = totals(mail);
+  const number = (match?: RegExpMatchArray | null) => Number(match?.[1]?.replaceAll(",", "")) || undefined;
+  if (!total && !count && !gross) return;
+  return { pieces: total?.pieces ?? number(count), gross_weight_kg: total?.gross_weight_kg ?? number(gross),
+    volume_cbm: total?.volume_cbm, evidence_text: [...new Set([total?.evidence_text, count?.[0], gross?.[0]].filter(Boolean))].join("\n") };
+}
+
 export function packageSummary(mail: string, documents: string[]) {
   // Prefer one package table, never concatenate the same packages across documents.
   const email = packageRows(mail);
@@ -95,7 +113,7 @@ export function packageSummary(mail: string, documents: string[]) {
     evidence_text: rows.map(row => row.evidence_text).join("\n"),
   });
   const rows = sum(packages);
-  const declared = totals(mail) ?? (email.length ? sum(email) : undefined);
+  const declared = independentTotals(mail) ?? (email.length ? sum(email) : undefined);
   const attachment = documents.map(totals).find(Boolean);
   const conflict = [declared, attachment, email.length ? sum(email) : undefined].some(value => value && (
     value.pieces && value.pieces !== rows.pieces || value.gross_weight_kg && Math.abs(value.gross_weight_kg - rows.gross_weight_kg!) > 0.01
@@ -103,27 +121,34 @@ export function packageSummary(mail: string, documents: string[]) {
   return { packages, weight_reconciliation: { mail: declared, rows, attachment, conflict } };
 }
 
+export function requestedFlightText(mail: string) {
+  return mail.split(/[\r\n.!?;。！？；]+|\b(?:but|however|instead)\b|[,，]\s*(?=(?:please[ \t]+)?(?:send|quote|check|provide|include|skip|exclude)\b|请)|但是|但请/i)
+    .filter(clause => !/\b(?:do\s+not|don['’]t|no\s+need|without|skip|exclude|not\s+needed)\b|不需要|不要|无需|不用|排除/i.test(clause))
+    .join("\n");
+}
+
 export function flightRequest(mail: string) {
+  const requested = requestedFlightText(mail);
   const carriers = new Map<string, NonNullable<InquiryAnalysis["requested_carriers"]>[number]>();
   const excluded = /^(?:DO|TO|IN|ON|OF|OR|AT|BY|AS|IF|IS|IT|NO|SO|UP|US|WE|EX|AN|MY|BE|ME|HE|AM|GO|KG|CM|PL)$/;
-  for (const match of mail.matchAll(/\b(?:quote|check|via|airlines?|carriers?)\b[ \t:：-]*(?:(?:with|for|on|rates?|via|airlines?|carriers?)\s+)*([a-z\d]{2}\b(?:(?:[ \t]*[/,&+][ \t]*|[ \t]+(?:and|or)[ \t]+)[a-z\d]{2}\b)*)/gi)) {
+  for (const match of requested.matchAll(/\b(?:quote|check|via|airlines?|carriers?)\b[ \t:：-]*(?:(?:with|for|on|rates?|via|airlines?|carriers?)\s+)*([a-z\d]{2}\b(?:(?:[ \t]*[/,&+][ \t]*|[ \t]+(?:and|or)[ \t]+)[a-z\d]{2}\b)*)/gi)) {
     for (const code of match[1].toUpperCase().match(/\b[A-Z\d]{2}\b/g) ?? []) {
       if (!excluded.test(code) && /[A-Z]/.test(code) && !carriers.has(code)) carriers.set(code, { code, status: "requested", evidence_text: match[0] });
     }
   }
   const alternatives = new Map<string, { value: string; evidence_text: string }>();
-  for (const match of mail.matchAll(/\b(?:check\s+options?\s+ex\s+([A-Z]{3})|ex\s+([A-Z]{3})\s+also)\b/gi)) {
+  for (const match of requested.matchAll(/\b(?:check\s+options?\s+ex\s+([A-Z]{3})|ex\s+([A-Z]{3})\s+also)\b/gi)) {
     const value = (match[1] ?? match[2]).toUpperCase();
-    if (!alternatives.has(value)) alternatives.set(value, { value, evidence_text: match[0] });
+    if (airportCodes.has(value) && !alternatives.has(value)) alternatives.set(value, { value, evidence_text: match[0] });
   }
   const alternate_pols = [...alternatives.values()];
   const pickup_options = (["dedicated", "standard"] as const).flatMap(kind => {
     const label = kind === "dedicated" ? "专车提货" : "常规提货";
-    const evidence_text = mail.match(new RegExp("(?:express rate with |general rate with )?" + kind + " pick[- ]?up", "i"))?.[0];
+    const evidence_text = requested.match(new RegExp("(?:express rate with |general rate with )?" + kind + " pick[- ]?up", "i"))?.[0];
     return evidence_text ? [{ kind, label, evidence_text }] : [];
   });
   const routing_options = (["direct", "indirect", "flight_schedules"] as const).flatMap(value => {
-    const evidence_text = mail.match(new RegExp("\\b" + (value === "flight_schedules" ? "flight schedules?" : value) + "\\b", "i"))?.[0];
+    const evidence_text = requested.match(new RegExp("\\b" + (value === "flight_schedules" ? "flight schedules?" : value) + "\\b", "i"))?.[0];
     return evidence_text ? [{ value, evidence_text }] : [];
   });
   return { ...(carriers.size && { requested_carriers: [...carriers.values()] }), ...(alternate_pols.length && { alternate_pols }),
@@ -135,13 +160,15 @@ const airportCodes = new Set(reference.airports.map(airport => airport.iata)
   .filter(code => !/^(?:NYC|LON|PAR|TYO|CHI|WAS|MIL|ROM|STO|BJS)$/.test(code)));
 
 export function shipmentRoute(mail: string, documents: string[]) {
-  const requested = mail.match(/\bPOD\s*[:：]\s*([A-Z]{3})\b/i)?.[1]?.toUpperCase()
-    ?? mail.match(/\b(?:air (?:rates?|freight)|fly)\s+to\s+([A-Z]{3})\b/i)?.[1]?.toUpperCase();
+  const request = mail.match(/\bPOD\s*[:：]\s*([A-Z]{3})\b/i)
+    ?? mail.match(/\b(?:air (?:rates?|freight)|fly)(?:[ \t]+from[ \t]+[^.;\n]+?)?[ \t]+to[ \t]+([A-Z]{3})\b/i)
+    ?? mail.match(/\bfrom[ \t]+[A-Z]{3}[ \t]+to[ \t]+([A-Z]{3})\b/i);
+  const requested = request?.[1].toUpperCase();
   const pod = requested && airportCodes.has(requested) ? requested : undefined;
   const route = [mail, ...documents].join("\n").match(/^\s*shipping route\s*[:：]\s*(.+?)\s+to\s+([A-Z]{3})\b.*/im);
   const code = route?.[2].toUpperCase();
   const routePod = code && airportCodes.has(code) ? code : undefined;
   const conflict = !!(pod && routePod && pod !== routePod);
   const address = [mail, ...documents].join("\n").match(/^.*\b(?:Sharjah|Dubai|U\.?A\.?E\.?)\b.*$/im)?.[0];
-  return { pod: pod ?? routePod, route, conflict, address };
+  return { pod: pod ?? routePod, podEvidence: pod ? request?.[0] : route?.[0], route, conflict, address };
 }

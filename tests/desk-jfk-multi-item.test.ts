@@ -77,6 +77,110 @@ test("T01 · manual inquiry separates the alternate, carriers and pickup without
   assert.match(draft.zh, /材质/);
 });
 
+test("P1-1 · independent totals take precedence over an incomplete package list", () => {
+  for (const declaration of ["2 cartons, gross weight 90 kg", "2 cartons, 90 kg", "2 cartons\nGross weight: 90 kg"]) {
+    const text = "Air freight from SZX to LAX.\n" + declaration + "\n40x50x60 cm - 10 kg\nCW: 95 kg";
+    const result = local(text);
+    const weights = result.weight_reconciliation!;
+    assert.equal(weights.conflict, true, declaration);
+    assert.deepEqual([weights.mail?.pieces, weights.mail?.gross_weight_kg, weights.rows.pieces, weights.rows.gross_weight_kg], [2, 90, 1, 10]);
+    assert.equal(result.pieces?.value, 2);
+    assert.equal(result.gross_weight?.value.amount, 90);
+    assert.equal(result.chargeable_weight_kg?.value, 95);
+    assert.ok(result.warnings.some(w => w.code === "packing_mismatch"));
+    assert.match(draftInquiryReply(result).en, /reconcile|discrepancy/i);
+  }
+  const noCW = local("Air freight to LAX.\n2 cartons, 90 kg\n40x50x60 - 10 kg");
+  assert.equal(noCW.weight_reconciliation?.conflict, true);
+  assert.equal(noCW.chargeable_weight_kg, null);
+});
+
+test("P1-2 · itemized air replies retain standard shipment and commodity questions", () => {
+  const text = "Air freight from SZX to JFK. Packing List Ref: BAT-01\nCommodity: General cargo"
+    + attach("Packing List Ref: BAT-01\nItem Goods Description Quantity\nA1 Lithium-ion battery packs 10 pcs\nA2 Portable Bluetooth radios 4 pcs");
+  const result = local(text);
+  assert.equal(result.cargo_items?.length, 2);
+  const reply = draftInquiryReply(result);
+  assert.match(reply.en, /gross weight/i);
+  assert.match(reply.en, /length, width, and height/i);
+  assert.match(reply.en, /cargo-ready date/i);
+  assert.match(reply.en, /Incoterm/i);
+  assert.match(reply.en, /UN38\.3/);
+  assert.match(reply.en, /FCC ID/);
+  assert.match(reply.zh, /货好日/);
+  assert.match(reply.zh, /UN38\.3/);
+  assert.match(reply.zh, /FCC ID/);
+});
+
+test("P1-3 · ordinary air routes flag a different destination in the same-PO packing list", () => {
+  for (const request of ["Air freight from SZX to LAX.", "Please quote air freight. From SZX to LAX."]) {
+    const text = request + "\nPO ROUTE-33" + attach("PO ROUTE-33\nShipping route: SZX to JFK by air freight.");
+    const result = local(text);
+    assert.deepEqual(result.pod?.value, ["LAX"]);
+    assert.match(result.pod!.evidence_text, /SZX to LAX/);
+    assert.ok(result.warnings.some(w => w.code === "destination_conflict"));
+    assert.ok(check(text).findings.some(f => f.title === "运输目的地待核"));
+  }
+});
+
+test("P1-4 · a preceding foreign packing list cannot supply a shared product row's provenance", () => {
+  const second = packing.replace("Packing_List_TP-JFK-01.pdf · 第 1 页", "valid.pdf · 第 4 页");
+  const foreign = packing.replaceAll("TP-JFK-01", "OTHER-12");
+  const result = local(mail + attach(foreign, "foreign.pdf") + attach(second, "valid.pdf"));
+  assert.equal(result.cargo_items?.length, 6);
+  assert.ok(result.cargo_items?.every(item => item.evidence.source === "valid.pdf" && item.evidence.page === 4));
+  assert.ok(check(mail + attach(foreign) + attach(second)).cargo_items.every(item => item.evidence.source === "valid.pdf"));
+});
+
+test("P2-1 · different same-number rows survive while renamed and normalized copies deduplicate", () => {
+  const intro = "Air freight to JFK. Packing List Ref: MIX-01\nCommodity: General cargo";
+  const header = "Packing List Ref: MIX-01\nItem Goods Description Quantity\n";
+  const first = attach(header + "A1 Nylon end caps 20 pcs", "caps.pdf");
+  const second = attach(header + "A1 Wireless remote controllers 10 pcs", "remote.pdf");
+  const repeated = attach(header + "a1 nylon   end caps 20 PCS", "copy.pdf");
+  const text = intro + first + second + repeated;
+  const result = local(text);
+  assert.deepEqual(result.cargo_items?.map(item => [item.line_id, item.raw_name, item.evidence.source]), [
+    ["A1", "Nylon end caps", "caps.pdf"], ["A1", "Wireless remote controllers", "remote.pdf"],
+  ]);
+  const findings = lines(text, "TP-R15");
+  assert.equal(findings.length, 2);
+  assert.ok(findings.every(f => f.evidence[0].label === "remote.pdf" && f.item_ids?.[0] !== "A1"));
+  assert.match(draftInquiryReply(result).en, /batteries[\s\S]*RF or infrared/);
+});
+
+test("P2-2 · even an unadorned destination conflict leads with a destination question", () => {
+  const text = "Air freight to LAX. PO PLAIN-28" + attach("PO PLAIN-28\nShipping route: SZX to JFK by air freight.");
+  const draft = draftInquiryReply(local(text));
+  assert.match(draft.en.split("\n\n")[2], /confirm.*destination airport/i);
+  assert.match(draft.zh.split("\n\n")[2], /确认最终目的机场/);
+  assert.doesNotMatch(draft.en, /SZX\s*(?:→|to)\s*(?:LAX|JFK)/);
+  assert.deepEqual(adoptPrecheck(draft, check(text).questions), draft);
+});
+
+test("P2-3 · routing-only requests keep both quote options and the standard follow-ups", () => {
+  const result = local("Air freight from SZX to LAX. Please quote direct and indirect rates with flight schedules.");
+  const draft = draftInquiryReply(result);
+  assert.match(draft.en, /direct and indirect.*flight schedules/);
+  assert.match(draft.zh, /直飞与中转.*班期/);
+  assert.match(draft.en, /gross weight/);
+});
+
+test("P2-4 · rejected service clauses and unknown alternatives are excluded", () => {
+  const result = local("Air freight from SZX to JFK. Please do not send direct flights. No need to check options ex XXX. "
+    + "Please check options ex YYY. Check options ex HKG. Please send indirect rates and flight schedules. "
+    + "Skip dedicated pickup; please quote standard pickup. 不需要查班期。");
+  assert.deepEqual(result.routing_options?.map(o => o.value), ["indirect", "flight_schedules"]);
+  assert.deepEqual(result.alternate_pols?.map(o => o.value), ["HKG"]);
+  assert.deepEqual(result.pickup_options?.map(o => o.kind), ["standard"]);
+  assert.doesNotMatch(draftInquiryReply(result).en, /\bdirect\b|\bXXX\b|\bYYY\b|dedicated/i);
+  const negative = local("Air freight to JFK. Don't send flight schedules or indirect flights. Exclude standard pickup. No need to check options ex HKG.");
+  assert.equal(negative.routing_options, undefined);
+  assert.equal(negative.alternate_pols, undefined);
+  assert.equal(negative.pickup_options, undefined);
+  assert.doesNotMatch(draftInquiryReply(negative).en, /prioritize checking nonstop|connecting option/);
+});
+
 test("T02 · shipment route, packages, evidence, per-item questions and public references", () => {
   const result = local(full);
   assert.equal(result.pol?.value, "SZX");
@@ -256,6 +360,15 @@ test("T09 · Live validates classifications and protects both languages", async 
   }
   assert.doesNotMatch(partial.draft.en, /alloy certificate/);
   assert.doesNotMatch(partial.draft.zh, /合金材质证明/);
+  const disputed = "Air freight from SZX to LAX. PO LIVE-37" + attach("PO LIVE-37\nShipping route: SZX to JFK by air freight.");
+  draft = "We will quote from SZX to JFK.";
+  chinese = "感谢您的询价。";
+  const dispute = await analyzeInquiry({ body: disputed }, { precheck: check(disputed) });
+  assert.equal(dispute.draft_sources?.en, "rule_fallback");
+  assert.equal(dispute.draft_sources?.zh, "ai");
+  assert.match(dispute.draft.en.split("\n\n")[2], /confirm.*destination airport/i);
+  assert.equal(dispute.draft.zh.split("请确认最终目的机场。").length, 2);
+  assert.doesNotMatch(dispute.draft.en, /SZX to JFK/);
   chinese = undefined;
   for (draft of ["HTM MBS LLC", "Declare HS 6063-T5.", "KJ operates direct flights daily.", "D0 每周三直飞。", "KJ USD 5/kg confirmed", "D0 space is confirmed", "duty will be 25%", "违法，禁运", "cost_floor_usd"]) {
     const answer = await run();

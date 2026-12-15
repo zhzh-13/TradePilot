@@ -241,8 +241,9 @@ function CargoDetails({ analysis, check, open }: { analysis: InquiryAnalysis; ch
       <summary><strong>{category}</strong></summary>
       <table aria-label={category + "明细"}><tbody>
       {items.filter(item => item.category === category).map(item => {
-        const findings = check?.findings.filter(f => f.item_ids?.includes(item.line_id)) ?? [];
-        return <tr key={item.line_id}><td><details onToggle={event => { if (event.currentTarget.open) open(null); }}>
+        const key = item.item_key ?? item.line_id;
+        const findings = check?.findings.filter(f => f.item_ids?.includes(key)) ?? [];
+        return <tr key={key}><td><details onToggle={event => { if (event.currentTarget.open) open(null); }}>
           <summary>{item.line_id} · {item.raw_name} · {item.quantity} {item.unit}
             <br /><small>{findings.some(f => f.priority === "high") ? "重点待核" : findings.length || !check || category === "其他待确认" ? "待确认" : "常规核对（未见专项线索）"}</small>
           </summary>

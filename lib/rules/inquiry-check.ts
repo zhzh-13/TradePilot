@@ -3,7 +3,7 @@ import type { InquiryAnalysis, InquiryInput } from "../../shared/schema";
 import { cargoMentions, genericCommodityPattern } from "./inquiry-cargo";
 import { attachmentHeading, orderNumber, reviewCommodity, scopedEvidence, stripHsSuffix, usDestination } from "./hs-commodity";
 import type { InquiryMissingField } from "./inquiry-reply";
-import { cargoRows, flightRequest, packageSummary, shipmentRoute } from "./shipment-detail";
+import { cargoRows, flightRequest, packageSummary, requestedFlightText, shipmentRoute } from "./shipment-detail";
 
 const oceanOrigins = [
   ["CNYTN", /\b(?:CNYTN|Yantian|Shenzhen)\b/i],
@@ -192,7 +192,7 @@ function orderIds(text: string) {
 function inquirySources(input: InquiryInput) {
   // shortcut: recognizes explicit current-mail and reply headings in the verified text fixtures.
   const attachments = [...input.body.matchAll(attachmentHeading)].map((head, index, matches) => ({
-    label: "attachment", start: head.index, contentStart: head.index + head[0].length,
+    label: "attachment", name: head[1].trim(), start: head.index, contentStart: head.index + head[0].length,
     end: matches[index + 1]?.index ?? input.body.length,
   }));
   const enteredBody = input.body.slice(0, attachments[0]?.start ?? input.body.length);
@@ -205,7 +205,7 @@ function inquirySources(input: InquiryInput) {
   const headings = [...currentBody.matchAll(sectionHeading)];
   const sections = headings.map((head, index) => {
     const end = headings[index + 1]?.index ?? currentBody.length;
-    return { label: head[1], start: bodyStart + head.index, end: bodyStart + end, text: currentBody.slice(head.index, end) };
+    return { label: head[1], name: undefined, start: bodyStart + head.index, end: bodyStart + end, text: currentBody.slice(head.index, end) };
   });
   const mail = sections.find(({ label }) => mailHeading.test(label));
   const currentStart = mail?.start ?? bodyStart;
@@ -215,8 +215,8 @@ function inquirySources(input: InquiryInput) {
   const currentOrders = orderIds(current);
   const order = orderNumber(current) ?? orderNumber(subject);
   const requestedOrders = currentOrders.length ? currentOrders : orderIds(subject);
-  const attachedText = attachments.map(({ label, start, end, contentStart }) => ({ label, start, end,
-    text: input.body.slice(contentStart, end).replace(attachmentPageLabel, ""),
+  const attachedText = attachments.map(({ label, name, start, end, contentStart }) => ({ label, name, start, end,
+    text: input.body.slice(contentStart, end),
   }));
   const packing = [...sections.filter(({ label }) => packingHeading.test(label)), ...attachedText].filter(({ text }) => {
     const listed = orderIds(text);
@@ -237,7 +237,7 @@ function inquirySources(input: InquiryInput) {
   const inheritedPickup = /\b(?:pick[- ]?up|collection) (?:address|place|location|point)\b|(?:提货|揽收)(?:地址|地|点)/i.test(carry)
     ? pickupLocation(previousMail) : null;
   const inheritedDestination = /\bdestination\b|目的(?:地|城市|地址)/i.test(carry) ? destinationLocation(previousMail) : null;
-  return { current, rawBody: input.body, currentStart, currentEnd, packing, subject, shipment, amended, attachmentOnly: !!attachedMail,
+  return { current, rawBody: input.body, currentStart, currentEnd, packing, subject, shipment, amended, attachmentOnly: !!attachedMail, attachmentName: attachedMail?.name,
     inheritedReadyDate, inheritedPickup, inheritedDestination };
 }
 
@@ -336,7 +336,9 @@ function inquiryDetails(sources: ReturnType<typeof inquirySources>, text: string
   const part = request.match(/\b(?:LCL|less[- ]than[- ]container[- ]load|groupage)\b/i);
   const ocean_load = full && !part ? evidence("fcl" as const, full) : part && !full ? evidence("lcl" as const, part[0]) : null;
   return { pickup_location, destination_location, stackable, service_options, ocean_load,
-    quote_requests: matchingOptions(request, quoteRequestPatterns), stackConflict: conflict };
+    quote_requests: matchingOptions(request, { ...quoteRequestPatterns,
+      direct_flight: quoteRequestPatterns.direct_flight.test(requestedFlightText(request)) ? quoteRequestPatterns.direct_flight : /(?!)/,
+    }), stackConflict: conflict };
 }
 
 type ModelDetails = Pick<InquiryAnalysis, "pickup_location" | "destination_location" | "stackable" | "service_options" | "quote_requests">;
@@ -379,7 +381,8 @@ export function groundInquiryDetails(input: InquiryInput, candidates: ModelDetai
     stackable: stackable && confirmedStack && confirmedStack.value === stackable.value
       && stackable.evidence_text.includes(confirmedStack.evidence_text) ? stackable : null,
     service_options: options(candidates.service_options, servicePatterns),
-    quote_requests: options(candidates.quote_requests, quoteRequestPatterns),
+    quote_requests: candidates.quote_requests?.value.includes("direct_flight") && !quoteRequestPatterns.direct_flight.test(requestedFlightText(request))
+      ? null : options(candidates.quote_requests, quoteRequestPatterns),
   };
 }
 
@@ -527,17 +530,17 @@ function activeShipmentText({ subject, shipment, amended, inheritedReadyDate, in
 }
 
 function commodityDocuments({ current, subject, packing, amended, attachmentOnly, rawBody }: ReturnType<typeof inquirySources>) {
-  if (attachmentOnly) return rawBody.replace(attachmentPageLabel, "");
+  if (attachmentOnly) return rawBody;
   if (amended) return [current];
   if (!packing.length && rawBody.search(attachmentPageLabel) >= 0) return rawBody;
   const mail = [subject, current].filter(Boolean).join("\n");
-  return [mail, ...packing.map(item => item.text.replace(attachmentPageLabel, ""))];
+  return [mail, ...packing.map(item => item.text)];
 }
 
 export function shipmentText(input: InquiryInput) {
   const sources = inquirySources(input);
   if (sources.amended || !sources.packing.length && !sources.attachmentOnly) return activeShipmentText(sources);
-  return scopedEvidence(commodityDocuments(sources)).texts.filter(Boolean).join("\n");
+  return scopedEvidence(commodityDocuments(sources)).texts.map(text => text.replace(attachmentPageLabel, "")).filter(Boolean).join("\n");
 }
 
 function dimensionsFromMatch(match: RegExpExecArray, headingUnit?: string) {
@@ -650,6 +653,10 @@ function packageSizes(text: string) {
 export const cubicCentimeters = ({ length, width, height, unit }: NonNullable<InquiryAnalysis["dimensions"]>["value"]) =>
   length * width * height * (unit === "in" ? 2.54 ** 3 : 1);
 
+function reportedChargeableWeight(text: string) {
+  return fromMatch(text.match(/\b(?:chargeable\s+weight|CW)\s*[:=]?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:kgs?|kilograms?)\b/i), match => toNumber(match[1]));
+}
+
 function airChargeableWeight(
   text: string, source: string, gross: InquiryAnalysis["gross_weight"], pieces: InquiryAnalysis["pieces"],
   dimensions: InquiryAnalysis["dimensions"], volume: InquiryAnalysis["volume"], groupedVolume: ReturnType<typeof evidence<number>> | null,
@@ -664,8 +671,7 @@ function airChargeableWeight(
     const cw = Math.ceil(Math.max(kg, cubicCm / 6000) * 100) / 100;
     return evidence(cw, evidenceSpan(source, snippets));
   }
-  const declared = text.match(/\b(?:chargeable\s+weight|CW)\s*[:=]?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:kg|kilograms?)\b/i);
-  return fromMatch(declared, (match) => toNumber(match[1]));
+  return reportedChargeableWeight(text);
 }
 
 export function inquiryText(input: InquiryInput) {
@@ -717,10 +723,10 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const mode = transport_mode?.value;
   const fallback = (mode === "air" || mode === "ocean") && !requiresAirport && !exwRouteWithoutMode
     ? explicitReferenceRoute(request, mode) : null;
-  const mail = amended ? current : [subject, current].filter(Boolean).join("\n");
   const scope = scopedEvidence(commodityDocuments(sources));
-  const documents = scope.texts.slice(1);
-  const packingSource = scope.texts.filter(Boolean).join("\n");
+  const mail = scope.texts[0];
+  const documents = scope.attachments.map(({ text }) => text.replace(attachmentPageLabel, ""));
+  const packingSource = scope.texts.map(text => text.replace(attachmentPageLabel, "")).filter(Boolean).join("\n");
   const flight = air ? flightRequest(mail) : {};
   const lane = shipmentRoute(mail, documents);
   const specified = air && lane.route && origin(lane.route[1], airOrigins);
@@ -728,16 +734,23 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const pol = specified ? evidence(specified.value, lane.route![0].trim())
     : flight.alternate_pols?.some(option => option.value === primary?.value) ? null : primary;
   const originOptions = airports?.options;
-  const pod = air && lane.pod && (!requiresAirport || !areaEvidence || /\b(?:JFK|EWR|LGA)\b/.test(lane.pod)) ? evidence([lane.pod], mail.match(/\bPOD\s*[:：]\s*[A-Z]{3}\b/i)?.[0] ?? lane.pod)
+  const laneEvidence = lane.conflict || /^POD\b/i.test(lane.podEvidence ?? "") || lane.podEvidence === lane.route?.[0]
+    ? lane.podEvidence : lane.pod;
+  const pod = air && lane.pod && (!requiresAirport || !areaEvidence || /\b(?:JFK|EWR|LGA)\b/.test(lane.pod)) ? evidence([lane.pod], laneEvidence ?? lane.pod)
     : (exwRouteWithoutMode || parallel ? null : areaEvidence ? explicitAirports : labeledDestination && transport_mode
     ? destinations(labeledDestination.value, air ? airDestinations : oceanDestinations) : result.pod) ?? fallback?.pod ?? null;
-  const packed = packageSummary(scope.texts[0], documents);
+  const packed = packageSummary(mail.replace(attachmentPageLabel, ""), documents);
   const totals = packed?.weight_reconciliation.rows;
-  const sections = input.body.split(attachmentHeading);
-  const cargo_items = cargoRows(sections.flatMap((text, i) => i % 2 ? [] : [{
-    name: sections[i - 1]?.trim() ?? "邮件",
-    text: text.split("\n").filter(line => /^\[附件[:：]/.test(line) || packingSource.includes(line.trim())).join("\n"),
-  }]));
+  const reconciliation = packed?.weight_reconciliation;
+  const declared = reconciliation?.conflict ? reconciliation.mail ?? reconciliation.attachment : undefined;
+  const weightEvidence = declared?.gross_weight_kg ? evidence({ amount: declared.gross_weight_kg, unit: "kg" as const }, declared.evidence_text) : null;
+  const cargo_items = cargoRows([
+    { name: sources.attachmentName ?? "邮件", text: scope.texts[0] },
+    ...scope.attachments.map(({ source, text }) => {
+      const match = sources.packing.find(item => item.text === source);
+      return { name: match?.name ?? match?.label ?? "附件", text };
+    }),
+  ]);
   const packing = packageSizes(packingSource);
   const review = reviewCommodity(scope, usDestination(mail, pod?.value));
   const heading = mail.match(/(?:commodity|品名)\s*[:：][ \t]*([^\r\n]+)/i)?.[1];
@@ -747,8 +760,14 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
     : result.commodity ?? packing.commodity ?? review.commodity;
   const checkTotals = !!conflict || hasPackageMeasure(packingSource);
   const containerWeight = conflict || transport_mode?.value !== "ocean" ? null : container;
-  const gross_weight = totals ? evidence({ amount: totals.gross_weight_kg!, unit: "kg" as const }, totals.evidence_text) : checkTotals || packing.groups.length ? reportedWeight(packingSource, containerWeight, evidenceSource) : result.gross_weight;
-  const declaredVolume = totals ? evidence({ amount: totals.volume_cbm!, unit: "cbm" as const }, totals.evidence_text) : checkTotals || packing.groups.length ? reportedVolume(packingSource) : result.volume;
+  const independentWeight = weightEvidence ?? (reconciliation?.conflict ? reportedWeight(mail, containerWeight) : null);
+  const gross_weight = independentWeight
+    ?? (totals ? evidence({ amount: totals.gross_weight_kg!, unit: "kg" as const }, totals.evidence_text)
+      : checkTotals || packing.groups.length ? reportedWeight(packingSource, containerWeight, evidenceSource) : result.gross_weight);
+  const declaredVolume = reconciliation?.conflict
+    ? (declared?.volume_cbm ? evidence({ amount: declared.volume_cbm, unit: "cbm" as const }, declared.evidence_text) : null)
+    : totals ? evidence({ amount: totals.volume_cbm!, unit: "cbm" as const }, totals.evidence_text)
+      : checkTotals || packing.groups.length ? reportedVolume(packingSource) : result.volume;
   const dimension_groups = packing.groups.length ? packing.groups.map(({ field }) => field) : undefined;
   const groupedPieces = dimension_groups?.reduce((sum, group) => sum + group.value.pieces, 0);
   const firstGroup = packing.groups[0];
@@ -758,7 +777,7 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const independentCount = dimension_groups && preferredPackageCount(packingSource,
     shipmentPackageCounts(packingSource).filter(({ index }) => packing.groups.every(({ start, field }) =>
       index < start || index >= start + field.evidence_text.length)));
-  const pieces = totals ? evidence(totals.pieces!, totals.evidence_text) : independentCount ? evidence(toCount(independentCount[1]), independentCount[0])
+  const pieces = declared?.pieces ? evidence(declared.pieces, declared.evidence_text) : totals ? evidence(totals.pieces!, totals.evidence_text) : independentCount ? evidence(toCount(independentCount[1]), independentCount[0])
     : groupedPieces ? evidence(groupedPieces, groupEvidence) : result.pieces ?? packing.inferredPieces;
   const dimensions = packed || dimension_groups || packing.needsConfirmation ? null : packing.single ?? result.dimensions;
   const detailVolume = dimension_groups
@@ -775,15 +794,20 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const volume = declaredVolume ?? (measuredVolume && Number.isFinite(measuredVolume.value)
     ? evidence({ amount: Number((measuredVolume.value / 1_000_000).toPrecision(12)), unit: "cbm" as const }, measuredVolume.evidence_text)
     : null);
-  const chargeable_weight_kg = air && packed && totals ? evidence(Math.ceil(Math.max(totals.gross_weight_kg!, totals.volume_cbm! * 1e6 / 6000) * 100) / 100, totals.evidence_text)
+  const chargeable_weight_kg = air && reconciliation?.conflict ? reportedChargeableWeight(packingSource)
+    ?? airChargeableWeight(packingSource, evidenceSource, independentWeight, pieces, null, declaredVolume, null)
+    : air && packed && totals ? evidence(Math.ceil(Math.max(totals.gross_weight_kg!, totals.volume_cbm! * 1e6 / 6000) * 100) / 100, totals.evidence_text)
     : air && !sizeMismatch && (!checkTotals || gross_weight)
     ? airChargeableWeight(packingSource, evidenceSource, gross_weight, pieces, dimensions, declaredVolume, groupedVolume) : null;
   const cargo_ready_date = textEvidence(shipment.match(readyDatePattern)) ?? sources.inheritedReadyDate
     ?? (amended ? null : textEvidence(subject.match(readyDatePattern)) ?? result.cargo_ready_date);
-  const bodyCargo = cargoMentions(shipment);
+  const [scopedMail, ...scopedPacking] = scope.texts;
+  const bodyCargoText = [subject && scopedMail.startsWith(subject) ? scopedMail.slice(subject.length) : scopedMail,
+    ...scopedPacking].join("\n").replace(attachmentPageLabel, "");
+  const bodyCargo = cargoMentions(bodyCargoText);
   const subjectCargo = cargoMentions(subject);
   const cargo = bodyCargo.length ? bodyCargo : subjectCargo;
-  const source = bodyCargo.length ? shipment : subject;
+  const source = bodyCargo.length ? bodyCargoText : subject;
   const lastCargo = cargo.at(-1);
   const special_cargo = lastCargo ? evidence(
     [...new Set(cargo.map(({ sentence }) => sentence))].join("\n"),
@@ -791,8 +815,10 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   ) : result.special_cargo;
   const wirelessSource = bodyCargo.some(({ kind }) => kind === "wireless") ? bodyCargo : subjectCargo;
   const wirelessMentions = wirelessSource.filter(({ kind }) => kind === "wireless");
-  const fccEvidence = wirelessMentions.length ? wirelessMentions.find(({ negated }) => !negated)
-    : [...bodyCargo, ...subjectCargo].find(({ kind, negated }) => kind === "fcc" && !negated);
+  const coveredWireless = (item: typeof wirelessMentions[number]) => cargo_items.some(row =>
+    row.transport_tags?.includes("remote") && row.evidence.quote.includes(item.sentence));
+  const fccEvidence = wirelessMentions.length ? wirelessMentions.find(item => !item.negated && !coveredWireless(item))
+    : [...bodyCargo, ...subjectCargo].find(item => item.kind === "fcc" && !item.negated && !coveredWireless(item));
   const explicitNonDg = cargo.some(({ kind, negated }) => kind === "dg" && negated);
   const missingSpecialCargo = cargo.length
     ? !cargo.some(({ kind }) => kind === "battery" || kind === "magnetism") && !explicitNonDg
@@ -830,20 +856,22 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
     [!pieces && !(container && ocean && ocean_load?.value === "fcl"), "件数"], [!gross_weight, "总毛重及单位"],
     [(air || parallel || courierOnly || !!conflict || packing.needsConfirmation || ocean_load?.value === "lcl"
       || (!!dimension_groups && !groupedVolume))
-      && !packed && !dimensions && !groupedVolume && !(packing.groupedByPallet && !!declaredVolume), "单件尺寸及单位"],
+      && (!packed || reconciliation?.conflict && reconciliation.rows.pieces !== pieces?.value) && !dimensions && !groupedVolume && !(packing.groupedByPallet && !!declaredVolume), "单件尺寸及单位"],
     [ocean && ocean_load?.value === "fcl" && !volume && !packing.needsConfirmation && !dimensions && !dimension_groups, "体积"],
     [ocean && !ocean_load, "整柜或拼箱"], [ocean && ocean_load?.value === "fcl" && (!container || container.value.unit_type.includes("待确认")), "箱型与箱量"],
     [!cargo_ready_date || ambiguousDate || !!hasPastSchedule, "明确的货好日"], [!incoterm, "贸易条款及交接地点"],
     [(incoterm?.value === "EXW" || courierOnly || doorDelivery)
       && (!pickup_location || incompleteAddress.test(pickup_location.value) || inheritedAreaOnly), "提货地址"],
     [!!stackConflict, "堆叠属性"],
-    [!packed && !cargo_items.length && missingSpecialCargo && (air || parallel || !!fccEvidence), "无线、锂电池及磁性属性"], [usOcean && !isf_filer, "ISF 申报责任方"],
+    [!(packed && !cargo_items.length && review.commodity_clarity.status === "vague")
+      && !cargo_items.some(item => item.transport_tags?.some(tag => tag === "motor" || tag === "remote"))
+      && missingSpecialCargo && (air || parallel || !!fccEvidence), "无线、锂电池及磁性属性"], [usOcean && !isf_filer, "ISF 申报责任方"],
   ];
   const missing_fields = checks.filter(([missing]) => missing).map(([, label]) => label);
 
   const warnings: InquiryAnalysis["warnings"] = [...review.warnings];
   if (packed?.weight_reconciliation.conflict) warnings.push({ code: "packing_mismatch",
-    message: "邮件、包装分项与附件总计有差异，请核对件数、毛重及体积后再确认报价。", evidence_text: packed.weight_reconciliation.attachment?.evidence_text ?? totals!.evidence_text });
+    message: "邮件、包装分项与附件总计有差异，请核对件数、毛重及体积后再确认报价。", evidence_text: [reconciliation?.mail?.evidence_text, totals?.evidence_text, reconciliation?.attachment?.evidence_text].filter(Boolean).join("\n") });
   if (lane.conflict) warnings.push({ code: "destination_conflict", message: "邮件与运输路线目的地不一致，请先核对目的机场。", evidence_text: lane.route![0] });
   if (lane.address && pod?.value.includes("JFK") && !lane.conflict) warnings.push({ code: "importer_address", message: "请确认收件方与美国实际进口方关系。", evidence_text: lane.address });
   if (pol?.value === "SZX" && incoterm?.value === "EXW" && /Nantong|Jiangsu|南通|江苏/i.test(mail)) warnings.push({
@@ -895,7 +923,7 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
     code: "imperial_units", message: "核实原始单位后换算。1 lb = 0.45359237 kg，1 in = 2.54 cm，1 ft³ ≈ 0.0283168 m³。",
     evidence_text: imperial,
   });
-  if (fccEvidence && !cargo_items.length) warnings.push({
+  if (fccEvidence) warnings.push({
     code: "fcc", message: "按型号确认射频属性、FCC ID 或适用的设备授权，并向进口方核对标签和资料。",
     evidence_text: fccEvidence.sentence,
   });
@@ -923,7 +951,7 @@ export function analyzeLocally(input: InquiryInput): InquiryAnalysis {
   const sources = inquirySources(input);
   const { current, subject, amended } = sources;
   const text = [subject, current].filter(Boolean).join("\n");
-  const packingSource = scopedEvidence(commodityDocuments(sources)).texts.filter(Boolean).join("\n");
+  const packingSource = scopedEvidence(commodityDocuments(sources)).texts.map(text => text.replace(attachmentPageLabel, "")).filter(Boolean).join("\n");
   const container = reportedContainer(amended ? current : text);
   const modeText = requestText(sources);
   const explicitAir = modeText.match(airRequest);

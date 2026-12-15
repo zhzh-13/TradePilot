@@ -345,18 +345,25 @@ export function scopedEvidence(input: Documents) {
       && cargoRows([{ name: "附件", text }]).length > 0);
   if (wholeOrder || breakdown) {
     const items = packing.flatMap(doc => doc.rows.map(row => ({ row, linked: [] as Item[] })));
-    return { items, texts: documents };
+    return { items, texts: documents, attachments: attachments.map(source => ({ source, text: source })) };
   }
   const items = rows.map(row => ({ row, linked: packing.flatMap(doc => matchingRows(row, doc.rows, rows.length === 1)) }));
   const selected = new Set(items.flatMap(item => item.linked));
   const texts = [mail];
-  for (const doc of packing) {
+  const scopedAttachments = [];
+  for (const [index, doc] of packing.entries()) {
     const matches = doc.rows.filter(row => selected.has(row));
-    texts.push(...matches.map(row => row.text));
     const totalsOnly = !doc.rows.length && rows.length === 1 && !rows[0].sku && rows[0].line === undefined;
-    if (totalsOnly || matches.length && matches.length === doc.rows.length) texts.push(...doc.totals);
+    const chunks = matches.map(row => row.text);
+    if (totalsOnly || matches.length && matches.length === doc.rows.length) chunks.push(...doc.totals);
+    if (!chunks.length) continue;
+    texts.push(...chunks);
+    const source = attachments[index];
+    const selectedLines = new Set(chunks.flatMap(chunk => chunk.split(/\r?\n/).map(line => line.trim())));
+    const text = source.split(/\r?\n/).filter(line => /^\[附件[:：]/.test(line) || selectedLines.has(line.trim())).join("\n");
+    scopedAttachments.push({ source, text });
   }
-  return { items, texts };
+  return { items, texts, attachments: scopedAttachments };
 }
 
 type Description = { clarity: Clarity; product: ReturnType<typeof productIn> };

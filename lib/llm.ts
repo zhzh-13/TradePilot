@@ -539,7 +539,9 @@ export async function analyzeInquiry(
 
   const analysis = InquiryAnalysisSchema.parse(completeInquiry(input, fields));
   for (const item of analysis.cargo_items ?? []) {
-    const matches = parsedDetails.cargo_items?.filter(row => row.line_id === item.line_id);
+    const duplicateLine = analysis.cargo_items?.some(other => other !== item && other.line_id === item.line_id);
+    const matches = parsedDetails.cargo_items?.filter(row => row.line_id === item.line_id &&
+      (!duplicateLine || (row.raw_name === item.raw_name && row.quantity === item.quantity && row.unit.toLowerCase() === item.unit?.toLowerCase())));
     const row = matches?.[0];
     if (!row || matches?.length !== 1 || row.quantity !== item.quantity || row.unit.toLowerCase() !== item.unit?.toLowerCase()
       || row.raw_name && !item.evidence.quote.includes(row.raw_name)
@@ -590,6 +592,12 @@ export async function analyzeInquiry(
     return false;
   }
   const brief = airBrief(analysis);
+  const destinationConflict = analysis.warnings.some(warning => warning.code === "destination_conflict");
+  const unresolvedAirports = destinationConflict ? new Set([
+    ...analysis.pod?.value ?? [],
+    ...analysis.warnings.flatMap(warning => warning.code === "destination_conflict"
+      ? [warning.evidence_text?.match(/\bto\s+([A-Z]{3})\b/i)?.[1]?.toUpperCase()] : []),
+  ].filter((code): code is string => Boolean(code))) : new Set<string>();
   const acceptedDraft = (field: "draft_en" | "draft_zh", question: string | undefined, condition: string) => {
     if (result.discardedFields.includes(field)) return { reason: "AI 草稿可能泄露内部信息。" };
     const parsed = draftText.safeParse(raw[field]);
@@ -599,6 +607,10 @@ export async function analyzeInquiry(
     const safetyIssue = customerSafetyIssue(cleaned, text, inquiryForbiddenTerms);
     if (safetyIssue) return { reason: safetyIssue };
     const normalized = cleaned.normalize("NFKC");
+    if (unresolvedAirports.size && [...unresolvedAirports].some(code =>
+      new RegExp("(?:→|->|\\bto\\s+)\\s*" + code + "\\b", "i").test(normalized))) {
+      return { reason: "目的机场存在冲突，需先确认最终目的机场。" };
+    }
     const scanned = /\b6063\b/i.test(text) ? normalized.replace(/\b6063(-T\d+)?\b/gi, (all, temper, index) =>
       temper || /\b(?:alloy|alumin[ui]+m|grade)\s*$|合金\s*$/i.test(normalized.slice(0, index)) ? "alloy" : all) : normalized;
     const unverifiedCode = findDraftHsMentions(scanned).some(digits => !originalCodes.has(digits))
@@ -619,11 +631,13 @@ export async function analyzeInquiry(
     // Render the confirmation once, after all routing and compliance questions.
     const content = cleaned.replaceAll(condition, "").replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, "\n\n").trim();
     const greeting = /^(?:(?:dear|hello|hi|您好|你好)[^\n]*\n[ \t]*\n)/i.exec(content)?.[0] ?? "";
-    const prioritized = question && !content.startsWith(question)
-      ? greeting + question + "\n\n" + content.slice(greeting.length).replace(question, "").trimStart() : content;
     const lang = field === "draft_en" ? "en" : "zh";
+    const lead = destinationConflict ? brief?.[0].missing(content, lang) : undefined;
+    const questions = [lead, question].filter((item): item is string => Boolean(item && !content.startsWith(item)));
+    const rest = questions.reduce((body, item) => body.replace(item, "").trimStart(), content.slice(greeting.length));
+    const prioritized = questions.length ? greeting + questions.join("\n\n") + "\n\n" + rest : content;
     const insert = lang === "en" ? insertEnglishSnippet : insertChineseSnippet;
-    const missing = brief?.flatMap(part => part.missing(prioritized, lang) ?? []).join("\n");
+    const missing = (destinationConflict ? brief?.slice(1) : brief)?.flatMap(part => part.missing(prioritized, lang) ?? []).join("\n");
     return { text: insert(missing ? insert(prioritized, missing) : prioritized, condition) };
   };
   const en = acceptedDraft("draft_en", mismatch?.en, conditionEn);
