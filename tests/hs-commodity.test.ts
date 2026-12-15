@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { createJiti } from "jiti";
 import { createRequire } from "node:module";
 import { InquiryAnalysisSchema, SourcingRequestSchema } from "../shared/schema";
@@ -139,7 +139,7 @@ test("local reference codes are grounded in named products", () => {
   for (const [name, code] of Object.entries({
     "WiFi routers": "851762", "network switches": "851762", "木制橱柜": "940340", "lithium-ion batteries": "850760",
     "铅酸电池": "850720", "cordless drills": "846721", "Ex proof flood lights": "940542", "音箱": "851822",
-    "Bluetooth headsets": "851830", "Power adapters": "850440", "tablets": "847130", "Steel mold": "848071",
+    "Bluetooth headsets": "851830", "Power adapters": "850440", "tablet PCs": "847130", "Steel mold": "848071",
     "Travel cases": "420212", "纯棉纱线": "520511", "floor lamps": "940521", "灯罩": "940599", "插座": "853669", "不锈钢保温杯": "961700",
   })) {
     const analysis = local(name);
@@ -165,7 +165,7 @@ test("bilingual 3W questions precede signatures and are idempotent across adopti
   }
 });
 
-test("mock Live uses validated long-tail references only, rejects customer claims and respects deterministic precedence", async t => {
+function mockLive(t: TestContext, answer: () => object) {
   const key = process.env.OPENAI_API_KEY;
   const url = process.env.OPENAI_BASE_URL;
   t.after(() => {
@@ -177,12 +177,16 @@ test("mock Live uses validated long-tail references only, rejects customer claim
   process.env.OPENAI_API_KEY = "fixture-hs-test";
   process.env.OPENAI_BASE_URL = "https://api.deepseek.com";
   t.mock.method(globalThis, "fetch", async () => {
-    const content = JSON.stringify({
-      hs_reference: { hs6: ["990100", "000000", "12345678", "123.45", "961700", "961700"], declaration_elements: ["材质", "保温结构", "保证清关"] },
-      draft_en: "We guarantee customs clearance.", draft_zh: "保证清关，最终税率为 3%。",
-    });
+    const content = JSON.stringify(answer());
     return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
   });
+}
+
+test("mock Live uses validated long-tail references only, rejects customer claims and respects deterministic precedence", async t => {
+  mockLive(t, () => ({
+    hs_reference: { hs6: ["990100", "000000", "12345678", "123.45", "961700", "961700"], declaration_elements: ["材质", "保温结构", "保证清关"] },
+    draft_en: "We guarantee customs clearance.", draft_zh: "保证清关，最终税率为 3%。",
+  }));
   const product = "304 stainless steel vacuum insulated water bottles";
   const live = await post("Commodity: " + product);
   assert.equal(live.mode, "live");
@@ -193,6 +197,110 @@ test("mock Live uses validated long-tail references only, rejects customer claim
   assert.equal((await post(mail)).analysis.hs6_candidates, null);
   assert.deepEqual((await post("WiFi routers")).analysis.hs6_candidates.value, ["851762"]);
   assert.deepEqual((await post("Commodity: " + product + ". HS 123456")).analysis.hs6_candidates.value, ["123456"]);
+});
+
+const bottle = "Commodity: 304 stainless steel vacuum insulated water bottles";
+for (const code of ["HS 961700", "961700", "9617.00", "9617 00"]) {
+  test("Live preserves the internal candidate but rejects both customer drafts containing " + code, async t => {
+    mockLive(t, () => ({
+      hs_reference: { hs6: ["961700"] },
+      draft_en: "Please check " + code + ".", draft_zh: "请核对" + code + "。",
+    }));
+    const result = await post(bottle);
+    assert.equal(result.analysis.hs_assessment.source, "ai_reference");
+    assert.deepEqual(result.analysis.hs6_candidates.value, ["961700"]);
+    assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "rule_fallback" });
+    assert.doesNotMatch(result.draft.en + result.draft.zh, /9617[. ]?00/);
+  });
+}
+
+test("the second internal candidate is guarded without blocking longer unrelated numbers", async t => {
+  mockLive(t, () => ({ hs_reference: { hs6: ["732393", "961700"] },
+    draft_en: "Please verify 9617 00.", draft_zh: "请核对订单编号 19617001。" }));
+  const result = await post(bottle + ". Order number 19617001.");
+  assert.deepEqual(result.analysis.hs6_candidates.value, ["732393", "961700"]);
+  assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "ai" });
+});
+
+test("local bare codes and ungrounded partial codes are blocked independently by language", async t => {
+  mockLive(t, () => ({ draft_en: "Please verify 8517.62.", draft_zh: "请核对税号 8504。" }));
+  const result = await post("Commodity: Wi-Fi routers");
+  assert.equal(result.analysis.hs_assessment.source, "local_reference");
+  assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "rule_fallback" });
+  const original = await post("Commodity: Wi-Fi routers. HS 8504. Invoice 18517620.");
+  assert.deepEqual(original.draft_sources, { en: "rule_fallback", zh: "ai" });
+});
+
+test("original codes may be repeated but another six-digit code is not authorized", async t => {
+  mockLive(t, () => ({ draft_en: "Please verify HS 961700.", draft_zh: "请核对税号 123456。" }));
+  const result = await post(bottle + ". HS 9617.00.");
+  assert.deepEqual(result.draft_sources, { en: "ai", zh: "rule_fallback" });
+});
+
+const cabinet = "Flat-packed kitchen cabinet sets for permanent wall installation. MDF panels and solid oak doors.";
+const order = (line: string, rows: string) => "PO TP-1213. " + line + ": Furniture parts\n--- Attachment: 02_PL.txt ---\nPO TP-1213. " + rows;
+
+test("same PO alone cannot connect different lines, conflicting SKUs or an unresolved packing row", () => {
+  const first = "Line 1 (SKU FP-01)";
+  const second = "Line 2 (SKU CAB-02): " + cabinet;
+  for (const [line, rows] of [
+    [first, second], [first, first + ": Furniture parts\n" + second],
+    [first, "Line 1 (SKU CAB-02): " + cabinet], ["Line 1", "Line 2: " + cabinet],
+    ["SKU FP-01", "SKU CAB-02: " + cabinet], ["Commodity", second],
+    ["Commodity", "Furniture parts\n" + cabinet], ["Commodity", "Item 1: Furniture parts; Item 2: " + cabinet],
+    ["SKU FP-01", cabinet], ["第 1 项", "第2行：" + cabinet],
+  ]) {
+    const body = order(line, rows);
+    const analysis = local(body);
+    assert.equal(analysis.commodity_clarity?.status, "vague", body);
+    assert.ok(analysis.warnings.some(w => w.code === "vague_commodity"));
+    assert.equal(analysis.hs6_candidates, null);
+    assert.equal(suggestLocalHs6(body), null);
+    const check = buildPrecheck({ text: body });
+    assert.ok(check.questions.some(q => q.id === "commodity-clarity" && q.en && q.zh));
+  }
+});
+
+test("same SKU or line selects that product even when another SKU matches a higher-ranked reference", () => {
+  for (const [line, key] of [
+    ["Line 1 (SKU FP-01)", "Line 2 (SKU: fp-01)"], ["SKU FP-01", "Item Code: FP-01"],
+    ["P/N FP_01", "Part No. FP_01"], ["Item 1", "No. 1"], ["#1", "第1行"], ["第 1 项", "Line 1"],
+  ]) {
+    const body = order(line, "Line 3 (SKU X): Wi-Fi routers\n" + key + ": " + cabinet);
+    const result = local(body);
+    assert.equal(result.commodity_clarity?.status, "clarified_by_attachment", body);
+    assert.deepEqual(result.hs6_candidates?.value, ["940340"]);
+    assert.equal(suggestLocalHs6(body)?.hs6, "940340");
+    assert.match(result.commodity!.value, /kitchen cabinet/i);
+  }
+});
+
+test("a wrapped description follows its SKU but not an unresolved preceding product", () => {
+  const body = order("SKU FP-01", "Line 1 (SKU FP-01):\n" + cabinet);
+  assert.equal(local(body).commodity_clarity?.status, "clarified_by_attachment");
+  assert.equal(suggestLocalHs6(body)?.hs6, "940340");
+  assert.equal(suggestLocalHs6(order("Commodity", "Furniture parts\n" + cabinet)), null);
+});
+
+test("medicine and unspecified tablets preserve the full commodity without computer guesses", () => {
+  for (const name of ["ibuprofen tablets 200 mg", "vitamin C tablets 500mg", "tablets", "aspirin tablets 100mcg", "digital tablets 25 mg"]) {
+    const analysis = local("Commodity: " + name);
+    assert.equal(analysis.commodity?.value, name);
+    assert.equal(analysis.hs6_candidates, null);
+  }
+});
+
+test("only explicitly identified computers receive the tablet reference", () => {
+  for (const name of ["tablet computers", "Android tablets", "平板电脑", "iPads", "tablet PCs", "LCD tablet"]) {
+    assert.deepEqual(local("Commodity: " + name).hs6_candidates?.value, ["847130"], name);
+  }
+});
+
+test("Live cannot restore a computer reference rejected for a medical product", async t => {
+  mockLive(t, () => ({ hs_reference: { hs6: ["847130"] }, draft_en: "Please confirm the dosage." }));
+  const result = await post("Commodity: ibuprofen tablets 200 mg");
+  assert.equal(result.mode, "live");
+  assert.equal(result.analysis.hs6_candidates, null);
 });
 
 test("JSON and multipart retain old analysis fields and strict sourcing contracts", async t => {

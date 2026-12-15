@@ -85,6 +85,7 @@ const categories = [
   },
   {
     category: "电子电器", pattern: /\b(?:(?:consumer )?electronics|appliances|electronic goods)\b|电子产品|电器|家电/i,
+    related: /routers?|switches|adapters?|headsets?|earphones?|headphones?|earbuds?|speakers?|computers?|tablets?|laptops?|ipads?|smartphones?|chargers?|sensors?|controllers?|circuit boards?|LED|路由器|交换机|适配器|耳机|音箱|电脑|手机|充电器|电路板/i,
     elements: ["产品名称及型号", "主要部件及供电方式", "功能、用途及无线属性"],
     en: "Please confirm the product name and model, main components, power supply, intended function and any wireless features.",
     zh: "请确认产品名称和型号、主要部件、供电方式、功能用途及是否具备无线功能。",
@@ -104,6 +105,13 @@ const categories = [
   },
 ];
 
+const computers = /\b(?:laptops?|tablet (?:computers?|PCs?)|(?:android|windows|touchscreen|digital|drawing|smart|LCD|OLED) tablets?|iPads?|notebook computers?)\b|笔记本电脑|平板电脑/i;
+const medicine = /(?<![a-z])(?:mg|mcg)\b|\b(?:capsules?|pills?|ibuprofen|aspirin|paracetamol|acetaminophen|vitamins?|supplements?|medicines?|pharmaceuticals?)\b|药片|片剂|胶囊|毫克/i;
+
+export function isComputerProduct(text: string) {
+  return computers.test(text) && !medicine.test(text);
+}
+
 const references: [RegExp, string][] = [
   [/\b(?:(?:wi[- ]?fi|wireless) routers?|network(?:ing)? switches)\b|路由器|(?:网络)?交换机/i, "851762"],
   [/\b(?:flat[- ]packed )?(?:(?:wooden|wood|MDF) )?kitchen cabinet(?: sets?|s)?\b|木制橱柜|厨房木柜/i, "940340"],
@@ -114,7 +122,7 @@ const references: [RegExp, string][] = [
   [/\b(?:loud)?speakers?\b|音箱|扬声器/i, "851822"],
   [/\b(?:bluetooth )?(?:headsets?|earphones?|headphones?|earbuds?)\b|蓝牙耳机/i, "851830"],
   [/\bpower adapt[eo]rs?\b|电源适配器/i, "850440"],
-  [/\b(?:laptops?|tablet computers?|tablets?|notebook computers?)\b|笔记本电脑|平板电脑/i, "847130"],
+  [computers, "847130"],
   [/\b(?:injection )?steel mou?lds?\b|\binjection mou?lds?\b|注塑钢模具/i, "848071"],
   [/\b(?:travel cases?|suitcases?)\b|旅行箱|行李箱/i, "420212"],
   [/\b(?:100% |pure )?cotton yarn\b|纯棉纱线/i, "520511"],
@@ -137,7 +145,7 @@ const specificProduct = /\b(?:(?:stainless )?steel parts|(?:metal|iron|steel) (?
 function productIn(text: string) {
   for (const [pattern, hs6] of references) {
     const name = text.match(pattern)?.[0];
-    if (!name) continue;
+    if (!name || hs6 === "847130" && medicine.test(text)) continue;
     if (hs6 === "940340" && !/\b(?:wood(?:en)?|oak|MDF|plywood|particle ?board)\b|木制橱柜|厨房木柜/i.test(text)) return { name };
     return { name, hs6 };
   }
@@ -145,41 +153,97 @@ function productIn(text: string) {
   return name ? { name } : null;
 }
 
-export function assessCommodityClarity(input: Documents): Clarity {
-  const documents = currentDocuments(input);
-  const [mail] = documents;
-  const text = documents.join("\n");
-  const category = categories.find(item => item.pattern.test(mail)) ?? categories.find(item => item.pattern.test(text));
-  const specific: Clarity = { status: "specific", risks: [], required_elements: [] };
-  if (!category) return specific;
-  const matched_term = text.match(category.pattern)![0];
-  const details = { matched_term, category: category.category, required_elements: category.elements };
-  const placeholder = /\b(?:as per attached|see bill of lading|see B\/L|FAK|consolidated)\b/i.test(mail);
-  const product = productIn(text);
-  if (product && (!category.related || category.related.test(product.name))) {
-    if (!mail.includes(product.name) && category.pattern.test(mail)) {
-      return { ...details, status: "clarified_by_attachment", risks: [] };
+type Item = { text: string; line?: number; sku?: string };
+const itemMarker = /\b(?:SKU|Item\s*Code|P\/N|Part\s*No\.?)[ \t:#：]+([A-Z0-9_-]+)|(?:\b(?:Line|Item|No\.?)[ \t:#：]*|#)(\d+)\b|第\s*(\d+)\s*[行项]/gi;
+const categoryOf = (text: string) => categories.find(item => item.pattern.test(text));
+const hasDescription = (text: string) => Boolean(categoryOf(text) || productIn(text));
+
+function itemsIn(text: string) {
+  const rows: Item[] = [];
+  for (const line of text.split(/[\r\n;；]+/)) {
+    let row: Item = { text: "" };
+    let start = 0;
+    for (const marker of line.matchAll(itemMarker)) {
+      if (/\bP\.?O\.?\s*$/i.test(line.slice(0, marker.index))) continue;
+      const sku = marker[1]?.toUpperCase();
+      // Adjacent line and SKU labels identify one row. Repeated labels start another.
+      if (sku ? row.sku : row.line !== undefined) {
+        rows.push({ ...row, text: line.slice(start, marker.index) });
+        start = marker.index;
+        row = { text: "" };
+      }
+      if (sku) row.sku = sku;
+      else row.line = Number(marker[2] ?? marker[3]);
     }
-    if (!placeholder) return { ...specific, ...details };
+    row.text = line.slice(start);
+    const previous = rows.at(-1);
+    if (row.line !== undefined || row.sku || hasDescription(row.text) && (!previous || hasDescription(previous.text))) rows.push(row);
+    else if (previous) previous.text += "\n" + row.text;
   }
-  const risks = ["笼统品名可能导致 CBP AMS/ACAS 舱单拒收，也会影响中国出口规范申报和监管条件核对。"];
-  if (/\bconsolidated\b/i.test(text)) risks.push("分单（HBL）不可仅写 consolidated。");
-  return { ...details, status: "vague", risks, follow_up: { en: category.en, zh: category.zh } };
+  return rows;
 }
 
-export function suggestLocalHs6(input: Documents, codes = extractHsCodes(input), clarity = assessCommodityClarity(input)) {
-  if (codes.some(code => code.hs6) || clarity.status === "vague") return null;
-  const product = productIn(currentDocuments(input).join("\n"));
+function matchingRows(source: Item, packing: Item[], singleItem: boolean) {
+  if (source.sku) {
+    const exact = packing.filter(row => row.sku === source.sku);
+    if (exact.length) return exact;
+  }
+  if (source.line !== undefined) {
+    return packing.filter(row => row.line === source.line && !(source.sku && row.sku));
+  }
+  if (source.sku || !singleItem || packing.length !== 1 || (packing[0].line ?? 1) !== 1) return [];
+  return packing;
+}
+
+type Description = { clarity: Clarity; product: ReturnType<typeof productIn> };
+
+function describe(documents: string[]): Description {
+  const [mail, ...attachments] = documents;
+  const rows = itemsIn(mail);
+  const packing = attachments.flatMap(itemsIn);
+  const specific: Clarity = { status: "specific", risks: [], required_elements: [] };
+  let result: Description = { clarity: specific, product: productIn(documents.join("\n")) };
+  for (const row of rows.length ? rows : packing) {
+    const category = categoryOf(row.text);
+    if (!category) continue;
+    const related = (product: Description["product"]) => product && (!category.related || category.related.test(product.name));
+    const placeholder = /\b(?:as per attached|see bill of lading|see B\/L|FAK|consolidated)\b/i.test(row.text);
+    if (!placeholder && related(productIn(row.text))) continue;
+    const matched_term = row.text.match(category.pattern)![0];
+    const details = { matched_term, category: category.category, required_elements: category.elements };
+    const matches = matchingRows(row, packing, rows.length === 1);
+    const product = matches.length === 1 && rows.length ? productIn(matches[0].text) : null;
+    if (related(product)) {
+      result = { clarity: { ...details, status: "clarified_by_attachment", risks: [] }, product };
+      continue;
+    }
+    const risks = ["笼统品名可能导致 CBP AMS/ACAS 舱单拒收，也会影响中国出口规范申报和监管条件核对。"];
+    if (/\bconsolidated\b/i.test(row.text)) risks.push("分单（HBL）不可仅写 consolidated。");
+    return { clarity: { ...details, status: "vague", risks, follow_up: { en: category.en, zh: category.zh } }, product: null };
+  }
+  return result;
+}
+
+export function assessCommodityClarity(input: Documents): Clarity {
+  return describe(currentDocuments(input)).clarity;
+}
+
+function localReference(product: Description["product"]) {
   return product?.hs6 ? { source: "local_reference" as const, hs6: product.hs6,
     evidence_text: product.name, note: "参考 HS6 · 待报关行/IOR 核定" } : null;
+}
+
+export function suggestLocalHs6(input: Documents) {
+  if (extractHsCodes(input).some(code => code.hs6)) return null;
+  return localReference(describe(currentDocuments(input)).product);
 }
 
 export function reviewCommodity(input: Documents, us: boolean) {
   const documents = currentDocuments(input);
   const codes = extractHsCodes(documents);
-  const clarity = assessCommodityClarity(documents);
+  const { clarity, product } = describe(documents);
   const valid = codes.filter(code => code.hs6);
-  const reference = suggestLocalHs6(documents, codes, clarity);
+  const reference = valid.length ? null : localReference(product);
   const assessment: Assessment = {
     source: valid.length ? "explicit" : reference?.source ?? "missing",
     codes, declaration_elements: clarity.required_elements,
@@ -198,7 +262,7 @@ export function reviewCommodity(input: Documents, us: boolean) {
     code: "hs_code_review", message: [...new Set(issues.map(code => code.issue)), assessment.cross_border_note].join("").trim(),
     evidence_text: (issues[0] ?? codes.find(code => code.digits.length > 6))?.evidence_text ?? null,
   });
-  const name = clarity.status === "vague" ? clarity.matched_term : reference?.evidence_text ?? productIn(documents.join("\n"))?.name;
+  const name = clarity.status === "vague" ? clarity.matched_term : product?.name;
   return { commodity_clarity: clarity, hs_assessment: assessment, hs6_candidates: candidates, warnings,
     commodity: name ? { value: name, evidence_text: name } : null };
 }

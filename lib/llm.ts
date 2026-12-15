@@ -15,7 +15,7 @@ import {
 } from "@/lib/rules/inquiry-check";
 import { draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
 import { checkRisk } from "@/lib/rules/risk-check";
-import { extractHsCodes, mainHs6 } from "@/lib/rules/hs-commodity";
+import { extractHsCodes, isComputerProduct, mainHs6 } from "@/lib/rules/hs-commodity";
 import { simulatorIntent } from "@/lib/simulator-intent";
 
 export const isLlmConfigured = () => Boolean(process.env.OPENAI_API_KEY?.trim());
@@ -525,7 +525,8 @@ export async function analyzeInquiry(
   const hs = parsedDetails.hs_reference;
   if (hs && analysis.hs_assessment?.source === "missing" && analysis.commodity_clarity?.status === "specific"
     && analysis.commodity && text.includes(analysis.commodity.evidence_text)) {
-    const codes = [...new Set(hs.hs6.filter(code => mainHs6.test(code)))].slice(0, 3);
+    const codes = [...new Set(hs.hs6.filter(code => mainHs6.test(code)
+      && (code !== "847130" || isComputerProduct(text))))].slice(0, 3);
     if (codes.length) {
       analysis.hs6_candidates = { value: codes, evidence_text: analysis.commodity.evidence_text };
       analysis.hs_assessment.source = "ai_reference";
@@ -540,6 +541,12 @@ export async function analyzeInquiry(
   const hasSourceCargo = Boolean(analysis.pieces || analysis.gross_weight || analysis.volume || analysis.dimensions
     || analysis.dimension_groups?.length || analysis.container || hasCargoQuantity([input.subject, text].filter(Boolean).join("\n"), true));
   const allowedCargo = allowedCargoNumbers(text, analysis);
+  const originalCodes = new Set(analysis.hs_assessment?.codes.map(code => code.digits));
+  const referenceCodes = analysis.hs_assessment?.source === "explicit" ? [] : analysis.hs6_candidates?.value ?? [];
+  const originalText = text.normalize("NFKC");
+  const internalOnly = referenceCodes.map(code =>
+    new RegExp("(?<!\\d)" + code.slice(0, 4) + "[.\\s]?" + code.slice(4) + "(?!\\d)"))
+    .filter(pattern => !pattern.test(originalText));
   const acceptedDraft = (field: "draft_en" | "draft_zh", question: string | undefined, condition: string) => {
     if (result.discardedFields.includes(field)) return { reason: "AI 草稿可能泄露内部信息。" };
     const parsed = draftText.safeParse(raw[field]);
@@ -549,9 +556,8 @@ export async function analyzeInquiry(
     const safetyIssue = customerSafetyIssue(cleaned, text, inquiryForbiddenTerms);
     if (safetyIssue) return { reason: safetyIssue };
     const normalized = cleaned.normalize("NFKC");
-    const unverifiedCode = extractHsCodes(normalized).some(code =>
-      (code.digits.length > 6 || analysis.commodity_clarity?.status === "vague")
-      && !analysis.hs_assessment?.codes.some(original => original.digits === code.digits));
+    const unverifiedCode = extractHsCodes(normalized).some(code => !originalCodes.has(code.digits))
+      || internalOnly.some(pattern => pattern.test(normalized));
     const claim = /走私|违法|罚款|罚金|保证清关|包清关|(?:最终|确定|已自动)(?:归类|税号)|税率.{0,20}%|\b(?:smuggl\w*|illegal|penalt(?:y|ies)|fines?|guarantee\w* (?:customs )?clearance|final (?:classification|HS code))\b|(?:duty|tariff|tax).{0,20}%/i;
     if (unverifiedCode || claim.test(normalized)) {
       return { reason: "AI 草稿包含未经核定的归类、税费或合规结论。" };

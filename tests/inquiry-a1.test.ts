@@ -147,7 +147,7 @@ test("model drafts retain reproducible IST and DEL calculations and mirror custo
 test("LLM-first retains both drafts for packing and transport warnings and allows reasoning and date proposals", async t => {
   const cases = [
     [
-      istPacking,
+      istPacking + "\nHS 8504",
       "packing_mismatch",
       "The difference is 5 pallets, or 44%. The first two lines total 10 pallets and 15.83 cbm. I suggest checking December 10 as a possible option and allowing 3-5 days for booking.",
       "相差 5 托，约 44%。前两行合计 10 托、15.83 cbm。建议提前 3-5 天准备订舱，预留 2-3 个工作日，可参考 HS 8504 并核实归类。",
@@ -159,7 +159,7 @@ test("LLM-first retains both drafts for packing and transport warnings and allow
       "请确认这批 20 箱、总毛重 150 kg（平均每箱 7.5 kg）货物走空运还是海运。建议预留 2-3 个工作日准备。",
     ],
     [
-      "Please quote ocean freight from Shanghai to Los Angeles. Total: 1 carton, 20 kg, 20 CBM.",
+      "Please quote ocean freight from Shanghai to Los Angeles. Total: 1 carton, 20 kg, 20 CBM. HS 8504.",
       "packing_confirmation",
       "Please double-check the packing totals of 1 carton, 20 kg, and 20 cbm (about 3340 kg if estimated at 1:167). Allow 3-5 days for confirmation.",
       "请复核 1 箱、20 kg 却有 20 cbm 的货况数据（按 1:167 折算约 3340 kg），建议参考 HS 8504 并预留 2-3 个工作日。",
@@ -376,7 +376,7 @@ test("draft guard admits evidenced invoice value and equivalent dates while reje
 test("mock DeepSeek preserves bilingual drafts with grounded conversions, invoice value and cut-off dates", async (t) => {
   const cases = [
     {
-      text: almatyInquiry,
+      text: almatyInquiry + "\nHS code 9400.11",
       en: "We noted invoice 9400241137 and cargo value USD 5,302.84. For the two Wuxi pickups, can you confirm whether one truck can consolidate both? Total gross: 637 kg and declared volume: 1.1 cbm. The first package is 43 × 43 × 27 cm. The dimensions give 1.094 cbm, or about 183 kg volumetric at 1:167. Please verify HS code 9400.11.",
       zh: "已记录发票 9400241137、申报货值 5,302.84 美元、整票毛重 637 kg 和申报体积 1.1 cbm。无锡两点提货能否一车集拼？首件尺寸为 43 × 43 × 27 cm。复算体积为 1.094 cbm，按 ÷6000 计算的泡重约 183 kg。",
       container: null,
