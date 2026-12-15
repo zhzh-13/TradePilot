@@ -101,6 +101,14 @@ export function addOrder(order: DemoOrder) {
   return saved;
 }
 
+export function resetAirDemo(order: DemoOrder) {
+  if (order.id !== "AIR-01" || !order.air?.demo) throw new RangeError("仅可重置空运演示单。");
+  const saved = DemoOrderSchema.parse(order);
+  const assets = decode(snapshot());
+  write({ ...assets, orders: [...assets.orders.filter(({ id }) => id !== saved.id), saved],
+    knowledgeCards: assets.knowledgeCards.filter(({ id }) => id !== "review-AIR-01") });
+}
+
 export function resetDemoState() {
   window.localStorage.removeItem(storageKey);
   window.dispatchEvent(new Event(changeEvent));

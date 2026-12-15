@@ -894,6 +894,9 @@ export function analyzeLocally(input: InquiryInput): InquiryAnalysis {
     ([, name]) => name.replace(/^(?:consign?ment[ \t]+)?\d[\d,]*[ \t]*[×x*][ \t]*/i, "")
       .replace(/[ \t]+HS(?:[ \t]+code)?[ \t]*[:：].*$/i, "")
       .replace(/\s*\((?:[^)]*(?:non[- ]?(?:hazardous|dangerous)|stackable)[^)]*)\)\s*$/i, "").trim(),
+  ) ?? fromMatch(
+    packingSource.match(/\bwe\s+(?:have|are\s+shipping)\s+[\d,]+\s+(?:cartons?|boxes|crates?)\s+of\s+([a-z][a-z0-9 /&()'-]{1,99})(?=,\s*[\d,.]+\s*(?:kgs?|lbs?)\b)/i),
+    ([, name]) => name.trim(),
   );
   const explicitHs = packingSource.match(/\bHS(?:\s*(?:6|code))?\s*[:#]?\s*(\d{6})(?:\.\d{2,4})?\b/i);
   const hs6_candidates = explicitHs ? evidence([explicitHs[1]], explicitHs[0])

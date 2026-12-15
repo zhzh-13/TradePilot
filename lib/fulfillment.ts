@@ -1,4 +1,5 @@
 import { DemoOrderSchema, type DemoOrder, type InquiryAnalysis, type KnowledgeCard, type MilestonePart, type RouteProduct } from "../shared/schema";
+import { createAirSnapshot } from "./air-fulfillment";
 import { buildOceanDemoOrder } from "./rules/ocean-milestones";
 
 export function sceneTags(mode?: string, pol?: string, pod?: string, hs?: string) {
@@ -37,10 +38,11 @@ export function confirmOrderNode(order: DemoOrder, key: string, actual: string, 
   return { ...order, nodes: order.nodes.map((entry) => entry === node ? updated : entry) };
 }
 
-export function createOrder(id: string, inquiryId: string, product: RouteProduct, analysis: InquiryAnalysis, confirmedAt: string): DemoOrder {
-  return {
+export function createOrder(id: string, inquiryId: string, product: RouteProduct, analysis: InquiryAnalysis, confirmedAt: string, inquiryText = ""): DemoOrder {
+  const order: DemoOrder = {
     ...buildOceanDemoOrder(product, { orderId: id, confirmedAt }), inquiry_id: inquiryId,
     review_tags: sceneTags(product.transport_mode, product.pol, product.pod,
       analysis.hs6_candidates?.value.length === 1 ? analysis.hs6_candidates.value[0] : undefined),
   };
+  return product.transport_mode === "air" ? { ...order, air: createAirSnapshot(order, analysis, inquiryText) } : order;
 }

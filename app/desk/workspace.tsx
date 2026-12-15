@@ -470,7 +470,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     if (!matching) { setOrderError("该方案已失效，请重新查找航线后再确认。"); return; }
     try {
       if (!listOrders().some((item) => item.inquiry_id === inquiryId)) {
-        addOrder(createOrder(`TP-${crypto.randomUUID().slice(0, 8).toUpperCase()}`, inquiryId, selected, analysis, new Date().toISOString()));
+        addOrder(createOrder(`TP-${crypto.randomUUID().slice(0, 8).toUpperCase()}`, inquiryId, selected, analysis, new Date().toISOString(), text));
       }
       setSelected(null);
     } catch (error) {
