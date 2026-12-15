@@ -13,7 +13,7 @@ const quantity = z.number().positive();
 const usd = z.number().nonnegative();
 
 const complianceEntry = z.object({
-  id: z.string().regex(/^(?:US-\d{2}|CN-(?:L)?\d{2})$/),
+  id: z.string().regex(/^(?:US-C?\d{2}|CN-(?:L)?\d{2})$/),
   title: text, agency: text, jurisdiction: z.enum(["US", "CN"]), citation: text, summary: text,
   review_status: z.enum(["approved_public", "needs_source_doc", "investigation_lead"]),
   as_of_date: date, official_sources: z.array(z.object({ label: text, url: z.url({ protocol: /^https$/ }) })).min(1),
@@ -23,14 +23,17 @@ const complianceEntry = z.object({
   internal_record: text.optional(),
 });
 export const ComplianceKnowledgeSchema = z.object({
-  as_of_date: date, policies: z.array(complianceEntry).length(10), laws: z.array(complianceEntry).length(3),
-  cases: z.array(complianceEntry).length(10),
+  as_of_date: date, policies: z.array(complianceEntry).min(10), laws: z.array(complianceEntry).length(3),
+  cases: z.array(complianceEntry).min(10),
   rules: z.array(z.object({
     id: z.string().regex(/^TP-R\d{2}$/), version: z.enum(["kb_v1", "ext_v1"]), owner: text,
     restricted: text, condition: text, exceptions: text, next_step: text,
     question: z.object({ en: text, zh: text }), source_refs: z.array(text),
-  })).length(12),
-}).refine((kb) => new Set([...kb.policies, ...kb.laws, ...kb.cases, ...kb.rules].map(entry => entry.id)).size === 35, "合规条目 ID 必须唯一");
+  })).min(12),
+}).refine(kb => {
+  const ids = [...kb.policies, ...kb.laws, ...kb.cases, ...kb.rules].map(entry => entry.id);
+  return new Set(ids).size === ids.length;
+}, "合规条目 ID 必须唯一");
 
 export const TransportModeSchema = z.enum(["ocean", "air"]);
 export type TransportMode = z.infer<typeof TransportModeSchema>;
@@ -105,13 +108,34 @@ const inquiryFields = z.object({
   additional_requirements: evidence(text),
 });
 
+const shipmentTotals = z.object({
+  pieces: count.optional(), gross_weight_kg: quantity.optional(), volume_cbm: quantity.optional(), evidence_text: text,
+});
+export const CargoItemSchema = z.object({
+  line_id: text, item_key: text.optional(), raw_name: text, specs: text.optional(), quantity: quantity.optional(), unit: text.optional(),
+  origin: text.nullish(), category: text, subcategory: text, classification_source: z.enum(["local", "ai"]),
+  transport_tags: z.array(text).optional(), risk_status: z.enum(["pending", "evidence_review", "verified"]),
+  evidence: z.object({ source: text, page: count.optional(), quote: text }),
+});
+
 export const InquiryWarningCodeSchema = z.enum([
   "vague_commodity", "hs_code_review",
+  "pickup_transfer", "destination_conflict", "importer_address",
   "ambiguous_date", "imperial_units", "fcc", "air_chargeable_weight", "battery_magnetism", "isf",
   "transport_conflict", "origin_options", "destination_area", "packing_confirmation", "packing_mismatch", "past_schedule", "stackability_conflict",
 ]);
 export const InquiryAnalysisSchema = inquiryFields.extend({
   ...InquiryDetailsSchema.shape,
+  requested_carriers: z.array(z.object({ code: text, evidence_text: text, status: z.literal("requested") })).optional(),
+  alternate_pols: z.array(evidence(airportCode).unwrap()).optional(),
+  pickup_options: z.array(z.object({ kind: z.enum(["dedicated", "standard"]), label: text, evidence_text: text })).optional(),
+  routing_options: z.array(evidence(z.enum(["direct", "indirect", "flight_schedules"])).unwrap()).optional(),
+  packages: z.array(dimensions.extend({ package_no: text.optional(), gross_weight_kg: quantity.optional(),
+    volume_cbm: quantity, reference_note: text.optional(), evidence_text: text })).optional(),
+  cargo_items: z.array(CargoItemSchema).optional(),
+  weight_reconciliation: z.object({
+    mail: shipmentTotals.optional(), rows: shipmentTotals, attachment: shipmentTotals.optional(), conflict: z.boolean(),
+  }).optional(),
   hs_assessment: z.object({
     source: z.enum(["explicit", "local_reference", "ai_reference", "missing"]),
     codes: z.array(z.object({

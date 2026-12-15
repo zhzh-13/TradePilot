@@ -8,7 +8,7 @@ export function deskStrategies(analysis: InquiryAnalysis, email: string, externa
   const origin = analysis.pol?.value;
   const pod = analysis.pod?.value;
   if (!mode || !origin || !pod || (mode === "ocean" && !analysis.container)
-    || analysis.warnings.some(({ code }) => code === "transport_conflict" || code === "origin_options")) return [];
+    || analysis.warnings.some(({ code }) => code === "transport_conflict" || code === "origin_options" || code === "destination_conflict")) return [];
 
   const ready = analysis.cargo_ready_date?.value;
   const declaredCutoff = email.match(/\b(?:latest|target)\s+(?:CY\s+)?cut[- ]?off(?:\s+date)?\s*[:：]?\s*(\d{4}-\d{2}-\d{2})\b/i)?.[1];

@@ -22,6 +22,16 @@ type DeskSession = {
 };
 const key = "tradepilot.desk.session.v1";
 
+export function restoreDeskAttachments(texts: string[] = [], results: AttachmentResult[] = []) {
+  return texts.flatMap((text, index) => {
+    if (!text.trim()) return [];
+    const result = results[index];
+    const name = result?.name ?? "附件 " + (index + 1);
+    return [{ id: "saved-" + index, file: new File([text], name, { type: "text/plain" }),
+      complianceText: text, result, manualText: "", restored: true }];
+  });
+}
+
 export function readDeskSession(): DeskSession | null {
   try {
     const value = window.sessionStorage.getItem(key);

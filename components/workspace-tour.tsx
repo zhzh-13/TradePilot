@@ -10,7 +10,6 @@ import { SpotlightTour, type TourStep } from "@/components/spotlight-tour";
 type TourRoute = "desk" | "simulator" | "hub" | "timeline";
 type Tour = { title: string; steps: TourStep[] };
 
-const skipAllKey = "tradepilot.tour.skip_all";
 const tours: Record<TourRoute, Tour> = {
   desk: {
     title: "询盘工作台",
@@ -32,7 +31,7 @@ const tours: Record<TourRoute, Tour> = {
     ],
   },
   hub: {
-    title: "知识与外部资源库",
+    title: "资源库",
     steps: [
       { title: "航线筛选与对比", body: "在航线资源视图按运输方式或关键词筛选，再对比时效和指导价。", target: "hub-compare", fallback: "hub-views" },
       { title: "录入外部航线", body: "点击这里打开录入表单，粘贴同行报价后让 AI 填表，再人工核对。", target: "hub-route-entry" },
@@ -51,40 +50,23 @@ const tours: Record<TourRoute, Tour> = {
   },
 };
 
-function readFlag(key: string) {
-  try { return window.localStorage.getItem(key) === "1"; } catch { return false; }
-}
-
-function writeFlag(key: string) {
-  try { window.localStorage.setItem(key, "1"); } catch {}
-}
-
 export function WorkspaceTour() {
-  const route = usePathname().split("/")[1] as TourRoute;
+  const pathname = usePathname();
+  const route = pathname.split("/")[1] as TourRoute;
   const tour = tours[route];
-  const seenKey = `tradepilot.tour.${route}.seen`;
   const [open, setOpen] = useState(false);
-  const [ready, setReady] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    setReady(true);
-    setOpen(Boolean(tour && !readFlag(skipAllKey) && !readFlag(seenKey)));
-  }, [route, seenKey, tour]);
+  useEffect(() => setOpen(false), [pathname]);
 
-  if (!tour || !ready) return null;
+  if (!tour) return null;
   const close = () => setOpen(false);
-  function finish() {
-    writeFlag(seenKey);
-    close();
-  }
 
   return <div className="workspace-tour">
     <Button ref={triggerRef} variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <CircleHelp size={15} aria-hidden="true" />使用指引 <MascotBadge pose="wave" />
     </Button>
     {open && <SpotlightTour key={route} title={`使用指引 · ${tour.title}`} steps={tour.steps} returnFocus={triggerRef}
-      onClose={close} onFinish={finish} finishLabel="我已了解（下次不再自动弹出）"
-      onSkip={() => { writeFlag(skipAllKey); finish(); }} />}
+      onClose={close} finishLabel="我已了解" />}
   </div>;
 }

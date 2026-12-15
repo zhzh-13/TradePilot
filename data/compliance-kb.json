@@ -312,6 +312,75 @@
       ],
       "as_of_date": "2026-12-13",
       "review_status": "approved_public"
+    },
+    {
+      "id": "US-11",
+      "title": "对华挤压铝型材双反命令延续与范围附件",
+      "agency": "美国商务部",
+      "jurisdiction": "US",
+      "citation": "87 FR 66128–66130 · 2022-23810 · A-570-967 / C-570-968",
+      "summary": "核对挤压工艺及 6 系合金成分（镁 0.1%–2.0%、硅 0.1%–3.0%）。切长或加工不当然排除，须对照成品套件条件，单加紧固件不足以构成套件。",
+      "official_sources": [
+        {
+          "label": "延续公告及范围附件",
+          "url": "https://www.govinfo.gov/content/pkg/FR-2022-11-02/html/2022-23810.htm"
+        },
+        {
+          "label": "商务部案件页面",
+          "url": "https://beta.trade.gov/adcvd?adcvdcase=A-570-967"
+        },
+        {
+          "label": "19 CFR §351.225 范围程序",
+          "url": "https://www.law.cornell.edu/cfr/text/19/351.225"
+        }
+      ],
+      "published_on": "2022-11-02",
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "US-12",
+      "title": "射频设备授权与 FCC ID 查询",
+      "agency": "美国联邦通信委员会",
+      "jurisdiction": "US",
+      "citation": "47 CFR §15.201",
+      "summary": "先区分射频与红外，核对型号、适用例外及设备授权路径。",
+      "official_sources": [
+        {
+          "label": "47 CFR §15.201",
+          "url": "https://www.law.cornell.edu/cfr/text/47/15.201"
+        },
+        {
+          "label": "FCC ID 查询",
+          "url": "https://www.fcc.gov/oet/ea/fccid"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
+    },
+    {
+      "id": "US-13",
+      "title": "航空包件磁场限制与锂电池运输指引",
+      "agency": "PHMSA / IATA",
+      "jurisdiction": "US",
+      "citation": "49 CFR §173.21(d) · UN 38.3 · IATA",
+      "summary": "以最终包装状态评估磁场，按实际电池类型和包装核实运输文件及航司接收条件。",
+      "official_sources": [
+        {
+          "label": "PHMSA 磁场限制",
+          "url": "https://www.phmsa.dot.gov/international-program/forbidden-materials"
+        },
+        {
+          "label": "PHMSA 测试摘要",
+          "url": "https://www.phmsa.dot.gov/training/hazmat/new-un-requirement-test-summaries"
+        },
+        {
+          "label": "IATA 锂电航空运输指引",
+          "url": "https://www.iata.org/contentassets/05e6d8742b0047259bf3a700bc9d42b9/lithium-battery-guidance-document.pdf"
+        }
+      ],
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
     }
   ],
   "laws": [
@@ -580,6 +649,23 @@
       ],
       "as_of_date": "2026-12-13",
       "review_status": "approved_public"
+    },
+    {
+      "id": "US-C01",
+      "title": "挤压铝墙面支撑件范围裁定",
+      "agency": "美国商务部",
+      "jurisdiction": "US",
+      "citation": "91 FR 25856 · 2026-09319",
+      "summary": "2026-03-24 裁定 HTM MBS LLC 特定 6 系挤压铝 wall standoffs 及部件经机加工、攻丝和阳极氧化后仍在命令范围内。商品与本票不同，仅说明加工后仍须对照范围。",
+      "official_sources": [
+        {
+          "label": "91 FR 25856 范围裁定公告",
+          "url": "https://www.govinfo.gov/content/pkg/FR-2026-05-12/html/2026-09319.htm"
+        }
+      ],
+      "published_on": "2026-05-12",
+      "as_of_date": "2026-12-13",
+      "review_status": "approved_public"
     }
   ],
   "rules": [
@@ -788,6 +874,56 @@
         "CN-L03",
         "CN-07",
         "CN-10"
+      ]
+    },
+    {
+      "id": "TP-R13",
+      "version": "ext_v1",
+      "owner": "生产商 / 美国进口方",
+      "condition": "美国进口挤压铝型材",
+      "exceptions": "原产地不明先追问，非中国原产不套用对华命令",
+      "restricted": "进口税费",
+      "next_step": "请确认原产地并提供合金证明和截面图。",
+      "question": {
+        "zh": "请确认原产地并提供合金证明和截面图。",
+        "en": "Please confirm origin and supply the alloy certificate and section drawing."
+      },
+      "source_refs": [
+        "US-11",
+        "US-C01"
+      ]
+    },
+    {
+      "id": "TP-R14",
+      "version": "ext_v1",
+      "owner": "供应商 / 托运人",
+      "condition": "空运电机",
+      "exceptions": "明确无磁",
+      "restricted": "最终收运",
+      "next_step": "请确认永磁体和最终包装。",
+      "question": {
+        "zh": "请确认永磁体和最终包装。",
+        "en": "Please confirm permanent magnets and final packaging."
+      },
+      "source_refs": [
+        "US-13"
+      ]
+    },
+    {
+      "id": "TP-R15",
+      "version": "ext_v1",
+      "owner": "供应商 / 美国进口方",
+      "condition": "无线遥控器",
+      "exceptions": "明确无电池或仅红外时分别撤回",
+      "restricted": "收运和射频授权",
+      "next_step": "请确认供电方式和射频或红外功能。",
+      "question": {
+        "zh": "请确认供电方式和射频或红外功能。",
+        "en": "Please confirm power supply and RF or infrared technology."
+      },
+      "source_refs": [
+        "US-12",
+        "US-13"
       ]
     }
   ]

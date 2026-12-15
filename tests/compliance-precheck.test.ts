@@ -147,9 +147,9 @@ test("N01 · repeat evidence fingerprint and new ticket isolation", () => {
   assert.notEqual(findingFingerprint("one", original), findingFingerprint("one", { ...original, evidence: [] }));
 });
 test("N02 · only public sources and no administrative amounts in projection", () => {
-  assert.equal(ComplianceKnowledgeSchema.parse(raw).rules.length, 12);
-  assert.equal(publicCompliance.filter(item => item.kind === "policy").length, 13);
-  assert.equal(publicCompliance.filter(item => item.kind === "case").length, 6);
+  assert.equal(ComplianceKnowledgeSchema.parse(raw).rules.length, 15);
+  assert.equal(publicCompliance.filter(item => item.kind === "policy").length, 16);
+  assert.equal(publicCompliance.filter(item => item.kind === "case").length, 7);
   assert.doesNotMatch(JSON.stringify(publicCompliance), /CN-01|CN-06|CN-08|CN-09|internal_record|60,000/);
   assert.ok(publicCompliance.every(entry => entry.official_sources.every(source => source.url.startsWith("https://"))));
 });

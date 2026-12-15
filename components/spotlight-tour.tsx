@@ -41,9 +41,9 @@ function placeCard(rect: TourRect, width: number, height: number): Position | nu
   return null;
 }
 
-export function SpotlightTour({ title, steps, returnFocus, onClose, onFinish = onClose, onSkip, finishLabel = "完成" }: {
+export function SpotlightTour({ title, steps, returnFocus, onClose, onFinish = onClose, finishLabel = "完成" }: {
   title: string; steps: TourStep[]; returnFocus: RefObject<HTMLElement | null>;
-  onClose: () => void; onFinish?: () => void; onSkip?: () => void; finishLabel?: string;
+  onClose: () => void; onFinish?: () => void; finishLabel?: string;
 }) {
   const [step, setStep] = useState(0);
   const [layout, setLayout] = useState<{ step: TourStep; spotlight: { rect: TourRect; position: Position } | null } | null>(null);
@@ -136,7 +136,6 @@ export function SpotlightTour({ title, steps, returnFocus, onClose, onFinish = o
             onClick={step < steps.length - 1 ? () => setStep(step + 1) : onFinish}>
             {step < steps.length - 1 ? "下一步" : finishLabel}
           </Button>
-          {onSkip && <Button variant="ghost" size="sm" className="tour-skip" onClick={onSkip}>全站跳过全部引导</Button>}
         </div>
       </div>
     </div>, document.body);

@@ -1,4 +1,5 @@
 import type { InquiryAnalysis } from "../../shared/schema";
+import { cargoRows } from "./shipment-detail";
 
 type Assessment = NonNullable<InquiryAnalysis["hs_assessment"]>;
 type Clarity = NonNullable<InquiryAnalysis["commodity_clarity"]>;
@@ -12,7 +13,7 @@ export function usDestination(mail: string, destinations?: string[]) {
   return /(?:\b(?:to|POD|destination|DDP|DAP)\b|→|->|目的(?:港|地|国)|至|到)[ \t:：]*(?:[^.;\n]{0,45},\s*)?(?:\b(?:US|USA|United States|Los Angeles|New York|Savannah|Chicago|Seattle|Houston)\b|U\.S\.|美国|洛杉矶|纽约)|美国进口|赴美/i.test(mail);
 }
 
-const poLabel = /\bP\.?O\.?(?:[ \t]*(?:no\.?|number))?[ \t:#：]+([A-Z0-9]+(?:[-_/][A-Z0-9]+)*)\b/i;
+const poLabel = /\b(?:P\.?O\.?(?:[ \t]*(?:no\.?|number))?|packing[ \t]+list[ \t]+(?:ref(?:erence)?|no|number)\.?)[ \t:#：]+([A-Z0-9]+(?:[-_/][A-Z0-9]+)*)\b/i;
 
 export function orderNumber(text: string) {
   return text.match(poLabel)?.[1].toUpperCase() ?? null;
@@ -21,8 +22,11 @@ export function orderNumber(text: string) {
 export const attachmentHeading = /^[ \t]*---[ \t]*(?:attachment|附件)[:：]([^\r\n]*?)---[ \t]*(?=\r?$)/gim;
 
 function currentDocuments(input: Documents) {
-  const [mail = "", ...attachments] = typeof input === "string"
+  const [body = "", ...attachments] = typeof input === "string"
     ? input.split(attachmentHeading).filter((_, index) => index % 2 === 0) : input;
+  const page = body.search(/^\[附件[:：] [^\r\n]* · 第 1 页/m);
+  const mail = page > 0 ? body.slice(0, page) : body;
+  if (page > 0) attachments.unshift(body.slice(page));
   const po = orderNumber(mail) ?? (!mail.trim() ? attachments.map(orderNumber).find(Boolean) ?? null : null);
   return [mail, ...attachments.filter(text => orderNumber(text) === po)];
 }
@@ -189,7 +193,7 @@ const references: [RegExp, string][] = [
   [/\b(?:100% |pure )?cotton yarn\b|纯棉纱线/i, "520511"],
   [/\bfloor lamps?\b|落地灯/i, "940521"],
   [/\blamp ?shades?\b|灯罩/i, "940599"],
-  [/\b(?:electrical |power )?(?:plugs?|sockets?)\b|插头|插座/i, "853669"],
+  [/\b(?:electrical |power )?(?:plugs?|sockets?(?![ \t]+head\b))\b|插头|插座/i, "853669"],
   [/\bstainless steel (?:vacuum |insulated )*(?:flasks?|tumblers?|mugs?)\b|不锈钢保温杯/i, "961700"],
   [/\bprinted circuit boards?\b|印刷电路板/i, "853400"],
   [/\bsmartphones?\b|智能手机/i, "851713"],
@@ -334,22 +338,32 @@ export function scopedEvidence(input: Documents) {
   const [mail, ...attachments] = documents;
   const { rows } = itemsIn(mail);
   const packing = attachments.map(itemsIn);
-  const wholeOrder = !hasDescription(mail) && !declaredName.test(mail)
-    && rows.every(row => !row.sku && row.line === undefined);
-  if (wholeOrder) {
+  const unmarked = rows.every(row => !row.sku && row.line === undefined);
+  const wholeOrder = unmarked && !hasDescription(mail) && !declaredName.test(mail);
+  const breakdown = unmarked && Boolean(vagueCategory(mail))
+    && attachments.some(text => /goods description|packing list (?:ref|no)|商品明细/i.test(text)
+      && cargoRows([{ name: "附件", text }]).length > 0);
+  if (wholeOrder || breakdown) {
     const items = packing.flatMap(doc => doc.rows.map(row => ({ row, linked: [] as Item[] })));
-    return { items, texts: documents };
+    return { items, texts: documents, attachments: attachments.map(source => ({ source, text: source })) };
   }
   const items = rows.map(row => ({ row, linked: packing.flatMap(doc => matchingRows(row, doc.rows, rows.length === 1)) }));
   const selected = new Set(items.flatMap(item => item.linked));
   const texts = [mail];
-  for (const doc of packing) {
+  const scopedAttachments = [];
+  for (const [index, doc] of packing.entries()) {
     const matches = doc.rows.filter(row => selected.has(row));
-    texts.push(...matches.map(row => row.text));
     const totalsOnly = !doc.rows.length && rows.length === 1 && !rows[0].sku && rows[0].line === undefined;
-    if (totalsOnly || matches.length && matches.length === doc.rows.length) texts.push(...doc.totals);
+    const chunks = matches.map(row => row.text);
+    if (totalsOnly || matches.length && matches.length === doc.rows.length) chunks.push(...doc.totals);
+    if (!chunks.length) continue;
+    texts.push(...chunks);
+    const source = attachments[index];
+    const selectedLines = new Set(chunks.flatMap(chunk => chunk.split(/\r?\n/).map(line => line.trim())));
+    const text = source.split(/\r?\n/).filter(line => /^\[附件[:：]/.test(line) || selectedLines.has(line.trim())).join("\n");
+    scopedAttachments.push({ source, text });
   }
-  return { items, texts };
+  return { items, texts, attachments: scopedAttachments };
 }
 
 type Description = { clarity: Clarity; product: ReturnType<typeof productIn> };
