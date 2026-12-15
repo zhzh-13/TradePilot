@@ -478,6 +478,91 @@ test("original codes may be repeated but another six-digit code is not authorize
 const cabinet = "Flat-packed kitchen cabinet sets for permanent wall installation. MDF panels and solid oak doors.";
 const order = (line: string, rows: string) => "PO TP-1213. " + line + ": Furniture parts\n--- Attachment: 02_PL.txt ---\nPO TP-1213. " + rows;
 
+test("packing line prefixes across languages isolate other rows and link equivalent line numbers", () => {
+  for (const first of [
+    "Item No. 1", "Line No. 1", "Line Item No. 1", "Line 1", "Line #1", "Line No 1", "Line Number 1",
+    "Line Item 1", "Line Item #1", "Item 1", "Item #1", "Item No 1", "Item Number 1",
+    "Row 1", "Row #1", "Row No. 1", "Row Number 1", "第 1 行", "第 1 项", "第 1 条", "行号 1", "项号：1", "序号：1",
+    "Line No.:#1", "Item No.1", "Item. 1", "ROW NUMBER: 1", "序号1",
+  ]) {
+    const other = first.replace("1", "2") + ": " + cabinet + " HS 940340";
+    const input = order(first, other);
+    const result = local(input);
+    assert.equal(result.commodity_clarity?.status, "vague", first);
+    assert.equal(result.hs6_candidates, null, first);
+    assert.deepEqual(extractHsCodes(input), [], first);
+    assert.doesNotMatch(buildPrecheck({ text: input }).modelEvidence, /cabinet|940340/i, first);
+
+    const linked = local(order(first, "Line No. 1: " + cabinet + "\n" + other.replace("940340", "851762")));
+    assert.equal(linked.commodity_clarity?.status, "clarified_by_attachment", first);
+    assert.deepEqual(linked.hs6_candidates?.value, ["940340"], first);
+  }
+});
+
+test("Item No. and Item # retain full alphanumeric and segmented SKUs", () => {
+  for (const [first, other] of [
+    ["FP-01", "CAB-02"], ["10-A", "10-B"], ["10A", "10B"], ["10.1", "10.2"], ["10/1", "10/2"], ["10_1", "10_2"],
+  ]) {
+    for (const prefix of ["Item No. ", "Item #"]) {
+      const input = order(prefix + first, prefix + other + ": " + cabinet + " HS 940340");
+      assert.equal(local(input).commodity_clarity?.status, "vague", input);
+      assert.deepEqual(extractHsCodes(input), [], input);
+      assert.doesNotMatch(buildPrecheck({ text: input }).modelEvidence, /cabinet|940340/i, input);
+      const matching = local(order(prefix + first, "SKU: " + first + ": " + cabinet + " HS 940340"));
+      assert.equal(matching.commodity_clarity?.status, "clarified_by_attachment", first);
+      assert.deepEqual(matching.hs6_candidates?.value, ["940340"], first);
+    }
+  }
+});
+
+test("document numbers stay outside the packing line namespace", () => {
+  for (const reference of ["Order No. 961700", "Invoice No. 202601", "Suite #200", "UN No. 3481", "B.L. No. 5566", "Ref. No. 8899"]) {
+    const input = attached(packing).replace("Commodity:", reference + ". Commodity:");
+    assert.equal(local(input).commodity_clarity?.status, "clarified_by_attachment", reference);
+  }
+  for (const first of ["No. 1", "#1"]) {
+    assert.deepEqual(local(order(first, "Item No. 1: " + cabinet)).hs6_candidates?.value, ["940340"]);
+  }
+});
+
+const singlePacking = (name: string, row: string) =>
+  "PO TP-1213. Commodity: " + name + ".\n--- Attachment: PL.txt ---\nPO TP-1213. " + row;
+
+test("shared HS6 never transfers another product's packing quantities in either direction", () => {
+  for (const [requested, sku, listed, amounts] of [
+    ["Wi-Fi routers", "SW-01", "network switches", "76 cartons, 810 kg"],
+    ["laptops", "TB-01", "tablet computers", "30 cartons, 200 kg"],
+    ["laptops", "IP-01", "iPads", "30 cartons, 200 kg"],
+    ["LED lights", "FL-01", "explosion-proof floodlights", "20 cartons, 150 kg"],
+    ["electrical plugs", "SK-01", "electrical sockets", "40 cartons, 300 kg"],
+    ["ceramic coffee mugs", "PT-01", "ceramic coffee pots", "10 cartons, 120 kg"],
+  ]) {
+    const marker = "Line 1 SKU " + sku + ": ";
+    for (const input of [singlePacking(requested, marker + listed + ", " + amounts),
+      singlePacking(marker + requested, listed + ", " + amounts)]) {
+      const result = local(input);
+      assert.equal(result.pieces, null, input);
+      assert.equal(result.gross_weight, null, input);
+      assert.ok(!buildPrecheck({ text: input }).modelEvidence.includes(amounts), input);
+    }
+  }
+});
+
+test("the same product retains packing quantities across plurals, capitalization and hyphens", () => {
+  for (const [name, listed] of [
+    ["Wi-Fi router", "Wi-Fi routers"], ["Li-ion battery", "Li-ion batteries"], ["Cordless drill", "Cordless drills"],
+    ["Wi Fi routers", "WI-FI ROUTER"], ["ceramic coffee mug", "Ceramic-coffee  mugs"],
+  ]) {
+    const marker = "Line 1 SKU WRT-A: ";
+    for (const input of [singlePacking(name, marker + listed + ", 120 cartons, 600 kg"),
+      singlePacking(marker + listed, name + ", 120 cartons, 600 kg")]) {
+      const result = local(input);
+      assert.equal(result.pieces?.value, 120, input);
+      assert.deepEqual(result.gross_weight?.value, { amount: 600, unit: "kg" }, input);
+    }
+  }
+});
+
 test("item identifiers retain internal dots and slashes but stop before sentence punctuation", () => {
   for (const [first, other] of [["SKU: CAB.01", "SKU: CAB.02"], ["型号：A/1", "型号：A/2"],
     ["Model A/1", "Model A/2"], ["Style CAB.01", "Style CAB.02"], ["SKU X_A/1.2-B", "SKU X_A/1.3-B"]]) {

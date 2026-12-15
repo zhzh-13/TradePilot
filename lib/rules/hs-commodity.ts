@@ -213,7 +213,14 @@ function productIn(text: string) {
 }
 
 type Item = { text: string; line?: number; sku?: string };
-const itemMarker = /(?:\b(?:SKU|Item\s*Code|P\/N|Part\s*No\.?)[ \t:#：]+|\b(?:Model|Style)(?:[ \t]*No\.[ \t:#：]*|[ \t]*No[ \t:#：]+|[ \t]*[:：#][ \t]*|[ \t]+(?=[A-Z0-9._/-]*\d))|(?:款号|料号|货号|商品编号|型号|品号|产品编号|物料编码)[ \t:#：]*)([A-Z0-9]+(?:[._/-][A-Z0-9]+)*)|(?:\b(?:Line|Item|No\.?)[ \t:#：]*|#)(\d+)\b|第\s*(\d+)\s*[行项]/gi;
+const rowPrefix = /(?:\b(?:Line(?:[ \t]+Item)?|Item|Row)(?:[ \t.:：]*(?:No|Number))?|\bNo|#|行号|项号|序号)[ \t.:：#]*/;
+const skuPrefix = /(?:\b(?:SKU|Item\s*Code|P\/N|Part\s*No\.?)[ \t:#：]+|\bItem[ \t.:：]*(?:No[ \t.:：#]+|#[ \t.:：]*)|\b(?:Model|Style)(?:[ \t]*No\.[ \t:#：]*|[ \t]*No[ \t:#：]+|[ \t]*[:：#][ \t]*|[ \t]+(?=[A-Z0-9._/-]*\d))|(?:款号|料号|货号|商品编号|型号|品号|产品编号|物料编码)[ \t:#：]*)/;
+// Try the whole numeric token first so "Item No. 10-A" falls through to the SKU branch.
+const itemMarker = new RegExp([
+  rowPrefix.source + /(\d+)(?![A-Z0-9]|[._/-][A-Z0-9])/.source,
+  /第\s*(\d+)\s*[行项条]/.source,
+  skuPrefix.source + /([A-Z0-9]+(?:[._/-][A-Z0-9]+)*)/.source,
+].join("|"), "gi");
 const nonItemPrefix = /(?:\b(?:P\.?O|B\.?L|order|invoice|ref|tel|UN|suite|unit|apt|bldg|container|seal|flight|tracking|HS6?|HTS(?:US)?|tariff|codes?)|订单|发票|编码|税号)\.?[ \t]*[(（\[]?[ \t]*$/i;
 const categoryOf = (text: string) => categories.find(item => item.pattern.test(text));
 const hasDescription = (text: string) => Boolean(categoryOf(text) || productIn(text));
@@ -225,11 +232,13 @@ function itemsIn(text: string) {
     let row: Item = { text: "" };
     let start = 0;
     for (const marker of line.matchAll(itemMarker)) {
-      if (/^(?:No|#)/i.test(marker[0])) {
+      // In running text "the item. 2 x 40HQ" starts a new sentence, not a numbered row.
+      if (/^(?:No|#|(?:Item|Line|Row)\.[ \t]+\d)/i.test(marker[0])) {
         const before = line.slice(0, marker.index);
         if (!/(?:^|[.;；(（\[])[ \t]*$/.test(before) || nonItemPrefix.test(before)) continue;
       }
-      const sku = marker[1]?.toUpperCase();
+      const [, lineNumber, ordinal, identifier] = marker;
+      const sku = identifier?.toUpperCase();
       if (sku && /^(?:model|style)/i.test(marker[0]) && /^(?:AND|OR|OF|FOR|THE|IS|TO|WITH)$/.test(sku)) continue;
       // Adjacent line and SKU labels identify one row. Repeated labels start another.
       if (sku ? row.sku : row.line !== undefined) {
@@ -238,7 +247,7 @@ function itemsIn(text: string) {
         row = { text: "" };
       }
       if (sku) row.sku = sku;
-      else row.line = Number(marker[2] ?? marker[3]);
+      else row.line = Number(lineNumber ?? ordinal);
     }
     row.text = line.slice(start);
     const previous = rows.at(-1);
@@ -261,7 +270,11 @@ function vagueCategory(text: string) {
 
 function normalizedItemName(text: string) {
   const name = text.normalize("NFKC").replace(/^[\s:)-]+/, "").split(/[,;。\n]|\.(?=\s|$)/, 1)[0];
-  return stripHsSuffix(name).trim().toLowerCase().replace(/\s+/g, " ");
+  return stripHsSuffix(name).trim().toLowerCase()
+    .replace(/[\s-]+/g, " ")
+    .replace(/\b([a-z]+)ies\b/g, "$1y")
+    .replace(/(ch|sh|ss|x)es\b/g, "$1")
+    .replace(/(?<=[a-z]{2})(?<!s)s\b/g, "");
 }
 
 function matchingRows(source: Item, packing: Item[], singleItem: boolean) {
@@ -282,8 +295,7 @@ function matchingRows(source: Item, packing: Item[], singleItem: boolean) {
   const requested = productIn(source.text);
   const listed = productIn(row.text);
   if (requested && listed) {
-    const sameCode = requested.hs6 && requested.hs6 === listed.hs6;
-    return sameCode || normalizedItemName(requested.name) === normalizedItemName(listed.name) ? packing : [];
+    return normalizedItemName(requested.name) === normalizedItemName(listed.name) ? packing : [];
   }
   // Outside the reference table require an exact match to the declared product name.
   const label = /(?:\bcommodity|品名|货物名称)[ \t]*[:：]([^\r\n]+)/i;
