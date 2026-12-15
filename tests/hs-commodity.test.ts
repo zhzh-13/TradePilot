@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 import { createJiti } from "jiti";
 import { createRequire } from "node:module";
@@ -890,4 +891,151 @@ test("JSON and multipart retain old analysis fields and strict sourcing contract
   const lane = deskStrategies(local(body), body, [], "2026-11-29").find(item => item.mode === "外部供应商整合模式");
   assert.ok(lane);
   assert.deepEqual(SourcingRequestSchema.parse(lane.sourcing_request).hs6_candidates, ["732690"]);
+});
+
+const multiPacking = "\n--- Attachment: 02_PL.txt ---\nPO ABC-12.\nSKU X: Laptops, 5 cartons, 120 kg\n"
+  + "SKU Y: Wi-Fi routers, 10 cartons, 250 kg\nTotal: 15 cartons, 370 kg, 6 CBM";
+
+test("whole-order inquiries retain all same-PO lines and document totals", () => {
+  const text = "Please quote freight for PO ABC-12. See attached packing list." + multiPacking
+    + "\n--- Attachment: other.txt ---\nPO ABC-99. SKU Z: 99 cartons, 900 kg.";
+  const result = local(text);
+  assert.equal(result.pieces?.value, 15);
+  assert.deepEqual(result.gross_weight?.value, { amount: 370, unit: "kg" });
+  assert.deepEqual(result.volume?.value, { amount: 6, unit: "cbm" });
+  const evidence = buildPrecheck({ text }).modelEvidence;
+  assert.match(evidence, /SKU X[\s\S]*SKU Y[\s\S]*Total: 15 cartons, 370 kg, 6 CBM/);
+  assert.doesNotMatch(evidence, /ABC-99|SKU Z/);
+  for (const name of ["Commodity: Furniture parts", "Commodity: ceramic mugs", "品名：陶瓷杯"]) {
+    assert.equal(local("PO ABC-12. " + name + multiPacking).pieces, null);
+  }
+});
+
+test("selecting the last SKU excludes document totals but a fully selected document keeps them", () => {
+  for (const label of ["Total", "Grand Total", "Subtotal", "合计", "总计", "总件数", "总毛重", "总体积"]) {
+    const text = "PO ABC-12. Quote SKU Y." + multiPacking.replace("Total:", label + ":");
+    const result = local(text);
+    assert.equal(result.pieces?.value, 10, label);
+    assert.deepEqual(result.gross_weight?.value, { amount: 250, unit: "kg" }, label);
+    assert.equal(result.volume, null, label);
+    assert.doesNotMatch(buildPrecheck({ text }).modelEvidence, /SKU X|15 cartons|370 kg|6 CBM/, label);
+  }
+  const single = singlePacking("SKU Y: laptops", "SKU Y: laptops\nGrand Total: 15 cartons, 370 kg");
+  assert.equal(local(single).pieces?.value, 15);
+  assert.match(buildPrecheck({ text: single }).modelEvidence, /Grand Total/);
+});
+
+test("unmarked packing excludes conflicting products but retains measurements and clarification", () => {
+  for (const [name, other] of [["laptops", "Network switches"], ["ceramic mugs", "Commodity: ceramic pots"], ["ceramic mugs", "Ceramic pots"]]) {
+    const text = singlePacking(name, other + ", 76 cartons, 810 kg. HS 851762");
+    const result = local(text);
+    assert.equal(result.pieces, null);
+    assert.equal(result.gross_weight, null);
+    assert.deepEqual(result.hs6_candidates?.value, name === "laptops" ? ["847130"] : undefined);
+    assert.doesNotMatch(buildPrecheck({ text }).modelEvidence, /switches|pots|76 cartons|851762/);
+  }
+  for (const prefix of ["", "Laptop, "]) {
+    const result = local(singlePacking("laptops", prefix + "20 cartons, 300 kg"));
+    assert.equal(result.pieces?.value, 20);
+    assert.equal(result.gross_weight?.value.amount, 300);
+  }
+  assert.equal(local("Commodity: laptops\n--- Attachment: PL.txt ---\nTotal: 15 cartons, 370 kg.").pieces?.value, 15);
+  assert.equal(local(attached(packing)).commodity_clarity?.status, "clarified_by_attachment");
+});
+
+test("each single-item attachment independently contributes its matching cargo or explicit code", () => {
+  const text = singlePacking("laptops", "Laptops, 20 cartons, 300 kg").replace("PL.txt", "02_PL.txt")
+    + "\n--- Attachment: 03_CI.txt ---\nPO TP-1213. Laptops HS 8471300000";
+  const result = local(text);
+  assert.equal(result.pieces?.value, 20);
+  assert.deepEqual(result.gross_weight?.value, { amount: 300, unit: "kg" });
+  assert.equal(result.hs_assessment?.source, "explicit");
+  assert.equal(result.hs_assessment?.codes[0].digits, "8471300000");
+  assert.match(buildPrecheck({ text }).modelEvidence, /20 cartons, 300 kg[\s\S]*8471300000/);
+  const repeated = attached(packing) + "\n--- Attachment: 03_CI.txt ---\n" + packing + " HS 9403400000.";
+  assert.equal(local(repeated).commodity_clarity?.status, "clarified_by_attachment");
+  assert.equal(local(repeated).hs_assessment?.source, "explicit");
+});
+
+test("spaced HS 6 labels, multiline codes and three-dot HTSUS preserve the complete original", () => {
+  for (const [text, digits] of [["HS 6: 630260", "630260"], ["HS 630260", "630260"],
+    ["HS code:\n940340", "940340"], ["税号：\r\n  940340", "940340"], ["HTSUS 9403.40.90.60", "9403409060"]]) {
+    const result = local(text);
+    assert.equal(result.hs_assessment?.source, "explicit", text);
+    assert.equal(result.hs_assessment?.codes[0].digits, digits, text);
+    assert.deepEqual(result.hs6_candidates?.value, [digits.slice(0, 6)], text);
+    assert.deepEqual(findDraftHsMentions(text), [digits], text);
+  }
+});
+
+test("Live rejects unverified multiline, three-dot and declaration-context codes", async t => {
+  let draft_en = "", draft_zh = "";
+  mockLive(t, () => ({ reply_priority: "shipment", draft_en, draft_zh }));
+  for ([draft_en, draft_zh] of [
+    ["Please declare under 940340.", "请按940340申报。"],
+    ["Please use HTSUS 9403.40.90.60.", "申报为 940340。"],
+    ["HS code:\n940340", "税号：\n940340"],
+    ["Filed under 940340.", "按 9403 申报。"],
+    ["Entered under 940340.", "申报为940340。"],
+  ]) {
+    const result = await post(bottle, "192.0.2.10");
+    assert.equal(result.mode, "live");
+    assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "rule_fallback" }, draft_en);
+    assert.doesNotMatch(JSON.stringify(result.draft), /9403/);
+  }
+});
+
+test("Live rejects spelled-out rates and modified clearance guarantees in both languages", async t => {
+  let draft_en = "", draft_zh = "";
+  mockLive(t, () => ({ reply_priority: "shipment", draft_en, draft_zh }));
+  for ([draft_en, draft_zh] of [
+    ["Your duty rate will be 25 percent.", "关税税率为百分之二十五。"],
+    ["The tariff is 25 per cent.", "关税为25％。"],
+    ["The tax for this shipment is 25 pct.", "关税上调两个百分点。"],
+    ["We guarantee smooth customs clearance.", "保证顺利清关。"],
+    ["We guarantee fast and smooth clearance.", "我们承诺快速清关。"],
+  ]) {
+    const result = await post(bottle, "192.0.2.11");
+    assert.equal(result.mode, "live");
+    assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "rule_fallback" }, draft_en);
+  }
+});
+
+test("shipping and quote wording never creates a vague item but generic goods still do", () => {
+  for (const request of ["Please quote consolidated shipping.", "Please send a sample quote.",
+    "Consolidated LCL service, sample pricing.", "Consolidated freight, sample email."]) {
+    const result = local("Commodity: laptops\n" + request);
+    assert.equal(result.commodity_clarity?.status, "specific", request);
+    assert.deepEqual(result.hs6_candidates?.value, ["847130"]);
+    assert.ok(!result.warnings.some(w => w.code === "vague_commodity"));
+  }
+  assert.equal(local("Commodity: electronics: laptops\nPlease quote consolidated shipping.").commodity_clarity?.status, "specific");
+  for (const text of ["Commodity: consolidated", "HBL: consolidated", "Commodity: samples", "Goods: gift samples", "品名：样品"]) {
+    assert.ok(local(text).warnings.some(w => w.code === "vague_commodity"), text);
+  }
+});
+
+test("the first main product takes precedence over accompanying batteries and later references", () => {
+  const laptops = local("Commodity: laptops with built-in lithium-ion batteries");
+  assert.equal(laptops.commodity?.value, "laptops");
+  assert.deepEqual(laptops.hs6_candidates?.value, ["847130"]);
+  for (const text of ["lithium-ion batteries", "Li-ion batteries for laptops"]) {
+    assert.deepEqual(local("Commodity: " + text).hs6_candidates?.value, ["850760"]);
+  }
+  for (const text of ["with a Li-ion battery, cordless drills", "installed lithium-ion batteries, cordless drills",
+    "内置锂离子电池的电动手钻", "Cordless drills with integrated lithium-ion batteries"]) {
+    assert.equal(suggestLocalHs6(text)?.hs6, "846721", text);
+  }
+  assert.equal(suggestLocalHs6("laptops and Wi-Fi routers")?.hs6, "847130");
+});
+
+test("desk session stores the reviewed result after attachment removal", () => {
+  const source = readFileSync(new URL("../app/desk/workspace.tsx", import.meta.url), "utf8");
+  assert.ok(/writeDeskSession\(\{[^}]*\bresult\s*,[^}]*\}\);\s*\}, \[[^\]]*\bresult\b/.test(source));
+  const review = buildPrecheck({ text: mail, attachments: [] }).commodityReview;
+  const restored = InquiryAnalysisSchema.parse({ ...local(attached(packing)), ...review });
+  assert.equal(restored.commodity?.value, "Furniture parts");
+  assert.equal(restored.commodity_clarity?.status, "vague");
+  assert.equal(restored.hs6_candidates, null);
+  assert.ok(restored.warnings.some(w => w.code === "vague_commodity"));
 });

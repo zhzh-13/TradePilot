@@ -582,7 +582,7 @@ export async function analyzeInquiry(
     const normalized = cleaned.normalize("NFKC");
     const unverifiedCode = findDraftHsMentions(normalized).some(digits => !originalCodes.has(digits))
       || exposesReferenceCode(normalized);
-    const claim = /走私|违法|罚款|罚金|保证清关|包清关|(?:最终|确定|已自动)(?:归类|税号)|税率.{0,20}%|\b(?:smuggl\w*|illegal|penalt(?:y|ies)|fines?|guarantee\w* (?:customs )?clearance|final (?:classification|HS code))\b|(?:duty|tariff|tax).{0,20}%/i;
+    const claim = /走私|违法|罚款|罚金|(?:保证|确保|承诺|包).{0,6}清关|(?:最终|确定|已自动)(?:归类|税号)|\b(?:smuggl\w*|illegal|penalt(?:y|ies)|fines?|guarantee\w*(?:\s+[a-z-]+){0,3}\s+clearance|final (?:classification|HS code))\b|(?:duty|tariff|tax|税率|关税).{0,32}(?:[%％]|\b(?:percent|per\s+cent|pct)\b|百分之|个百分点)/i;
     if (unverifiedCode || claim.test(normalized)) {
       return { reason: "AI 草稿包含未经核定的归类、税费或合规结论。" };
     }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ArrowRight, BookOpen, ChevronDown, Copy, Eraser, FileSearch, Inbox, Paperclip, ScanLine, Send, ShieldCheck, Ship } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Card, Dialog, Tabs, Textarea } from "@/components/ui";
 import { MascotBadge } from "@/components/mascot-badge";
 import { ReviewCards } from "@/components/review-card";
@@ -253,26 +253,30 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     }
     setRestored(true);
   }, []);
-  useEffect(() => {
-    if (restored) writeDeskSession({ sampleId, text, result: parsedResult, draft, inquiryId, approvals, tone });
-  }, [restored, sampleId, text, parsedResult, draft, inquiryId, approvals, tone]);
   const { externalRoutes, knowledgeCards, orders } = useLocalAssets();
   const order = orders.find((item) => item.inquiry_id === inquiryId);
   const sample = inquiries.find((item) => item.id === sampleId);
-  const precheck = compliance && (parsedResult || precheckStarted) ? buildPrecheck({
-    ...input.current, text, stage, reviews,
+  const activeInput = input.current;
+  const evidenceChanged = !!parsedResult && (parsedInput.current?.evidenceVersion ?? 0) !== activeInput.evidenceVersion;
+  const needsCheck = evidenceChanged || compliance && !!(parsedResult || precheckStarted);
+  const check = useMemo(() => needsCheck ? buildPrecheck({
+    ...activeInput, text, stage, reviews,
     attachments: attachments.map(item => ({ id: item.id, name: item.file.name, text: item.manualText.trim() || item.complianceText || "" })),
-  }) : null;
-  const review = precheck?.commodityReview;
-  let result = parsedResult;
-  if (parsedResult && review && (parsedInput.current?.evidenceVersion ?? 0) !== input.current.evidenceVersion) {
+  }) : null, [needsCheck, activeInput, text, stage, reviews, attachments]);
+  const precheck = compliance ? check : null;
+  const review = evidenceChanged ? check?.commodityReview : null;
+  const result = useMemo(() => {
+    if (!parsedResult || !review) return parsedResult;
     const previous = parsedResult.analysis;
     const otherWarnings = previous.warnings.filter(item => item.code !== "vague_commodity" && item.code !== "hs_code_review");
-    result = { ...parsedResult, analysis: {
-      ...previous, ...review, commodity: review.commodity ?? previous.commodity,
+    return { ...parsedResult, analysis: {
+      ...previous, ...review, commodity: review.commodity ?? (previous.commodity && text.includes(previous.commodity.evidence_text) ? previous.commodity : null),
       warnings: [...review.warnings, ...otherWarnings],
     } };
-  }
+  }, [parsedResult, review, text]);
+  useEffect(() => {
+    if (restored) writeDeskSession({ sampleId, text, result, draft, inquiryId, approvals, tone });
+  }, [restored, sampleId, text, result, draft, inquiryId, approvals, tone]);
   const analysis = result?.analysis;
   const routeNeedsConfirmation = analysis?.warnings.some(({ code }) => code === "transport_conflict" || code === "origin_options");
   const missingContainer = analysis?.missing_fields.includes("箱型与箱量");

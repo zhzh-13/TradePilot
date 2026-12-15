@@ -28,9 +28,10 @@ function currentDocuments(input: Documents) {
 }
 
 // A second code may share the first code's label. Never scan unlabeled weights, dates or PO numbers.
-const hsLabel = /(?:\b(?:HS6?|HTS(?:US)?|tariff)(?:[ \t]*(?:codes?\b|编码)|\b)|\b(?:commodity|customs)[ \t]+codes?\b|税号|海关编码|商品编码|税则编码)[ \t]*(?:(?:[:：#(（=-]|\b(?:is|are|was|be|may|might|could|should|would|of|as|under|number|no)\b\.?|为|是|可为|可能是|拟为|拟用|建议为|建议填|填报|参考|按)[ \t]*)*/gi;
-const hsContext = /\b(?:HS6?|HTS(?:US)?|tariff)(?:[ \t]*(?:codes?\b|编码)|\b)|\b(?:heading|subheading|classif(?:y|ied|ication)|(?:commodity|customs)[ \t]+codes?|customs[ \t]+declaration)\b|税号|海关编码|商品编码|税则编码|归类|归入|归到|品目|税目|报关单|报关编码|申报编码/gi;
-const hsNumber = /(?:\d{4}(?:\.|[ \t]+)\d{1,2}(?:(?:\.|[ \t]+)\d{1,4})?|\d{6}(?:\.|[ \t]+)\d{2,4}|\d{4,})(?![A-Za-z0-9]|\.\d|[-/]\d{1,2}(?!\d)|[ \t]*(?:cartons?|ctns?|pcs|pieces?|pallets?|kg|cbm|lbs?|件|箱|托|千克|公斤))/iy;
+const hsPrefix = /(?:\b(?:HS(?:[ \t]*6)?|HTS(?:US)?|tariff)(?:[ \t]*(?:codes?\b|编码)|\b)|\b(?:commodity|customs)[ \t]+codes?\b|税号|海关编码|商品编码|税则编码)/;
+const hsLabel = new RegExp(hsPrefix.source + /[ \t]*(?:(?:[:：](?:[ \t]*\r?\n)?|[#(（=-]|\b(?:is|are|was|be|may|might|could|should|would|of|as|under|number|no)\b\.?|为|是|可为|可能是|拟为|拟用|建议为|建议填|填报|参考|按)[ \t]*)*/.source, "gi");
+const hsContext = new RegExp(hsPrefix.source + "|" + /\b(?:heading|subheading|classif(?:y|ied|ication)|customs[ \t]+declaration|(?:declare[ds]?|file[ds]?|enter(?:ed|s)?)[ \t]+under)\b|归类|归入|归到|品目|税目|报关单|报关编码|申报编码|按[ \t]*.{0,6}[ \t]*申报|申报为/.source, "gi");
+const hsNumber = /(?:\d{4}(?:\.\d{2}){3}|\d{4}(?:\.|[ \t]+)\d{1,2}(?:(?:\.|[ \t]+)\d{1,4})?|\d{6}(?:\.|[ \t]+)\d{2,4}|\d{4,})(?![A-Za-z0-9]|\.\d|[-/]\d{1,2}(?!\d)|[ \t]*(?:cartons?|ctns?|pcs|pieces?|pallets?|kg|cbm|lbs?|件|箱|托|千克|公斤))/iy;
 const dateLead = /(?:\b(?:ETD|ETA|ATD|ATA|date|ready|ship(?:ping|ment)?|sailing|cut[- ]?off|deadline|valid|until)|预计|发货|出运|开船|到港|截关|交期|货好|日期)(?:[ \t]+(?:is|of|on)|为)?[ \t:：=,-]*$/i;
 
 export function stripHsSuffix(name: string) {
@@ -119,6 +120,7 @@ export function findDraftHsMentions(draftText: string): string[] {
   return [...digits];
 }
 
+const consolidated = /\bconsolidated\b(?![ \t]+(?:shipping|freight|service|cargo|shipment|quote|container|LCL)\b)/i;
 const categories = [
   {
     category: "家具", pattern: /\bfurniture(?: parts?)?\b|家具(?:配件)?/i,
@@ -156,7 +158,8 @@ const categories = [
     zh: "请提供化学名称、可用的 CAS 号、成分占比、物态及具体用途。",
   },
   {
-    category: "通用杂项", pattern: /\b(?:gifts?|samples?|general cargo|general merchandise|daily necessities|personal effects|plastic products|metal|iron|as per attached|see bill of lading|see B\/L|consolidated|FAK)\b|日用品|礼品|样品|普货|塑料制品|杂货/i,
+    category: "通用杂项", pattern: new RegExp(consolidated.source + "|" +
+      /\b(?:gifts?|samples?(?![ \t]+(?:quote|rate|price|pricing|email|inquiry|mail|message|reply|template)\b)|general cargo|general merchandise|daily necessities|personal effects|plastic products|metal|iron|as per attached|see bill of lading|see B\/L|FAK)\b|日用品|礼品|样品|普货|塑料制品|杂货/.source, "i"),
     elements: ["逐项具体名称", "材质与规格", "实际用途"],
     en: "Please list each actual product, its material and specifications, and what it will be used for.",
     zh: "请逐项列明实际产品名称、材质、规格及具体用途。",
@@ -173,8 +176,7 @@ export function isComputerProduct(text: string) {
 const references: [RegExp, string][] = [
   [/\b(?:(?:wi[- ]?fi|wireless) routers?|network(?:ing)? switches)\b|路由器|(?:网络)?交换机/i, "851762"],
   [/\b(?:flat[- ]packed )?(?:(?:wooden|wood|MDF) )?kitchen cabinet(?: sets?|s)?\b|木制橱柜|厨房木柜/i, "940340"],
-  // A battery packed with the goods does not identify the main product.
-  [/(?<!\bpacked[ \t]+with[ \t]+)\b(?:li[- ]?ion|lithium[- ]ion) batter(?:y|ies)\b|锂离子电池/i, "850760"],
+  [/\b(?:li[- ]?ion|lithium[- ]ion) batter(?:y|ies)\b|锂离子电池/i, "850760"],
   [/\blead[- ]acid batter(?:y|ies)\b|铅酸电池/i, "850720"],
   [/\b(?:cordless|electric|power) drills?\b|\bhand[- ]held power tools?\b|电动手钻|手持电动工具/i, "846721"],
   [/\b(?:LED (?:lights?|fixtures?|luminaires?)|(?:ex|explosion)[- ]proof flood ?lights?)\b|LED灯具|防爆泛光灯/i, "940542"],
@@ -201,15 +203,26 @@ const references: [RegExp, string][] = [
 ];
 const specificProduct = /\b(?:(?:stainless )?steel parts|(?:metal|iron|steel) (?:brackets?|hinges?|fasteners?|doors?|frames?)|(?:(?:304 )?stainless steel )?(?:vacuum )?insulated water bottles?|(?:knitted |woven )?t[- ]shirts?|(?:stainless )?steel screws?|brake pads?|wooden chairs?|(?:cotton|denim) trousers?|(?:leather|running) shoes|(?:industrial|electronic) (?:controllers|sensors)|ethyl alcohol|sodium chloride)\b|钢制零件|铁制支架|纯棉针织衫|木制餐椅|充电器|氯化钠/i;
 
+const accompanyingBattery = /(?:\b(?:with(?:[ \t]+(?:an?|built[- ]?in|internal|installed|integrated|rechargeable))?|built[- ]?in|installed|contained in)[ \t]+|(?:内置|含)[ \t]*)$/i;
+
 function productIn(text: string) {
+  let product: { name: string; hs6?: string } | undefined;
+  let battery: typeof product;
+  let first = Infinity;
   for (const [pattern, hs6] of references) {
-    const name = text.match(pattern)?.[0];
-    if (!name || hs6 === "847130" && medicine.test(text)) continue;
-    if (hs6 === "940340" && !/\b(?:wood(?:en)?|oak|MDF|plywood|particle ?board)\b|木制橱柜|厨房木柜/i.test(text)) return { name };
-    return { name, hs6 };
+    const match = pattern.exec(text);
+    if (!match || match.index >= first || hs6 === "847130" && medicine.test(text)) continue;
+    const name = match[0];
+    if ((hs6 === "850760" || hs6 === "850720") && accompanyingBattery.test(text.slice(0, match.index))) {
+      battery ??= { name, hs6 };
+      continue;
+    }
+    first = match.index;
+    product = hs6 === "940340" && !/\b(?:wood(?:en)?|oak|MDF|plywood|particle ?board)\b|木制橱柜|厨房木柜/i.test(text)
+      ? { name } : { name, hs6 };
   }
-  const name = text.match(specificProduct)?.[0];
-  return name ? { name } : null;
+  const specific = specificProduct.exec(text);
+  return specific && specific.index < first ? { name: specific[0] } : product ?? battery ?? null;
 }
 
 type Item = { text: string; line?: number; sku?: string };
@@ -224,9 +237,12 @@ const itemMarker = new RegExp([
 const nonItemPrefix = /(?:\b(?:P\.?O|B\.?L|order|invoice|ref|tel|UN|suite|unit|apt|bldg|container|seal|flight|tracking|HS6?|HTS(?:US)?|tariff|codes?)|订单|发票|编码|税号)\.?[ \t]*[(（\[]?[ \t]*$/i;
 const categoryOf = (text: string) => categories.find(item => item.pattern.test(text));
 const hasDescription = (text: string) => Boolean(categoryOf(text) || productIn(text));
+const declaredName = /(?:\bcommodity|品名|货物名称)[ \t]*[:：]\s*([^\r\n]+)/i;
+const totalLine = /^[ \t]*(?:(?:(?:grand[ \t]+)?total|subtotal)\b|合计|总计|总件数|总毛重|总体积)/i;
 
 function itemsIn(text: string) {
   const rows: Item[] = [];
+  const totals: string[] = [];
   const leading: string[] = [];
   for (const line of text.split(/[\r\n;；]+/)) {
     let row: Item = { text: "" };
@@ -250,14 +266,18 @@ function itemsIn(text: string) {
       else row.line = Number(lineNumber ?? ordinal);
     }
     row.text = line.slice(start);
+    if (row.line === undefined && !row.sku && totalLine.test(row.text)) {
+      totals.push(row.text);
+      continue;
+    }
     const previous = rows.at(-1);
     if (row.line !== undefined || row.sku || hasDescription(row.text) && (!previous || hasDescription(previous.text))) rows.push(row);
     else if (previous) previous.text += "\n" + row.text;
     else if (row.text.trim()) leading.push(row.text);
   }
-  if (!rows.length && leading.length) return [{ text }];
-  if (rows.length === 1 && leading.length) rows[0].text = [...leading, rows[0].text].join("\n");
-  return rows;
+  if (!rows.length && leading.length) rows.push({ text: leading.join("\n") });
+  else if (rows.length === 1 && leading.length) rows[0].text = [...leading, rows[0].text].join("\n");
+  return { rows, totals };
 }
 
 function vagueCategory(text: string) {
@@ -265,7 +285,7 @@ function vagueCategory(text: string) {
   if (!category) return;
   const product = productIn(text);
   if (!product || category.related && !category.related.test(product.name)
-    || /\b(?:as per attached|see bill of lading|see B\/L|FAK|consolidated)\b/i.test(text)) return category;
+    || consolidated.test(text) || /\b(?:as per attached|see bill of lading|see B\/L|FAK)\b/i.test(text)) return category;
 }
 
 function normalizedItemName(text: string) {
@@ -289,19 +309,22 @@ function matchingRows(source: Item, packing: Item[], singleItem: boolean) {
   if (!singleItem || packing.length !== 1) return [];
   const row = packing[0];
   if ((source.line ?? 1) !== 1 || (row.line ?? 1) !== 1 || (source.sku && row.sku)) return [];
-  if (!source.sku && source.line === undefined && !row.sku && row.line === undefined) return packing;
-  // Only one side of a single-item order may have supplied an identifier.
-  if (vagueCategory(source.text) || vagueCategory(row.text)) return [];
+  const unmarked = !source.sku && source.line === undefined && !row.sku && row.line === undefined;
+  if (vagueCategory(source.text)) return unmarked ? packing : [];
+  if (vagueCategory(row.text)) return [];
   const requested = productIn(source.text);
   const listed = productIn(row.text);
   if (requested && listed) {
     return normalizedItemName(requested.name) === normalizedItemName(listed.name) ? packing : [];
   }
+  const packedName = row.text.match(declaredName)?.[1];
+  const description = packedName ?? row.text.replace(poLabel, "").replace(/^[\s.。]+/, "");
+  // Do not treat a product outside the reference table as a measurement-only supplement.
+  if (unmarked && !listed && !packedName && (!description || description.search(hsLabel) === 0
+    || /^(?:\d|(?:packing list|gross|net|g\.?w|weight|volume|dimensions?|quantity|qty|cartons?|packages?)\b|件数|毛重|体积|尺寸)/i.test(description))) return packing;
   // Outside the reference table require an exact match to the declared product name.
-  const label = /(?:\bcommodity|品名|货物名称)[ \t]*[:：]([^\r\n]+)/i;
-  const declared = source.text.match(label)?.[1];
+  const declared = source.text.match(declaredName)?.[1];
   if (!declared) return [];
-  const description = row.text.match(label)?.[1] ?? row.text.replace(poLabel, "").replace(/^[\s.。]+/, "");
   const name = normalizedItemName(declared.replace(itemMarker, ""));
   return name && name === normalizedItemName(description.replace(itemMarker, "")) ? packing : [];
 }
@@ -309,12 +332,23 @@ function matchingRows(source: Item, packing: Item[], singleItem: boolean) {
 export function scopedEvidence(input: Documents) {
   const documents = currentDocuments(input);
   const [mail, ...attachments] = documents;
-  const packing = attachments.flatMap(itemsIn);
-  const hasMail = !!mail.trim();
-  const rows = hasMail ? itemsIn(mail) : packing;
-  const items = rows.map(row => ({ row, linked: hasMail ? matchingRows(row, packing, rows.length === 1) : [] }));
+  const { rows } = itemsIn(mail);
+  const packing = attachments.map(itemsIn);
+  const wholeOrder = !hasDescription(mail) && !declaredName.test(mail)
+    && rows.every(row => !row.sku && row.line === undefined);
+  if (wholeOrder) {
+    const items = packing.flatMap(doc => doc.rows.map(row => ({ row, linked: [] as Item[] })));
+    return { items, texts: documents };
+  }
+  const items = rows.map(row => ({ row, linked: packing.flatMap(doc => matchingRows(row, doc.rows, rows.length === 1)) }));
   const selected = new Set(items.flatMap(item => item.linked));
-  const texts = hasMail ? [mail, ...packing.filter(row => selected.has(row)).map(row => row.text)] : documents;
+  const texts = [mail];
+  for (const doc of packing) {
+    const matches = doc.rows.filter(row => selected.has(row));
+    texts.push(...matches.map(row => row.text));
+    const totalsOnly = !doc.rows.length && rows.length === 1 && !rows[0].sku && rows[0].line === undefined;
+    if (totalsOnly || matches.length && matches.length === doc.rows.length) texts.push(...doc.totals);
+  }
   return { items, texts };
 }
 
@@ -328,13 +362,14 @@ function describe({ items, texts }: ReturnType<typeof scopedEvidence>): Descript
     if (!category) continue;
     const matched_term = row.text.match(category.pattern)![0];
     const details = { matched_term, category: category.category, required_elements: category.elements };
-    const product = linked.length === 1 ? productIn(linked[0].text) : null;
-    if (product && (!category.related || category.related.test(product.name))) {
+    const [product, ...others] = linked.map(item => productIn(item.text)).filter(item => item !== null);
+    if (product && (!category.related || category.related.test(product.name))
+      && others.every(other => normalizedItemName(other.name) === normalizedItemName(product.name))) {
       result = { clarity: { ...details, status: "clarified_by_attachment", risks: [] }, product };
       continue;
     }
     const risks = ["笼统品名可能导致 CBP AMS/ACAS 舱单拒收，也会影响中国出口规范申报和监管条件核对。"];
-    if (/\bconsolidated\b/i.test(row.text)) risks.push("分单（HBL）不可仅写 consolidated。");
+    if (consolidated.test(row.text)) risks.push("分单（HBL）不可仅写 consolidated。");
     return { clarity: { ...details, status: "vague", risks, follow_up: { en: category.en, zh: category.zh } }, product: null };
   }
   return result;
