@@ -69,6 +69,10 @@ export async function getEvidenceDocuments(scope: string) {
   return documents.sort((a, b) => a.savedAt.localeCompare(b.savedAt));
 }
 
+export async function clearTimelineEvidence() {
+  await runStore("readwrite", store => store.clear());
+}
+
 /** Explicit reset of AIR-01 removes only that synthetic order's local files. */
 export async function clearAirDemoEvidence(order: OrderScope) {
   const prefix = JSON.stringify(["air", order.id, order.confirmed_at, order.inquiry_id ?? ""]).slice(0, -1) + ",";

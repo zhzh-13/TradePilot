@@ -83,8 +83,9 @@ function customerHandlesExport(inquiry: string) {
 }
 
 export function airTime(value: string, actualAt?: Date) {
-  if (!value.trim()) return null;
-  const result = timestamp.safeParse(value.trim());
+  const input = value.trim();
+  if (!input) return null;
+  const result = timestamp.safeParse(input.replace(/(T\d{2}:\d{2})(Z|[+-]\d{2}:\d{2})$/, "$1:00$2"));
   if (!result.success) throw new RangeError("请输入带时区的时间，例如 2026-12-06T13:15+08:00。");
   if (actualAt && Date.parse(result.data) > actualAt.getTime()) throw new RangeError("实际时间不能在未来。");
   return result.data;

@@ -5,7 +5,8 @@ import { z } from "zod";
 import {
   DemoOrderSchema, KnowledgeCardSchema, SupplierEntrySchema,
   type DemoOrder, type KnowledgeCard, type RouteProduct, type SupplierEntry,
-} from "@/shared/schema";
+} from "../shared/schema";
+import { clearTimelineEvidence } from "./timeline-evidence";
 
 const storageKey = "tradepilot.demo.assets.v1";
 const changeEvent = "tradepilot:assets";
@@ -109,7 +110,9 @@ export function resetAirDemo(order: DemoOrder) {
     knowledgeCards: assets.knowledgeCards.filter(({ id }) => id !== "review-AIR-01") });
 }
 
-export function resetDemoState() {
-  window.localStorage.removeItem(storageKey);
+export async function resetDemoState() {
+  const storage = window.localStorage;
+  await clearTimelineEvidence();
+  storage.removeItem(storageKey);
   window.dispatchEvent(new Event(changeEvent));
 }
