@@ -5,7 +5,11 @@ export const cardGroups = {
   商务与报价: ["sourcing-privacy", "first-shipment-approval", "external-rate-intake", "gri-pss-gate-in-rule"],
   海运与履约: ["ocean-cutoff-vgm-si-cy", "la-lb-free-dd", "fcl-lcl-break-even", "hbl-mbl-release", "pierpass-tmf-chassis-split", "planned-and-actual-milestones"],
   空运操作: ["air-chargeable-weight", "air-battery-magnetism", "nyc-arrival-airport"],
-  美线合规: ["isf-10-plus-2", "fcc-wireless", "section-301-hts", "ams-manifest-24h", "us-customs-exam-cet-vacis"],
+  美线合规: ["isf-10-plus-2", "fcc-wireless", "section-301-hts", "ams-manifest-24h", "us-customs-exam-cet-vacis", "trade-us-ior", "trade-us-shared", "trade-us-ofac", "trade-us-uflpa", "trade-us-value"],
+  中国出口: ["trade-cn-duty", "trade-cn-dual", "trade-cn-hs", "trade-cn-description", "trade-cn-end-use", "trade-cn-aeo"],
+  欧洲合规: ["trade-eu-ics2", "trade-eu-mrn", "trade-eu-ens", "trade-eu-cbam", "trade-eu-data"],
+  业务风险: ["trade-risk-ddp", "trade-risk-export", "trade-risk-low", "trade-risk-vague", "trade-risk-borrow", "trade-risk-later"],
+  执法案例: ["trade-case-pegasus", "trade-case-fracht", "trade-case-key"],
   港航代码速查: ["kb-ocean-carriers-top20", "kb-airlines-cargo-40", "kb-airports-cn-us-eu", "kb-airports-asia-me-global", "kb-seaports-global-clusters"],
 };
 

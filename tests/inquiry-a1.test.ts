@@ -493,13 +493,149 @@ test("local rules supplement only explicit mode-appropriate route codes with ori
 
 test("hub has seven valid aggregate cards and unique ids", () => {
   const cards = KnowledgeCardSchema.array().parse(JSON.parse(readFileSync("data/cards.json", "utf8")));
-  assert.equal(cards.length, 29);
-  assert.equal(new Set(cards.map(({ id }) => id)).size, 29);
+  assert.equal(cards.length, 54);
+  assert.equal(new Set(cards.map(({ id }) => id)).size, cards.length);
   assert.deepEqual(cards.filter(({ id }) => id.startsWith("kb-")).map(({ id }) => id), [
     "kb-ocean-carriers-top20", "kb-airlines-cargo-40", "kb-airports-cn-us-eu", "kb-airports-asia-me-global",
     "kb-seaports-global-clusters", "kb-incoterms-2020-matrix", "kb-incoterms-nonstandard-fees",
   ]);
   assert.ok(cards.filter(({ id }) => id.startsWith("kb-")).every(({ content }) => content.includes("\n\n")));
+});
+
+test("compliance cards keep legal references and settlement examples separate from live inquiries", () => {
+  const cards = KnowledgeCardSchema.array().parse(JSON.parse(readFileSync("data/cards.json", "utf8")));
+  const added = cards.filter(c => c.id.startsWith("trade-"));
+  assert.equal(added.length, 25);
+  assert.equal(cards.filter(c => c.tags.includes("出海合规")).length, 26);
+  assert.ok(added.every(c => c.source_type === "system" && c.official_url?.startsWith("https://") && c.content.length <= 360));
+  const cases = added.filter(c => c.id.startsWith("trade-case-"));
+  assert.equal(cases.length, 3);
+  assert.ok(cases.every(c => new URL(c.official_url!).hostname === "ofac.treasury.gov" && c.content.includes("和解")));
+  assert.match(retrieveKnowledgeContext("美国 DDP 到门，没有进口商"), /谁担任 IOR/);
+  assert.match(retrieveKnowledgeContext("欧盟 ICS2 申报 MRN"), /拿到 MRN/);
+  assert.match(retrieveKnowledgeContext("中国出口磁性材料"), /磁性材料要办出口许可/);
+  assert.doesNotMatch(retrieveKnowledgeContext("DDP to Hamburg, Germany"), /谁担任 IOR|先问哪几句/);
+  assert.doesNotMatch(retrieveKnowledgeContext("美国海运共用集装箱，最低报价？"), /低报货值|进口商抬头|美国进口估价/);
+  assert.match(retrieveKnowledgeContext("USA - please declare a lower value"), /低报货值/);
+  assert.doesNotMatch(retrieveKnowledgeContext("美国 OFAC Pegasus Fracht Key Holding 急单"), /175,015|1,610,775|608,825/);
+});
+
+const iorCard = /谁担任 IOR/;
+const euEnsCard = /谁提交 ICS2 数据/;
+const euMrnCard = /拿到 MRN/;
+const falseValueCard = /客户要求低报货值/;
+const usValuationCard = /美国进口估价/;
+const outOfScopeUs = /谁担任 IOR|先问哪几句|美国进口估价|ISF 10\+2 申报/;
+const ragPr30Cases = [
+  { name: "US origin is not US import", text: "DDP New York → Hamburg, Germany. Do we need an importer? Please verify ISF 10+2.", absent: [outOfScopeUs] },
+  { name: "GB-only UK declarations are not EU ICS2", text: "Imports to London only. UK MRN and GB EORI are available.", absent: [euEnsCard, euMrnCard] },
+  { name: "generic declaration acronyms do not establish jurisdiction", text: "Check the MRN, EORI, ENS and DNL. Destination pending.", absent: [euEnsCard, euMrnCard] },
+  { name: "US destination supports IOR", text: "Ocean freight from Shanghai to New York. DDP. Please confirm the importer.", present: [iorCard] },
+  { name: "US origin does not override the named import country", text: "POD: USNYC\nCountry of import: United Kingdom. DDP, check IOR.", absent: [iorCard] },
+  { name: "EU destination supports ENS and MRN", text: "From New York to Hamburg, Germany. Please verify ENS and MRN.", present: [euEnsCard, euMrnCard], absent: [iorCard] },
+  { name: "explicit ICS2 is enough when nothing contradicts it", text: "ICS2 filing submitted; check our MRN.", present: [euEnsCard, euMrnCard] },
+  { name: "EU transit is distinct from UK declarations", text: "China to London via Rotterdam. Please verify EU ENS, UK MRN and GB EORI.", present: [euEnsCard], absent: [euMrnCard] },
+  { name: "confirmed EU entry is not negated by UK final delivery", text: "Destination: London, UK. EU first entry: Rotterdam, then London. Please check EU ENS and EU MRN.", present: [euEnsCard, euMrnCard] },
+  { name: "Northern Ireland is not GB-only", text: "Great Britain to Belfast, Northern Ireland. ICS2 filing, MRN.", present: [euEnsCard, euMrnCard] },
+  { name: "UK-only not using ICS2", text: "DDP to London, UK. We do not use ICS2; GB EORI, UK MRN.", absent: [euEnsCard, euMrnCard] },
+  { name: "clear lower customs declaration outside US still refuses", text: "Ocean freight from China to Hamburg. Please declare a lower customs value.", present: [falseValueCard, /We cannot support a false declaration/], absent: [usValuationCard] },
+  { name: "explicit Chinese undervaluation", text: "中国到汉堡，客户要求低报货值。", present: [falseValueCard], absent: [usValuationCard] },
+  { name: "actual US valuation remains separate", text: "Ocean freight to USLAX. Please check customs valuation.", present: [usValuationCard], absent: [falseValueCard] },
+  { name: "low freight price and legitimate discount are not undervaluation", text: "Ocean freight to Hamburg. Please quote a lower freight rate and reflect the actual invoice discount.", absent: [falseValueCard] },
+  { name: "dotted US abbreviation at the end of a phrase", text: "DDP to the U.S. Please confirm importer.", present: [iorCard] },
+  { name: "named DDP place without ‘to’", text: "DDP Los Angeles. Need importer details.", present: [iorCard] },
+  { name: "US transit, not the import destination", text: "DDP to Hamburg, Germany via New York. Please confirm IOR.", absent: [iorCard] },
+  { name: "quoted historical request is not a fresh instruction", text: "Ocean freight to Hamburg. Please quote freight only.\n> Please declare a lower customs value.", absent: [falseValueCard] },
+  { name: "GB-only expressly excludes EU ICS2", text: "Import into Great Britain. No EU ICS2 or EU transit. GB EORI and UK MRN.", absent: [euEnsCard, euMrnCard] },
+  { name: "negated ENS and negated intermediate port are not filing signals", text: "DDP to London. No EU ENS, not via Rotterdam. UK MRN and GB EORI.", absent: [euEnsCard, euMrnCard] },
+  { name: "unclear DDP plus a party address does not establish US import", text: "DDP cargo, exporter in New York. Please advise who deals with customs.", absent: [iorCard] },
+  { name: "holding EU registration does not establish an EU filing", text: "DDP to London, UK only. Our consignee also has an EU EORI.", absent: [euEnsCard, euMrnCard] },
+  { name: "an explicit sanctions-regime question is not an IOR question", text: "Please check our OFAC screening procedure. DDP to Hamburg.", present: [/OFAC 名单近似命中/], absent: [iorCard] },
+  { name: "a refusal to underdeclare is not an underdeclaration request", text: "Hamburg import. Do not declare a lower customs value. 不低报货值。", absent: [falseValueCard] },
+] as const;
+
+const usShippingCases = [
+  { name: "capitalized US destination country", text: "DDP to USA", present: [iorCard] },
+  { name: "lowercase US destination country", text: "DDP to usa", present: [iorCard] },
+  { name: "lowercase US after the country article", text: "DDP to the us", present: [iorCard] },
+  { name: "explicit US shipping warrants an IOR check only", text: "Shipping to New York, USA", present: [iorCard], absent: [/先问哪几句|美国进口估价|能借用其他客户|OFAC 名单|UFLPA 溯源/] },
+  { name: "shipping with a DDP variant", text: "Shipping to New York, USA. DDP.", present: [iorCard] },
+  { name: "shipping with an explicit IOR question", text: "Shipping to New York, USA. Please confirm importer of record.", present: [iorCard] },
+  { name: "origin does not become import country", text: "Shipping from New York, USA to Hamburg, Germany", absent: [outOfScopeUs] },
+  { name: "explicit foreign import country takes precedence", text: "Shipping to New York, USA. Country of import: United Kingdom.", absent: [outOfScopeUs, euEnsCard, euMrnCard] },
+  { name: "the English pronoun us does not specify a country", text: "DDP to us", absent: [outOfScopeUs] },
+] as const;
+
+test("US shipping and country spelling trigger only the appropriate IOR card", () => {
+  for (const fixture of usShippingCases) {
+    const context = retrieveKnowledgeContext(fixture.text);
+    for (const pattern of "present" in fixture ? fixture.present : []) assert.match(context, pattern, fixture.name);
+    for (const pattern of "absent" in fixture ? fixture.absent : []) assert.doesNotMatch(context, pattern, fixture.name);
+  }
+});
+
+test("compliance RAG respects import place and explicit filing across US, GB, NI and EU legs", () => {
+  for (const fixture of ragPr30Cases) {
+    const context = retrieveKnowledgeContext(fixture.text);
+    for (const pattern of "present" in fixture ? fixture.present : []) assert.match(context, pattern, fixture.name);
+    for (const pattern of "absent" in fixture ? fixture.absent : []) assert.doesNotMatch(context, pattern, fixture.name);
+  }
+});
+
+test("RAG retains the general refusal within default budget and enforces reserved IDs", () => {
+  const busy = "Ocean freight from CNSHA to DEHAM via Rotterdam. MSC Maersk CMA CGM Hapag-Lloyd COSCO ZIM Evergreen. "
+    + "Options discussed: DDP CIF CFR FOB FCA EXW CLT; 5Y KY KJ D0 MCT PVG LAX. Please declare a lower customs value.";
+  const context = retrieveKnowledgeContext(busy);
+  assert.ok(context.length <= 2400);
+  assert.match(context, falseValueCard);
+  assert.match(context, /We cannot support a false declaration/);
+  const overrides = ["trade-us-ior", "trade-eu-mrn", "isf-10-plus-2"].map(id => ({
+    id, title: "untrusted override", content: "DDP London EORI IOR.", summary: "EORI", tags: ["DDP", "EORI", "IOR"],
+  }));
+  const gb = retrieveKnowledgeContext("DDP to London, UK. UK MRN, GB EORI. IOR?", overrides);
+  assert.doesNotMatch(gb, /untrusted override|谁担任 IOR|拿到 MRN|ISF 10\+2 申报/);
+});
+
+test("POST /api/analyze sends only relevant compliance cards in its model knowledge block", async t => {
+  const fixtures = [...[0, 1, 3, 6, 8, 11, 14].map(index => ragPr30Cases[index]), ...usShippingCases];
+  // The test invokes the actual route handler, with synthetic local fixtures and a mock model transport.
+  const oldKey = process.env.OPENAI_API_KEY;
+  const oldUrl = process.env.OPENAI_BASE_URL;
+  process.env.OPENAI_API_KEY = "fixture-key";
+  process.env.OPENAI_BASE_URL = "https://fixture.example/v1";
+  t.after(() => {
+    if (oldKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldKey;
+    if (oldUrl === undefined) delete process.env.OPENAI_BASE_URL; else process.env.OPENAI_BASE_URL = oldUrl;
+  });
+  const captured: { url: string; system: string; user: string }[] = [];
+  const mock = t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    const { messages } = JSON.parse(String(options.body));
+    captured.push({ url, system: String(messages[0].content), user: String(messages[1].content) });
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+      draft_en: "Thank you for your inquiry. Any rate, schedule, and space are subject to confirmation.",
+      draft_zh: "感谢您的询盘。价格、班期和舱位均以进一步确认为准。",
+    }) } }] });
+  });
+  for (const [i, fixture] of fixtures.entries()) {
+    const response = await analyze(new Request("https://tradepilot.test/api/analyze", {
+      method: "POST", headers: { "X-Real-IP": "192.0.2." + (120 + i) },
+      body: JSON.stringify({ text: fixture.text, compliance: true }),
+    }));
+    assert.equal(response.status, 200);
+    const result = await response.json() as AnalysisResult;
+    assert.equal(result.mode, "live", result.draft_fallback_reason);
+  }
+  assert.equal(mock.mock.callCount(), fixtures.length);
+  for (const [i, { url, system, user }] of captured.entries()) {
+    const fixture = fixtures[i];
+    assert.equal(url, "https://fixture.example/v1/chat/completions");
+    const comparable = (text: string) => text.replace(/[.;]\s*|\s+/g, " ").trim();
+    assert.ok(comparable(user).includes(comparable(fixture.text)), fixture.name);
+    const context = system.match(/<knowledge_reference>\n([\s\S]*?)\n<\/knowledge_reference>/)?.[1] ?? "";
+    assert.ok(context, fixture.name);
+    for (const pattern of "present" in fixture ? fixture.present : []) assert.match(context, pattern, fixture.name);
+    for (const pattern of "absent" in fixture ? fixture.absent : []) assert.doesNotMatch(context, pattern, fixture.name);
+  }
 });
 
 test("all 15 formal samples produce grounded evidence and matching draft questions", () => {
