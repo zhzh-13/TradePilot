@@ -10,7 +10,6 @@ import { SpotlightTour, type TourStep } from "@/components/spotlight-tour";
 type TourRoute = "desk" | "simulator" | "hub" | "timeline";
 type Tour = { title: string; steps: TourStep[] };
 
-const skipAllKey = "tradepilot.tour.skip_all";
 const tours: Record<TourRoute, Tour> = {
   desk: {
     title: "询盘工作台",
@@ -51,40 +50,23 @@ const tours: Record<TourRoute, Tour> = {
   },
 };
 
-function readFlag(key: string) {
-  try { return window.localStorage.getItem(key) === "1"; } catch { return false; }
-}
-
-function writeFlag(key: string) {
-  try { window.localStorage.setItem(key, "1"); } catch {}
-}
-
 export function WorkspaceTour() {
-  const route = usePathname().split("/")[1] as TourRoute;
+  const pathname = usePathname();
+  const route = pathname.split("/")[1] as TourRoute;
   const tour = tours[route];
-  const seenKey = `tradepilot.tour.${route}.seen`;
   const [open, setOpen] = useState(false);
-  const [ready, setReady] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    setReady(true);
-    setOpen(Boolean(tour && !readFlag(skipAllKey) && !readFlag(seenKey)));
-  }, [route, seenKey, tour]);
+  useEffect(() => setOpen(false), [pathname]);
 
-  if (!tour || !ready) return null;
+  if (!tour) return null;
   const close = () => setOpen(false);
-  function finish() {
-    writeFlag(seenKey);
-    close();
-  }
 
   return <div className="workspace-tour">
     <Button ref={triggerRef} variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <CircleHelp size={15} aria-hidden="true" />使用指引 <MascotBadge pose="wave" />
     </Button>
     {open && <SpotlightTour key={route} title={`使用指引 · ${tour.title}`} steps={tour.steps} returnFocus={triggerRef}
-      onClose={close} onFinish={finish} finishLabel="我已了解（下次不再自动弹出）"
-      onSkip={() => { writeFlag(skipAllKey); finish(); }} />}
+      onClose={close} finishLabel="我已了解" />}
   </div>;
 }
