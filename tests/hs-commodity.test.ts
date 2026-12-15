@@ -4,7 +4,7 @@ import { createJiti } from "jiti";
 import { createRequire } from "node:module";
 import { InquiryAnalysisSchema, SourcingRequestSchema } from "../shared/schema";
 import { analyzeLocally, completeInquiry } from "../lib/rules/inquiry-check";
-import { assessCommodityClarity, extractHsCodes, suggestLocalHs6 } from "../lib/rules/hs-commodity";
+import { assessCommodityClarity, extractHsCodes, findDraftHsMentions, suggestLocalHs6 } from "../lib/rules/hs-commodity";
 import { adoptPrecheck, buildPrecheck } from "../lib/rules/compliance-precheck";
 import { draftInquiryReply } from "../lib/rules/inquiry-reply";
 import { deskStrategies } from "../lib/desk-business";
@@ -18,8 +18,8 @@ const mail = "PO TP-1213. Please quote DDP to Ontario, CA 91761, USA via Los Ang
 const packing = "PACKING LIST / PO TP-1213. Flat-packed kitchen cabinet sets for permanent wall installation. MDF panels and solid oak doors.";
 const attached = (body: string) => mail + "\n--- Attachment: 02_PL.txt ---\n" + body;
 const local = (body: string) => InquiryAnalysisSchema.parse(analyzeLocally({ body }));
-const post = (text: string) => analyze(new Request("https://tradepilot.test/api/analyze", {
-  method: "POST", body: JSON.stringify({ text }),
+const post = (text: string, client = "192.0.2.1", compliance?: boolean) => analyze(new Request("https://tradepilot.test/api/analyze", {
+  method: "POST", headers: { "x-real-ip": client }, body: JSON.stringify({ text, compliance }),
 })).then(response => response.json());
 
 test("HS labels, separators and multiple originals retain exact evidence and distinct six-digit prefixes", () => {
@@ -165,7 +165,7 @@ test("bilingual 3W questions precede signatures and are idempotent across adopti
   }
 });
 
-function mockLive(t: TestContext, answer: () => object) {
+function mockLive(t: TestContext, answer: (user: string) => object) {
   const key = process.env.OPENAI_API_KEY;
   const url = process.env.OPENAI_BASE_URL;
   t.after(() => {
@@ -176,8 +176,8 @@ function mockLive(t: TestContext, answer: () => object) {
   });
   process.env.OPENAI_API_KEY = "fixture-hs-test";
   process.env.OPENAI_BASE_URL = "https://api.deepseek.com";
-  t.mock.method(globalThis, "fetch", async () => {
-    const content = JSON.stringify(answer());
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    const content = JSON.stringify(answer(JSON.parse(String(init?.body)).messages[1].content));
     return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
   });
 }
@@ -200,6 +200,69 @@ test("mock Live uses validated long-tail references only, rejects customer claim
 });
 
 const bottle = "Commodity: 304 stainless steel vacuum insulated water bottles";
+test("natural language labels preserve the original digits and verbatim evidence", () => {
+  for (const label of ["HS code is", "HTS number is", "HTSUS could be", "HS6 should be", "tariff code no.",
+    "customs code (", "commodity code as", "税号建议填", "税则编码拟用", "海关编码可能是", "商品编码（"]) {
+    const sentence = label + " 9403.40.9060)";
+    const codes = extractHsCodes(sentence);
+    assert.deepEqual(codes.map(code => code.digits), ["9403409060"], label);
+    assert.ok(sentence.includes(codes[0].evidence_text));
+  }
+});
+
+test("classification context detects headings within 30 characters without treating logistics numbers as codes", () => {
+  for (const prefix of ["classified under", "classify under", "under heading", "subheading", "tariff heading", "归类为", "归入", "归到", "品目", "税目"]) {
+    assert.deepEqual(findDraftHsMentions(prefix + " (proposed) 9403.40.9060"), ["9403409060"], prefix);
+  }
+  assert.deepEqual(findDraftHsMentions("Classified under heading 9617.00."), ["961700"]);
+  assert.deepEqual(findDraftHsMentions("Under heading 9403 40 9060 or 8517.62"), ["9403409060", "851762"]);
+  assert.deepEqual(findDraftHsMentions("归类为" + "请".repeat(31) + "123456"), []);
+  for (const phrase of ["2026-12-15", "2026", "1998", "USD 123456", "123456 USD", "$123456", "PO #123456", "PO TP-1213",
+    "订单号 19617001", "PO 9617 00 0090", "123456 kg", "123456 cbm", "123456 pcs", "123456 cartons", "123456 件", "123456箱", "123456托"]) {
+    assert.deepEqual(findDraftHsMentions("Under heading " + phrase), [], phrase);
+    assert.deepEqual(extractHsCodes("HS code is " + phrase), [], phrase);
+  }
+});
+
+test("label separators and nearby dates or quantities do not truncate a valid code", () => {
+  assert.deepEqual(findDraftHsMentions("HS6-123456"), ["123456"]);
+  assert.deepEqual(findDraftHsMentions("HS 851762. 2026-12-15"), ["851762"]);
+  assert.deepEqual(findDraftHsMentions("HS 851762 2026-12-15"), ["851762"]);
+  assert.deepEqual(findDraftHsMentions("HS 851762/940340"), ["851762", "940340"]);
+  assert.deepEqual(findDraftHsMentions("HS code is 9403.40 or 123456"), ["940340", "123456"]);
+  assert.deepEqual(findDraftHsMentions("HS 851762 50 pieces"), ["851762"]);
+});
+
+for (const [en, zh] of [
+  ["The HS code is 123456.", "税号为 123456。"],
+  ["The HS code should be 9617.00.", "海关编码可能是 9617.00。"],
+  ["Classified under heading 9617.00.", "建议归入 961700。"],
+  ["HS code (123456)", "商品编码（123456）"],
+  ["Please use 96170000.", "请用 9617.00.00。"],
+  ["Please use 9617000090.", "请用 9617 00 0090。"],
+]) {
+  test("Live rejects ungrounded bilingual classification: " + en, async t => {
+    mockLive(t, () => ({ hs_reference: { hs6: ["961700"] }, draft_en: en, draft_zh: zh }));
+    const result = await post(bottle, "192.0.2.2");
+    assert.equal(result.mode, "live");
+    assert.deepEqual(result.analysis.hs6_candidates.value, ["961700"]);
+    assert.equal(result.draft_source, "rule_fallback");
+    assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "rule_fallback" });
+    assert.doesNotMatch(result.draft.en + result.draft.zh, /123456|9617[. ]?00/);
+  });
+}
+
+test("Live may repeat an explicit natural-language code in both languages", async t => {
+  mockLive(t, () => ({ draft_en: "The HS code is 9403.40.", draft_zh: "税号为 940340。" }));
+  for (const text of ["The HS code is 9403.40.", "税号为 940340"]) {
+    const result = await post(text, "192.0.2.2");
+    assert.equal(result.analysis.hs_assessment.source, "explicit");
+    assert.deepEqual(result.analysis.hs6_candidates.value, ["940340"]);
+    assert.deepEqual(result.draft_sources, { en: "ai", zh: "ai" });
+    assert.match(result.draft.en, /9403\.40/);
+    assert.match(result.draft.zh, /940340/);
+  }
+});
 for (const code of ["HS 961700", "961700", "9617.00", "9617 00"]) {
   test("Live preserves the internal candidate but rejects both customer drafts containing " + code, async t => {
     mockLive(t, () => ({
@@ -239,6 +302,98 @@ test("original codes may be repeated but another six-digit code is not authorize
 
 const cabinet = "Flat-packed kitchen cabinet sets for permanent wall installation. MDF panels and solid oak doors.";
 const order = (line: string, rows: string) => "PO TP-1213. " + line + ": Furniture parts\n--- Attachment: 02_PL.txt ---\nPO TP-1213. " + rows;
+
+test("an unrelated explicit cabinet code never authorizes a vague line", () => {
+  const first = "Line 1 (SKU FP-01)";
+  const second = "Line 2 (SKU CAB-02): " + cabinet + " HS 940340";
+  for (const rows of [second, first + ": Furniture parts\n" + second]) {
+    const input = order(first, rows);
+    const result = local(input);
+    assert.deepEqual(extractHsCodes(input), []);
+    assert.equal(result.commodity_clarity?.status, "vague");
+    assert.equal(result.hs_assessment?.source, "missing");
+    assert.equal(result.hs6_candidates, null);
+    assert.ok(result.warnings.some(w => w.code === "vague_commodity"));
+    assert.equal(buildPrecheck({ text: input }).commodityReview.hs6_candidates, null);
+  }
+  for (const identifier of ["Line 2", "SKU CAB-02", "Line 1 (SKU CAB-02)"]) {
+    assert.deepEqual(extractHsCodes(order("Commodity", identifier + ": " + cabinet + " HS 940340")), []);
+  }
+});
+
+test("a specific long-tail SKU cannot inherit the name, explicit code or local reference of another row", () => {
+  const name = "304 stainless steel vacuum insulated water bottles";
+  for (const other of [cabinet, cabinet + " HS 940340", "Wi-Fi routers HS 851762"]) {
+    const input = order("Line 1 (SKU WB-01)", "Line 2 (SKU CAB-02): " + other).replace("Furniture parts", name);
+    const result = local(input);
+    assert.equal(result.commodity?.value, name);
+    assert.deepEqual(extractHsCodes(input), []);
+    assert.equal(result.hs6_candidates, null);
+    assert.equal(suggestLocalHs6(input), null);
+    assert.equal(result.hs_assessment?.source, "missing");
+  }
+});
+
+test("Chinese and case-insensitive attachment headings keep the same SKU boundary in precheck", () => {
+  for (const heading of ["附件：", "attachment:", "ATTACHMENT:"]) {
+    const text = order("Line 1 (SKU FP-01)", "Line 2 (SKU CAB-02): " + cabinet + " HS 940340").replace("Attachment:", heading);
+    const check = buildPrecheck({ text });
+    assert.deepEqual(extractHsCodes(text), []);
+    assert.equal(local(text).hs6_candidates, null);
+    assert.equal(check.commodityReview.hs6_candidates, null);
+    assert.doesNotMatch(check.modelEvidence, /CAB-02|cabinet|940340/i);
+  }
+});
+
+test("a packing table with a different SKU cannot overwrite the original commodity", () => {
+  const name = "304 stainless steel vacuum insulated water bottles";
+  const input = order("Line 1 (SKU WB-01)", "\nCommodity | Dimensions (cm) | Cartons\nLine 2 (SKU CAB-02) Kitchen cabinet sets MDF | 10x20x30 | 2")
+    .replace("Furniture parts", name);
+  assert.equal(local(input).commodity?.value, name);
+  assert.equal(local(input).hs6_candidates, null);
+});
+
+test("Live excludes other packing rows from model input, HS suggestions and draft permissions", async t => {
+  const name = "304 stainless steel vacuum insulated water bottles";
+  const input = order("Line 1 (SKU WB-01)", "Line 2 (SKU CAB-02): " + cabinet + " HS 940340").replace("Furniture parts", name);
+  const requests: string[] = [];
+  mockLive(t, user => {
+    requests.push(user);
+    return { reply_priority: "shipment", commodity: { value: "kitchen cabinet sets", evidence_text: cabinet }, hs_reference: { hs6: ["940340"] },
+      draft_en: "HS code is 940340.", draft_zh: "税号为 940340。" };
+  });
+  for (const compliance of [false, true]) {
+    const result = await post(input, "192.0.2.3", compliance);
+    assert.equal(result.mode, "live");
+    assert.equal(result.analysis.commodity.value, name);
+    assert.equal(result.analysis.hs6_candidates, null);
+    assert.deepEqual(result.draft_sources, { en: "rule_fallback", zh: "rule_fallback" });
+  }
+  assert.equal(requests.length, 2);
+  for (const request of requests) {
+    assert.ok(request.includes(name));
+    assert.doesNotMatch(request, /CAB-02|cabinet|940340/i);
+  }
+});
+
+test("only the exact packing row authorizes its code", () => {
+  const input = order("Line 1 (SKU FP-01)", "Line 1 (SKU FP-01): " + cabinet + " HS 9403.40.9060\nLine 2 (SKU X): Wi-Fi routers HS 851762");
+  const result = local(input);
+  assert.deepEqual(extractHsCodes(input).map(c => c.digits), ["9403409060"]);
+  assert.equal(result.hs_assessment?.source, "explicit");
+  assert.deepEqual(result.hs6_candidates?.value, ["940340"]);
+  assert.equal(result.commodity_clarity?.status, "clarified_by_attachment");
+});
+
+test("a single item retains a leading HS line, including code-only and attachment-only documents", () => {
+  const input = attached("PO TP-1213. HS 9403.40.9060.\n" + cabinet);
+  assert.equal(local(input).commodity_clarity?.status, "clarified_by_attachment");
+  assert.equal(local(input).hs_assessment?.codes[0].raw, "9403.40.9060");
+  assert.deepEqual(extractHsCodes(attached("PO TP-1213. HS 940340.")).map(c => c.digits), ["940340"]);
+  const files = "--- Attachment: a.txt ---\nPO TP-1213. Line 1: HS 940340\n--- Attachment: b.txt ---\nPO TP-1213. Line 2: HS 851762";
+  assert.deepEqual(extractHsCodes(files).map(c => c.digits), ["940340", "851762"]);
+  assert.deepEqual(local(files).hs6_candidates?.value, ["940340", "851762"]);
+});
 
 test("same PO alone cannot connect different lines, conflicting SKUs or an unresolved packing row", () => {
   const first = "Line 1 (SKU FP-01)";

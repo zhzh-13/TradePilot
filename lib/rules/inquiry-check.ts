@@ -1,7 +1,7 @@
 import reference from "../../data/freight-reference-kb.json";
 import type { InquiryAnalysis, InquiryInput } from "../../shared/schema";
 import { cargoMentions, genericCommodityPattern } from "./inquiry-cargo";
-import { reviewCommodity, stripHsSuffix, usDestination } from "./hs-commodity";
+import { attachmentHeading, reviewCommodity, scopedEvidence, stripHsSuffix, usDestination } from "./hs-commodity";
 import type { InquiryMissingField } from "./inquiry-reply";
 
 const oceanOrigins = [
@@ -143,7 +143,6 @@ const serviceDestination = /\b(?:air|ocean|sea)(?:[ \t-]+(?:freight|rates?|shipm
 const incompleteAddress = /\b(?:detailed|full|street) (?:pickup )?address (?:omitted|withheld|to follow)\b|(?:详细地址|详细门牌|门牌号?)[^）)]{0,8}(?:略|待确认)|\[[^\]\r\n]*\bredacted\b[^\]\r\n]*\]/i;
 const doorToDoor = /\bdoor[ -]+to[ -]+door\b|门到门/i;
 const sectionHeading = /^[ \t]*(?:(?:[-–—]{2,}|attachment[ \t]+extract[ \t]*[-–—:])[ \t]*)?(?:同[ \t]*PO[ \t]*|commercial[ \t]+)?(customer email|客户邮件|packing list|箱单|important notice|重要声明|(?:sea[ \t]+)?transport report|MSDS|SDS)(?:[ \t]*[（(][^)）\r\n]*[)）])?[ \t]*(?:[-–—]{2,}[ \t]*)?(?:[:：][ \t]*|(?=\r?$))/gim;
-const attachmentHeading = /^[ \t]*---[ \t]*(?:attachment|附件)[:：][^\r\n]*?---[ \t]*(?=\r?$)/gim;
 const attachmentPageLabel = /^\[附件[:：] [^\r\n]* · 第 \d+ 页(?:（扫描件视觉识别）)?\]\r?$/gm;
 const packingHeading = /^(?:packing list|箱单)$/i;
 const mailHeading = /^(?:customer email|客户邮件)$/i;
@@ -235,7 +234,7 @@ function inquirySources(input: InquiryInput) {
   const inheritedPickup = /\b(?:pick[- ]?up|collection) (?:address|place|location|point)\b|(?:提货|揽收)(?:地址|地|点)/i.test(carry)
     ? pickupLocation(previousMail) : null;
   const inheritedDestination = /\bdestination\b|目的(?:地|城市|地址)/i.test(carry) ? destinationLocation(previousMail) : null;
-  return { current, rawBody: input.body, currentStart, currentEnd, packing, subject, shipment, amended,
+  return { current, rawBody: input.body, currentStart, currentEnd, packing, subject, shipment, amended, attachmentOnly: !!attachedMail,
     inheritedReadyDate, inheritedPickup, inheritedDestination };
 }
 
@@ -524,7 +523,18 @@ function activeShipmentText({ subject, shipment, amended, inheritedReadyDate, in
     inheritedDestination?.evidence_text].filter(Boolean).join("\n");
 }
 
-export const shipmentText = (input: InquiryInput) => activeShipmentText(inquirySources(input));
+function commodityDocuments({ current, subject, packing, amended, attachmentOnly, rawBody }: ReturnType<typeof inquirySources>) {
+  if (attachmentOnly) return rawBody.replace(attachmentPageLabel, "");
+  if (amended) return [current];
+  const mail = [subject, current].filter(Boolean).join("\n");
+  return [mail, ...packing.map(item => item.text.replace(attachmentPageLabel, ""))];
+}
+
+export function shipmentText(input: InquiryInput) {
+  const sources = inquirySources(input);
+  if (sources.amended || !sources.packing.length && !sources.attachmentOnly) return activeShipmentText(sources);
+  return scopedEvidence(commodityDocuments(sources)).texts.filter(Boolean).join("\n");
+}
 
 function dimensionsFromMatch(match: RegExpExecArray, headingUnit?: string) {
   const units = [match[2], match[4], match[6]].map((unit) => unit ?? headingUnit).map((unit) => {
@@ -707,11 +717,11 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
     ? destinations(labeledDestination.value, air ? airDestinations : oceanDestinations) : result.pod) ?? fallback?.pod ?? null;
   const pol = (exwRouteWithoutMode || parallel ? null : airports?.first ?? result.pol) ?? fallback?.pol ?? null;
   const originOptions = airports?.options;
-  const packingSource = amended ? shipment : [subject, shipment].filter(Boolean).join("\n");
-  const packing = packageSizes(packingSource);
   const mail = amended ? current : [subject, current].filter(Boolean).join("\n");
-  const documents = amended ? [mail] : [mail, ...sources.packing.map(item => item.text.replace(attachmentPageLabel, ""))];
-  const review = reviewCommodity(documents, usDestination(mail, pod?.value));
+  const scope = scopedEvidence(commodityDocuments(sources));
+  const packingSource = scope.texts.filter(Boolean).join("\n");
+  const packing = packageSizes(packingSource);
+  const review = reviewCommodity(scope, usDestination(mail, pod?.value));
   const commodity = review.commodity_clarity.status !== "specific" ? review.commodity
     : result.commodity ?? packing.commodity ?? review.commodity;
   const checkTotals = !!conflict || hasPackageMeasure(packingSource);
@@ -881,9 +891,9 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
 
 export function analyzeLocally(input: InquiryInput): InquiryAnalysis {
   const sources = inquirySources(input);
-  const { current, subject, shipment, amended } = sources;
+  const { current, subject, amended } = sources;
   const text = [subject, current].filter(Boolean).join("\n");
-  const packingSource = amended ? shipment : [subject, shipment].filter(Boolean).join("\n");
+  const packingSource = scopedEvidence(commodityDocuments(sources)).texts.filter(Boolean).join("\n");
   const container = reportedContainer(amended ? current : text);
   const modeText = requestText(sources);
   const explicitAir = modeText.match(airRequest);

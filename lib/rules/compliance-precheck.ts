@@ -1,5 +1,5 @@
 import { insertChineseSnippet, insertEnglishSnippet, type ReplyDraft } from "../desk-draft";
-import { orderNumber, reviewCommodity, usDestination } from "./hs-commodity";
+import { attachmentHeading, orderNumber, reviewCommodity, scopedEvidence, usDestination } from "./hs-commodity";
 
 export const snapshotDate = "2026-12-13";
 export const stages = ["初询", "正式报价", "订舱前"] as const;
@@ -63,10 +63,10 @@ const clauses = (text: string) => text.normalize("NFKC").split(/(?:\r?\n|[。；
   .map(value => value.trim()).filter(value => value && !injection.test(value));
 
 function sourcesFor(body: string, attachments: AttachmentEvidence[]) {
-  const sections = body.split(/^--- Attachment: ([^\r\n]+?) ---[ \t]*\r?$/m);
+  const sections = body.split(attachmentHeading);
   const documents = [{ id: "mail", name: "客户邮件", text: sections[0] }, ...attachments];
   for (let index = 1; index < sections.length; index += 2) {
-    documents.push({ id: "section-" + index, name: sections[index], text: sections[index + 1] });
+    documents.push({ id: "section-" + index, name: sections[index].trim(), text: sections[index + 1] });
   }
   return documents.map(({ id, name, text }): Source => ({
     sourceId: id, label: name, text, po: orderNumber(text),
@@ -349,12 +349,14 @@ export function buildPrecheck({ text, attachments = [], stage = "初询", review
   const next = mustPause ? "普通运费可先询。暂停涉及冲突的承诺，由对应岗位人工复核。"
     : us && fixed ? "可先询运费，暂缓确认 DDP 固定总价，税费待进口侧复核。"
     : findings[0]?.next ?? "核对本票路线、货况及适用的承运条件。";
-  const commodityReview = reviewCommodity(active.map(source => source.text), us || usDestination(mail));
+  const scope = scopedEvidence(active.map(source => source.text));
+  const commodityReview = reviewCommodity(scope, us || usDestination(mail));
+  const modelEvidence = scope.texts.flatMap(clauses).join("\n").replace(/\b(?:\d[ -]?){12,19}\b/g, "[已遮蔽]");
   const questions = findings.flatMap(finding => finding.questions);
   const followUp = commodityReview.commodity_clarity.follow_up;
   if (followUp) questions.push({ id: "commodity-clarity", ...followUp });
   return { inquiryId, inputVersion, stage, as_of_date: snapshotDate, po, separate, sources: active, findings, docs, readiness, next,
-    modelEvidence: combined, questions, commodityReview, screening: "未筛查" as const,
+    modelEvidence, questions, commodityReview, screening: "未筛查" as const,
     facts: { destination, route: route ?? null, transport, incoterm, pickup, pol, manufacturing_country, declared_origin_country, dispatch_country,
       transit_countries, material_harvest_country, roles, containers: qty(boxes ?? undefined), unitType, gross, pieces, pallets,
       value: amounts[0] ? { currency: amounts[0].currency, amount: amounts[0].value } : null, commodity, magnetic,

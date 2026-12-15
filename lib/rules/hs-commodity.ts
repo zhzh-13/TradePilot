@@ -16,33 +16,49 @@ export function orderNumber(text: string) {
   return text.match(/\bP\.?O\.?(?:[ \t]*(?:no\.?|number))?[ \t:#：]+([A-Z0-9]+(?:[-_/][A-Z0-9]+)*)\b/i)?.[1].toUpperCase() ?? null;
 }
 
+export const attachmentHeading = /^[ \t]*---[ \t]*(?:attachment|附件)[:：]([^\r\n]*?)---[ \t]*(?=\r?$)/gim;
+
 function currentDocuments(input: Documents) {
   const [mail = "", ...attachments] = typeof input === "string"
-    ? input.split(/^[ \t]*---[ \t]*(?:attachment|附件)[:：][^\r\n]*?---[ \t]*\r?$/gim) : input;
+    ? input.split(attachmentHeading).filter((_, index) => index % 2 === 0) : input;
   const po = orderNumber(mail) ?? (!mail.trim() ? attachments.map(orderNumber).find(Boolean) ?? null : null);
   return [mail, ...attachments.filter(text => orderNumber(text) === po)];
 }
 
 // A second code may share the first code's label. Never scan unlabeled weights, dates or PO numbers.
-const hsLabel = /(?:\b(?:HS6?|HTS(?:US)?|tariff|commodity[ \t]+codes?)(?:[ \t]*codes?)?\b|税号|海关编码|商品编码)[ \t]*[:：#-]?[ \t]*/gi;
-const hsNumber = /(?:\d{4}[. \t]+\d{1,2}(?:[. \t]+\d{1,4}(?![ \t]*(?:cartons?|ctns?|pcs|kg|cbm|件|箱|托)))?|\d{6}[. \t]+\d{2,4}(?![ \t]*(?:cartons?|ctns?|pcs|kg|cbm|件|箱|托))|\d{4,})(?![A-Za-z0-9]|\.\d)/iy;
+const hsLabel = /(?:\b(?:HS6?|HTS(?:US)?|tariff)(?:[ \t]*codes?)?\b|\b(?:commodity|customs)[ \t]+codes?\b|税号|海关编码|商品编码|税则编码)[ \t]*(?:(?:[:：#(（-]|\b(?:is|are|was|be|may|might|could|should|would|of|as|under|number|no)\b\.?|为|是|可为|可能是|拟为|拟用|建议为|建议填|填报|参考|按)[ \t]*)*/gi;
+const classification = /\b(?:(?:classified|classify)\s+under|(?:under|tariff)\s+heading|subheading)\b|归类为|归入|归到|品目|税目/gi;
+const hsNumber = /(?:\d{4}(?:\.|[ \t]+)\d{1,2}(?:(?:\.|[ \t]+)\d{1,4})?|\d{6}(?:\.|[ \t]+)\d{2,4}|\d{4,})(?![A-Za-z0-9]|\.\d|[-/]\d{1,2}(?!\d)|[ \t]*(?:cartons?|ctns?|pcs|pieces?|pallets?|kg|cbm|lbs?|件|箱|托|千克|公斤))/iy;
 
 export function stripHsSuffix(name: string) {
   const label = name.search(hsLabel);
   return label > 0 ? name.slice(0, label).replace(/[.。 \t]+$/, "") : name;
 }
 
-export function extractHsCodes(input: Documents) {
+function codeAt(text: string, offset: number) {
+  hsNumber.lastIndex = offset;
+  const raw = hsNumber.exec(text)?.[0];
+  if (!raw) return;
+  const digits = raw.replace(/\D/g, "");
+  const before = text.slice(Math.max(0, offset - 30), offset);
+  const after = text.slice(offset + raw.length);
+  if (/(?:[$¥€£]|\b(?:USD|CNY|RMB|EUR|GBP|HKD|P\.?O\.?|order|invoice)|订单号?|金额|货值)(?:\s*(?:no\.?|number))?[\s#：:-]*(?:[A-Z0-9]+[-_/])*$/i.test(before)
+    || /^\s*(?:USD|CNY|RMB|EUR|GBP|HKD|美元|元|年|%)/i.test(after)
+    || /^(?:19|20)\d{2}(?:(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))?$/.test(digits)
+    || /\b\d{1,2}[-./]$/.test(before)) return { raw, digits: null };
+  return { raw, digits };
+}
+
+function explicitCodes(documents: string[]) {
   const codes: Assessment["codes"] = [];
-  for (const text of currentDocuments(input)) {
+  for (const text of documents) {
     for (const match of text.matchAll(hsLabel)) {
       let start = match.index;
       let offset = start + match[0].length;
       while (offset < text.length) {
-        hsNumber.lastIndex = offset;
-        const raw = hsNumber.exec(text)?.[0];
-        if (!raw) break;
-        const digits = raw.replace(/\D/g, "");
+        const number = codeAt(text, offset);
+        if (!number?.digits) break;
+        const { raw, digits } = number;
         const prefix = digits.slice(0, 6);
         const chapter = Number(digits.slice(0, 2));
         let issue: string | undefined;
@@ -51,7 +67,7 @@ export function extractHsCodes(input: Documents) {
         else if (!mainHs6.test(prefix)) issue = "章号异常，请核对 01–97 章主商品编码。";
         const end = offset + raw.length;
         codes.push({ raw, digits, hs6: issue ? null : prefix, evidence_text: text.slice(start, end), issue });
-        const separator = text.slice(end).match(/^[ \t]*(?:[,，、/;；&]|\band\b)[ \t]*(?=\d{4,10}(?!\d)(?![ \t]*(?:kg|cbm|pcs|cartons?|件|箱)))/i);
+        const separator = text.slice(end).match(/^[ \t]*(?:[,，、/;；&]|\b(?:and|or)\b|或|和)[ \t]*(?=\d{4,10}(?!\d))/i);
         if (!separator) break;
         start = end + separator[0].length;
         offset = start;
@@ -59,6 +75,28 @@ export function extractHsCodes(input: Documents) {
     }
   }
   return codes;
+}
+
+export function extractHsCodes(input: Documents) {
+  return explicitCodes(scopedEvidence(input).texts);
+}
+
+export function findDraftHsMentions(draftText: string): string[] {
+  const text = draftText.normalize("NFKC");
+  const digits = new Set(explicitCodes([text]).map(code => code.digits));
+  for (const context of text.matchAll(classification)) {
+    const start = context.index + context[0].length;
+    let end = start;
+    for (const match of text.slice(start, start + 34).matchAll(/(?<![A-Za-z0-9])\d{4}/g)) {
+      const offset = start + match.index;
+      if (offset < end) continue;
+      const number = codeAt(text, offset);
+      if (!number) continue;
+      end = offset + number.raw.length;
+      if (number.digits && number.digits.length <= 10) digits.add(number.digits);
+    }
+  }
+  return [...digits];
 }
 
 const categories = [
@@ -140,7 +178,7 @@ const references: [RegExp, string][] = [
   [/\bcotton (?:knitted )?t[- ]shirts?\b|纯棉T恤/i, "610910"],
   [/\b(?:electric )?vacuum cleaners?\b|家用吸尘器/i, "850811"],
 ];
-const specificProduct = /\b(?:(?:stainless )?steel parts|(?:metal|iron|steel) (?:brackets?|hinges?|fasteners?|doors?|frames?)|(?:vacuum )?insulated water bottles?|(?:knitted |woven )?t[- ]shirts?|(?:stainless )?steel screws?|brake pads?|wooden chairs?|(?:cotton|denim) trousers?|(?:leather|running) shoes|(?:industrial|electronic) (?:controllers|sensors)|ethyl alcohol|sodium chloride)\b|钢制零件|铁制支架|纯棉针织衫|木制餐椅|充电器|氯化钠/i;
+const specificProduct = /\b(?:(?:stainless )?steel parts|(?:metal|iron|steel) (?:brackets?|hinges?|fasteners?|doors?|frames?)|(?:(?:304 )?stainless steel )?(?:vacuum )?insulated water bottles?|(?:knitted |woven )?t[- ]shirts?|(?:stainless )?steel screws?|brake pads?|wooden chairs?|(?:cotton|denim) trousers?|(?:leather|running) shoes|(?:industrial|electronic) (?:controllers|sensors)|ethyl alcohol|sodium chloride)\b|钢制零件|铁制支架|纯棉针织衫|木制餐椅|充电器|氯化钠/i;
 
 function productIn(text: string) {
   for (const [pattern, hs6] of references) {
@@ -160,11 +198,12 @@ const hasDescription = (text: string) => Boolean(categoryOf(text) || productIn(t
 
 function itemsIn(text: string) {
   const rows: Item[] = [];
+  const leading: string[] = [];
   for (const line of text.split(/[\r\n;；]+/)) {
     let row: Item = { text: "" };
     let start = 0;
     for (const marker of line.matchAll(itemMarker)) {
-      if (/\bP\.?O\.?\s*$/i.test(line.slice(0, marker.index))) continue;
+      if (/\b(?:P\.?O\.?|HS6?|HTS(?:US)?|tariff|code)\s*$/i.test(line.slice(0, marker.index))) continue;
       const sku = marker[1]?.toUpperCase();
       // Adjacent line and SKU labels identify one row. Repeated labels start another.
       if (sku ? row.sku : row.line !== undefined) {
@@ -179,7 +218,10 @@ function itemsIn(text: string) {
     const previous = rows.at(-1);
     if (row.line !== undefined || row.sku || hasDescription(row.text) && (!previous || hasDescription(previous.text))) rows.push(row);
     else if (previous) previous.text += "\n" + row.text;
+    else if (row.text.trim()) leading.push(row.text);
   }
+  if (!rows.length && leading.length) return [{ text }];
+  if (rows.length === 1 && leading.length) rows[0].text = [...leading, rows[0].text].join("\n");
   return rows;
 }
 
@@ -191,19 +233,28 @@ function matchingRows(source: Item, packing: Item[], singleItem: boolean) {
   if (source.line !== undefined) {
     return packing.filter(row => row.line === source.line && !(source.sku && row.sku));
   }
-  if (source.sku || !singleItem || packing.length !== 1 || (packing[0].line ?? 1) !== 1) return [];
+  if (source.sku || !singleItem || packing.length !== 1 || packing[0].sku || packing[0].line !== undefined) return [];
   return packing;
+}
+
+export function scopedEvidence(input: Documents) {
+  const documents = currentDocuments(input);
+  const [mail, ...attachments] = documents;
+  const packing = attachments.flatMap(itemsIn);
+  const hasMail = !!mail.trim();
+  const rows = hasMail ? itemsIn(mail) : packing;
+  const items = rows.map(row => ({ row, linked: hasMail ? matchingRows(row, packing, rows.length === 1) : [] }));
+  const selected = new Set(items.flatMap(item => item.linked));
+  const texts = hasMail ? [mail, ...packing.filter(row => selected.has(row)).map(row => row.text)] : documents;
+  return { items, texts };
 }
 
 type Description = { clarity: Clarity; product: ReturnType<typeof productIn> };
 
-function describe(documents: string[]): Description {
-  const [mail, ...attachments] = documents;
-  const rows = itemsIn(mail);
-  const packing = attachments.flatMap(itemsIn);
+function describe({ items, texts }: ReturnType<typeof scopedEvidence>): Description {
   const specific: Clarity = { status: "specific", risks: [], required_elements: [] };
-  let result: Description = { clarity: specific, product: productIn(documents.join("\n")) };
-  for (const row of rows.length ? rows : packing) {
+  let result: Description = { clarity: specific, product: productIn(texts.join("\n")) };
+  for (const { row, linked } of items) {
     const category = categoryOf(row.text);
     if (!category) continue;
     const related = (product: Description["product"]) => product && (!category.related || category.related.test(product.name));
@@ -211,8 +262,7 @@ function describe(documents: string[]): Description {
     if (!placeholder && related(productIn(row.text))) continue;
     const matched_term = row.text.match(category.pattern)![0];
     const details = { matched_term, category: category.category, required_elements: category.elements };
-    const matches = matchingRows(row, packing, rows.length === 1);
-    const product = matches.length === 1 && rows.length ? productIn(matches[0].text) : null;
+    const product = linked.length === 1 ? productIn(linked[0].text) : null;
     if (related(product)) {
       result = { clarity: { ...details, status: "clarified_by_attachment", risks: [] }, product };
       continue;
@@ -225,7 +275,7 @@ function describe(documents: string[]): Description {
 }
 
 export function assessCommodityClarity(input: Documents): Clarity {
-  return describe(currentDocuments(input)).clarity;
+  return describe(scopedEvidence(input)).clarity;
 }
 
 function localReference(product: Description["product"]) {
@@ -234,14 +284,15 @@ function localReference(product: Description["product"]) {
 }
 
 export function suggestLocalHs6(input: Documents) {
-  if (extractHsCodes(input).some(code => code.hs6)) return null;
-  return localReference(describe(currentDocuments(input)).product);
+  const scope = scopedEvidence(input);
+  if (explicitCodes(scope.texts).some(code => code.hs6)) return null;
+  return localReference(describe(scope).product);
 }
 
-export function reviewCommodity(input: Documents, us: boolean) {
-  const documents = currentDocuments(input);
-  const codes = extractHsCodes(documents);
-  const { clarity, product } = describe(documents);
+export function reviewCommodity(input: Documents | ReturnType<typeof scopedEvidence>, us: boolean) {
+  const scope = typeof input === "object" && "texts" in input ? input : scopedEvidence(input);
+  const codes = explicitCodes(scope.texts);
+  const { clarity, product } = describe(scope);
   const valid = codes.filter(code => code.hs6);
   const reference = valid.length ? null : localReference(product);
   const assessment: Assessment = {
