@@ -50,10 +50,11 @@ h1, h2, h3 { font-weight: 680; line-height: 1.35; }
 .brand b { font-size: 22px; line-height: 1; }
 .brand-cn { padding-inline-start: 9px; border-inline-start: 1px solid var(--line); font-size: 15px; font-weight: 650; }
 .main-nav { display: flex; align-self: stretch; gap: 18px; }
-.main-nav a { display: inline-flex; align-items: center; gap: 7px; padding: 2px 3px 0; border-bottom: 2px solid transparent; white-space: nowrap; color: #425d72; font-weight: 600; }
+.main-nav a { position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 2px 3px 0; border-bottom: 2px solid transparent; white-space: nowrap; color: #425d72; font-weight: 600; }
 .main-nav a:hover { color: var(--accent); }
 .main-nav a[aria-current] { color: var(--navy); border-color: #045cf8; }
 .nav-short-label { display: none; }
+.nav-pending { position: absolute; inset: auto 3px -2px; height: 2px; background: var(--accent); }
 .topbar :focus-visible { outline-offset: -2px; }
 .topbar[data-home] {
   position: fixed; inset: 0 0 auto; z-index: 5;

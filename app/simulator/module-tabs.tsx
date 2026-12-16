@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { Button, Tabs } from "@/components/ui";
 import { WorkspaceTour } from "@/components/workspace-tour";
 import { ASK_HANDOVER, type HandoffOffer, type NegotiationPort } from "@/lib/rules/incotermsHandoff";
-import { IncotermsWorkspace } from "./incoterms/workspace";
 import { SimulatorWorkspace } from "./workspace";
 import styles from "./workspace.module.css";
 
+const IncotermsWorkspace = dynamic(() => import("./incoterms/workspace").then(module => module.IncotermsWorkspace), {
+  loading: () => <p role="status">正在打开贸易术语…</p>,
+});
 type Mode = "negotiation" | "incoterms";
 const preference = "tradepilot.simulator.module";
 const modules: { value: Mode; label: string }[] = [
@@ -27,6 +30,7 @@ export function SimulatorModules({ initialMode, subtitle, date, negotiation }: {
   initialMode?: Mode; subtitle: string; date: string; negotiation: ComponentProps<typeof SimulatorWorkspace>;
 }) {
   const [mode, setMode] = useState<Mode>(initialMode ?? "negotiation");
+  const [showIncoterms, setShowIncoterms] = useState(initialMode === "incoterms");
   const [fromNegotiation, setFromNegotiation] = useState(false);
   const handoff = useRef<NegotiationPort>(null);
   const [offer, setOffer] = useState<HandoffOffer | null>(null);
@@ -48,6 +52,7 @@ export function SimulatorModules({ initialMode, subtitle, date, negotiation }: {
       setOffer(null);
       setNotice("");
       setMode(next);
+      if (next === "incoterms" && query.get("context") !== "negotiation") setShowIncoterms(true);
       setFromNegotiation(next === "incoterms" && query.get("context") === "negotiation");
       remember(next);
     }
@@ -68,6 +73,7 @@ export function SimulatorModules({ initialMode, subtitle, date, negotiation }: {
     setCopyOnly(false);
     window.history.pushState(null, "", url);
     setMode(next);
+    if (next === "incoterms" && !lookup) setShowIncoterms(true);
     setFromNegotiation(lookup);
     remember(next);
   }
@@ -121,7 +127,7 @@ export function SimulatorModules({ initialMode, subtitle, date, negotiation }: {
         </div>
         {notice && <p role="status">{notice}</p>}
       </div>}
-      <div hidden={fromNegotiation}><IncotermsWorkspace active={mode === "incoterms" && !fromNegotiation} /></div>
+      {showIncoterms && <div hidden={fromNegotiation}><IncotermsWorkspace active={mode === "incoterms" && !fromNegotiation} /></div>}
       {fromNegotiation && <IncotermsWorkspace active={mode === "incoterms"} lookup />}
     </section>
   </>;

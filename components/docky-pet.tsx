@@ -428,7 +428,8 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   }
   const [scene, ...shortcuts] = scenes[route];
   const pose = activeTour?.pose ?? (busy ? "scan" : mood);
-  const showModel = has3dModel && (mobile === false || open);
+  // Keep WebGL startup off the workspace navigation path.
+  const showModel = has3dModel && (open || (mobile === false && (route === "home" || touring)));
   const hint = inSimulator ? simulator?.hint : undefined;
   const guideLabel = simulator?.reminder ?? hint?.bubble ?? "点我看本关提示与参考邮件";
 

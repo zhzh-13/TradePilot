@@ -47,20 +47,32 @@ type CoachMode = "rewrite" | "review";
 type Rewrite = { rewrite: string; rewriteZh?: string | null };
 type CoachResponse = { ok: false; error: string } | ({ ok: true } & Rewrite) | { ok: true; coaching: SimulatorCoaching };
 
+// Written by the mounted client only. Keep one rehearsal across routes in the current tab.
+let currentRehearsal: {
+  exercise: Exercise;
+  actions: SimulatorAction[];
+  session: SimulatorResult | null;
+  rewritten: Record<number, string>;
+  draft: string;
+  suggestion: Rewrite | null;
+  coaching: SimulatorCoaching | null;
+  cardExample?: KnowledgeCard;
+} | undefined;
+
 export function SimulatorWorkspace({ active = true, source, handoff, opening, stages, operationNames, knowledge, reviewTags, initialHint, initialProgress }: Props) {
-  const [exercise, setExercise] = useState<Exercise>("guide");
-  const [actions, setActions] = useState<SimulatorAction[]>([]);
-  const [session, setSession] = useState<SimulatorResult | null>(null);
-  const [rewritten, setRewritten] = useState<Record<number, string>>({});
-  const [draft, setDraft] = useState("");
+  const [exercise, setExercise] = useState<Exercise>(currentRehearsal?.exercise ?? "guide");
+  const [actions, setActions] = useState<SimulatorAction[]>(currentRehearsal?.actions ?? []);
+  const [session, setSession] = useState<SimulatorResult | null>(currentRehearsal?.session ?? null);
+  const [rewritten, setRewritten] = useState<Record<number, string>>(currentRehearsal?.rewritten ?? {});
+  const [draft, setDraft] = useState(currentRehearsal?.draft ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [coachMode, setCoachMode] = useState<CoachMode | null>(null);
   const [coachError, setCoachError] = useState("");
-  const [suggestion, setSuggestion] = useState<Rewrite | null>(null);
+  const [suggestion, setSuggestion] = useState<Rewrite | null>(currentRehearsal?.suggestion ?? null);
   const [fillNotice, setFillNotice] = useState("");
-  const [coaching, setCoaching] = useState<SimulatorCoaching | null>(null);
-  const [cardExample, setCardExample] = useState<KnowledgeCard>();
+  const [coaching, setCoaching] = useState<SimulatorCoaching | null>(currentRehearsal?.coaching ?? null);
+  const [cardExample, setCardExample] = useState<KnowledgeCard | undefined>(currentRehearsal?.cardExample);
   const { knowledgeCards } = useLocalAssets();
   const pending = useRef(false);
   const reminder = useRef("");
@@ -75,6 +87,10 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
   const processing = busy || coachMode !== null;
   const hint = session?.hint ?? initialHint;
   const canFill = !processing && !atLimit && !done && Boolean(hint.sampleEn);
+
+  useEffect(() => {
+    currentRehearsal = { exercise, actions, session, rewritten, draft, suggestion, coaching, cardExample };
+  }, [exercise, actions, session, rewritten, draft, suggestion, coaching, cardExample]);
 
   // The action list is replaced on every submitted turn and on restart, even at the same stage.
   const revision = useMemo(() => Symbol("negotiation-turn"), [actions, exercise]);
