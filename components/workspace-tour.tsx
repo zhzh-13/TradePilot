@@ -14,16 +14,17 @@ const tours: Record<TourRoute, Tour> = {
   desk: {
     title: "询盘工作台",
     steps: [
-      { title: "询盘原文与输入区", body: "粘贴客户邮件、切换测试询盘，或拖入 PDF 与截图。", target: "desk-inquiry" },
-      { title: "成单诊断与风险", body: "解析后查看跟单建议、风险提示和原文证据。点击「查相关经验」可查看该项的处理方法。", target: "desk-analysis" },
-      { title: "航线资源与内部策略", body: "查看航线与内部策略，切换到「前辈怎么说」可查本票相关话题。内部信息不要发给客户。", target: "desk-routes" },
-      { title: "对外双语回信", body: "英文和中文草稿用于客户沟通，发送前核对确认条件，内部审批只留在工作流内。", target: "desk-reply" },
+      { title: "询盘原文与附件上传", body: "粘贴客户邮件或切换测试询盘。可拖入箱单 PDF、聊天截图或邮件附件，最多 3 份。选好回复语气后点击解析。", target: "desk-inquiry" },
+      { title: "右侧业务结果导航", body: "解析后在此切换「询盘概览」「字段与证据」等页签，查看成单诊断、模糊品名预警、多商品明细、包装对账及点名航司标签。", target: "desk-analysis" },
+      { title: "出海合规预审", body: "按中国出口、运输方式与目的国进口三组核对报价前准备度与逐行风险，查看政策与裁定依据。可人工核验，并将缺项补问一键采纳到草稿。", target: "desk-compliance", fallback: "desk-analysis" },
+      { title: "航线资源与前辈经验", body: "查看匹配的内部优势航线、外配航线和脱敏外采单。切到「前辈怎么说」可检索知乎经验并采纳适用话术。内部底价与审批信息切勿发给客户。", target: "desk-routes", fallback: "desk-analysis" },
+      { title: "对外双语回信", body: "展开中英文双语草稿，可人工编辑、AI 融稿，复制时会进行防泄露校验。发送前请核对确认条件，内部审批仅留在工作流内。", target: "desk-reply" },
     ],
   },
   simulator: {
     title: "出海实战沙盘",
     steps: [
-      { title: "六阶段轨迹", body: "沿着进度条完成接询盘、核货况、匹配方案、谈价、订舱和复盘。", target: "simulator-stages" },
+      { title: "六阶段轨迹与查责任", body: "沿进度条推进接询盘、核货况、匹配方案、谈价、订舱和复盘。遇到条款边界，可切到「贸易术语」页签对照。点「查责任」进入贸易条款沙盘，可把补问采纳到谈判草稿。", target: "simulator-stages" },
       { title: "采购对话区", body: "在这里和 Jordan 对话，所有发送内容都会经过原有规则检查。", target: "simulator-dialogue" },
       { title: "拦截后的合规改写", body: "发送触发拦截后，改写入口会出现在回复框下方。核对建议后再手动发送。", target: "simulator-rewrite", fallback: "simulator-composer" },
       { title: "操作与待核项", body: "根据货况推进操作，补齐待核字段和核验提醒。", target: "simulator-operations", fallback: "simulator-stages" },
@@ -33,19 +34,19 @@ const tours: Record<TourRoute, Tour> = {
   hub: {
     title: "资源库",
     steps: [
-      { title: "航线筛选与对比", body: "在航线资源视图按运输方式或关键词筛选，再对比时效和指导价。", target: "hub-compare", fallback: "hub-views" },
-      { title: "录入外部航线", body: "点击这里打开录入表单，粘贴同行报价后让 AI 填表，再人工核对。", target: "hub-route-entry" },
-      { title: "航线资源表", body: "在航线资源视图核对港口、服务、日期、箱型和费用。", target: "hub-route-table", fallback: "hub-views" },
-      { title: "前辈怎么说与知识卡", body: "按分类选卡，查看业务要点和相关经验，也可以用平铺或环形浏览。", target: "hub-knowledge", fallback: "hub-views" },
+      { title: "航线筛选与对比", body: "在航线资源视图按海运、空运或关键词筛选，再对比时效与指导价。", target: "hub-compare", fallback: "hub-views" },
+      { title: "录入外部航线", body: "点击「录入外部航线」，可粘贴同行报价让 AI 填表，再人工核对。也可点击右侧「录入知识卡」记录经验。", target: "hub-route-entry" },
+      { title: "航线资源表", body: "在航线资源表核对起讫地、服务、ETD/ETA、海运箱型或空运重量档，以及参考指导价。", target: "hub-route-table", fallback: "hub-views" },
+      { title: "知识卡浏览", body: "切到知识卡视图，按分类浏览业务要点、政策法规与履约复盘卡，支持平铺或环形查看。", target: "hub-knowledge", fallback: "hub-views" },
     ],
   },
   timeline: {
     title: "履约时间线",
     steps: [
-      { title: "订单与运输计划", body: "从这里选择订单或载入订舱演示单，先核对 ETD、ETA 和运输计划。", target: "timeline-order" },
-      { title: "节点登记与凭据白名单", body: "登记实际节点和凭据，并明确哪些凭据允许用于对客播报。", target: "timeline-execution" },
+      { title: "订单与运输计划", body: "选择海运或空运订单，或载入演示单，先核对 ETD、ETA 和运输计划。", target: "timeline-order" },
+      { title: "节点登记与凭据白名单", body: "登记实际节点、空运实测货况与凭据，明确哪些凭据允许用于对客播报。", target: "timeline-execution" },
       { title: "对客进度播报", body: "选定订单后，可按计划和实际节点生成双语播报，再人工核对。", target: "timeline-progress", fallback: "timeline-order" },
-      { title: "单票复盘与经验卡", body: "有实际记录后生成复盘，核对公开内容并保存可复用经验卡。", target: "timeline-review" },
+      { title: "单票复盘与经验卡", body: "有实际记录后可整理单票复盘或生成 AI 复盘。核对可公开的内容后，保存为经验卡，日后可在资源库查阅。", target: "timeline-review" },
     ],
   },
 };

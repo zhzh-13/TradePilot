@@ -34,6 +34,28 @@ test("API setup and workspace tours open from their manual triggers", () => {
   assert.doesNotMatch(workspace, /localStorage|readFlag|writeFlag|onSkip/);
 });
 
+test("workspace tour steps fit the available poses and reference Desk anchors", () => {
+  const workspace = readFileSync(new URL("../components/workspace-tour.tsx", import.meta.url), "utf8");
+  const spotlight = readFileSync(new URL("../components/spotlight-tour.tsx", import.meta.url), "utf8");
+  const desk = readFileSync(new URL("../app/desk/workspace.tsx", import.meta.url), "utf8");
+  const poses = spotlight.match(/const poses: DockyPose\[\] = \[([^\]]+)\]/)?.[1].match(/"[^"]+"/g);
+  assert.ok(poses?.length);
+  assert.ok(poses.length <= 5);
+
+  for (const [route, count] of Object.entries({ desk: 5, simulator: 5, hub: 4, timeline: 4 })) {
+    const steps = workspace.match(new RegExp("  " + route + ": \\{[\\s\\S]*?steps: \\[([\\s\\S]*?)\\n    \\]"))?.[1];
+    assert.ok(steps, route);
+    const targets = [...steps.matchAll(/target: "([^"]+)"/g)].map(([, target]) => target);
+    assert.equal(targets.length, count, route);
+    assert.ok(targets.length <= poses.length, route);
+    if (route !== "desk") continue;
+
+    assert.deepEqual(targets, ["desk-inquiry", "desk-analysis", "desk-compliance", "desk-routes", "desk-reply"]);
+    const attributes = [...desk.matchAll(/data-tour-target=("[^"]+"|\{[^}]+\})/g)].map(([, value]) => value);
+    for (const target of targets) assert.ok(attributes.some(value => value.includes('"' + target + '"')), target);
+  }
+});
+
 const settings = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"] as const;
 const previous = settings.map((name) => process.env[name]);
 beforeEach(() => {
