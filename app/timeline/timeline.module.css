@@ -17,15 +17,26 @@
   border-radius: 6px;
   background: #eaf4fbbf;
 }
-.toolbar label { flex-wrap: wrap; max-width: 100%; margin-right: auto; font-weight: 650; }
+.demoSwitch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.demoSwitch button { min-width: 64px; }
+.toolbar label { flex-wrap: wrap; max-width: 100%; font-weight: 650; }
 .toolbar select {
+  min-width: 0;
+  max-width: 100%;
   min-height: 40px;
   padding: 6px 10px;
   border: 1px solid #94b3c9;
   border-radius: 5px;
   background: var(--surface);
 }
-.toolbar a { margin-inline-end: 5px; min-height: 40px; }
+.toolbar a { margin-inline-start: auto; min-height: 40px; }
 .dispatch {
   display: grid;
   grid-template: "manifest execution" auto "review execution" 1fr / minmax(0, .95fr) minmax(0, 1.65fr);

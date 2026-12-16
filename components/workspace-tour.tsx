@@ -42,7 +42,7 @@ const tours: Record<TourRoute, Tour> = {
   timeline: {
     title: "履约时间线",
     steps: [
-      { title: "订单与运输计划", body: "从这里选择订单或载入订舱演示单，先核对 ETD、ETA 和运输计划。", target: "timeline-order" },
+      { title: "订单与运输计划", body: "点击「海运」或「空运」切换演示订单。已有成交订单可从「其他订单」选择。先核对 ETD、ETA 和运输计划。", target: "timeline-order" },
       { title: "节点登记与凭据白名单", body: "登记实际节点和凭据，并明确哪些凭据允许用于对客播报。", target: "timeline-execution" },
       { title: "对客进度播报", body: "选定订单后，可按计划和实际节点生成双语播报，再人工核对。", target: "timeline-progress", fallback: "timeline-order" },
       { title: "单票复盘与经验卡", body: "有实际记录后生成复盘，核对公开内容并保存可复用经验卡。", target: "timeline-review" },

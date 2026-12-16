@@ -101,8 +101,8 @@ export function readDockyContext(route: DockyRoute, { externalRoutes, knowledgeC
       return JSON.stringify({ localRoutes: lanes.length, lanes: [...new Set(lanes)].slice(0, 30), localKnowledgeCards: knowledgeCards.length });
     }
     case "timeline": {
-      const select = document.querySelector<HTMLSelectElement>('[data-tour-target="timeline-order"] select');
-      const order = select && !select.selectedOptions[0]?.disabled ? orders[select.selectedIndex] : undefined;
+      const selectedId = document.querySelector('[data-tour-target="timeline-order"]')?.getAttribute("data-selected-order");
+      const order = orders.find(({ id }) => id === selectedId);
       return JSON.stringify({
         orderCount: orders.length,
         mode: order?.product.transport_mode,

@@ -202,6 +202,8 @@ export function OrderTimeline({ initialOrder, demoOrder, airDemo, demoReview }: 
   const [savingProof, setSavingProof] = useState(false);
   const pendingProof = useRef(false);
   const order = orderId ? orders.find((item) => item.id === orderId) : orders.at(-1);
+  const otherOrders = orders.filter(({ id }) => id !== demoOrder.id && id !== airDemo.id);
+  const selectedOtherId = otherOrders.find(({ id }) => id === order?.id)?.id ?? "";
   const missingOrder = orderId && !order;
   const mode = order?.product.transport_mode ?? "ocean";
   const ModeIcon = mode === "air" ? Plane : Ship;
@@ -269,18 +271,23 @@ export function OrderTimeline({ initialOrder, demoOrder, airDemo, demoReview }: 
 
   return (
     <div className={styles.workspace}>
-      <div className={styles.toolbar} data-tour-target="timeline-order">
-        <label>订单
-          <select value={order?.id ?? ""} disabled={!orders.length} onChange={(event) => { setOrderId(event.target.value); setError(""); }}>
-            {!order && <option value="" disabled>{orders.length ? "请选择订单" : "暂无已确认订单"}</option>}
-            {orders.map((item) => <option value={item.id} key={item.id}>{item.id}</option>)}
+      <div className={styles.toolbar} data-tour-target="timeline-order" data-selected-order={order?.id}>
+        <div className={styles.demoSwitch} role="group" aria-label="演示订单">
+          <Button variant={order?.id === demoOrder.id ? "primary" : "ghost"} aria-pressed={order?.id === demoOrder.id}
+            onClick={() => loadDemo(demoOrder)}>海运</Button>
+          <Button variant={order?.id === airDemo.id ? "primary" : "ghost"} aria-pressed={order?.id === airDemo.id}
+            onClick={() => loadDemo(airDemo)}>空运</Button>
+        </div>
+        {otherOrders.length > 0 && <label>其他订单
+          <select value={selectedOtherId}
+            onChange={(event) => { setOrderId(event.target.value); setError(""); }}>
+            <option value="" disabled>请选择</option>
+            {otherOrders.map(({ id }) => <option value={id} key={id}>{id}</option>)}
           </select>
-        </label>
+        </label>}
         <Link className="inline-action" href="/hub?card=planned-and-actual-milestones">
           <BookOpen size={15} aria-hidden="true" />查看 ETD、ETA 与 ATD 说明
         </Link>
-        <Button variant="secondary" onClick={() => loadDemo(demoOrder)} disabled={order?.id === demoOrder.id}>载入订舱演示单</Button>
-        <Button variant="secondary" onClick={() => loadDemo(airDemo)}>载入空运演示单 AIR-01</Button>
       </div>
       {error && !confirming && <p className="error-text" role="alert">{error}</p>}
       {order && mode === "air" ? <AirTimeline key={order.id} order={order} demo={airDemo}
@@ -308,9 +315,9 @@ export function OrderTimeline({ initialOrder, demoOrder, airDemo, demoReview }: 
             </dl>
           </div> : <div className={styles.empty}>
             <h3>{missingOrder ? `未找到订单 ${orderId}` : "暂无已确认订单。"}</h3>
-            {missingOrder && orders.length
-              ? <p>请从上方选择本地订单，或载入订舱演示单。</p>
-              : <p>在<Link className="inline-action" href="/desk">询盘工作台</Link>确认成交，或载入上方订舱演示单查看计划与凭据。</p>}
+            {missingOrder && otherOrders.length > 0
+              ? <p>可从上方选择其他订单，或点击「海运」「空运」查看演示。</p>
+              : <p>点击上方「海运」或「空运」查看演示，也可在<Link className="inline-action" href="/desk">询盘工作台</Link>确认成交。</p>}
           </div>}
         </section>
         <section className={`panel ${styles.execution}`}>
