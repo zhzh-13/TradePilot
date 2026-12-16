@@ -811,8 +811,10 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
                 ? field.evidence_text.match(/(cartons?|ctns?|pieces?|pcs|crates?|packages?|pallets?|plts?|pkgs?|box(?:es)?|colli)\b|(箱(?!型)|件|托)/i)?.[0]
                 : undefined;
               const summaryText = pieceUnit ? `${field.value} ${pieceUnit}` : displayValue(field.value, key);
+              const translation = key === "commodity" && result.commodity_translation?.source === field.value
+                ? result.commodity_translation.zh : undefined;
               return <div key={key}><dt>{fieldNames[key]}</dt><dd>
-                <details><summary>{summaryText}</summary><mark lang="en">{field.evidence_text}</mark></details>
+                <details><summary>{summaryText}{translation && "（" + translation + "）"}</summary><mark lang="en">{field.evidence_text}</mark></details>
                 {key === "commodity" && analysis.commodity_clarity?.status === "vague" && <Badge tone="warning">模糊品名</Badge>}
                 {key === "commodity" && analysis.commodity_clarity?.status === "clarified_by_attachment" &&
                   <small className="muted">同 PO 箱单已细化，待确认</small>}
