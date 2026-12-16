@@ -127,9 +127,10 @@ function DraftLanguageBadge({ source, reason }: { source?: DraftSource; reason?:
 function Diagnosis({ result, followUp }: { result: AnalysisResult; followUp?: string }) {
   const { ai_insights: insights, analysis } = result;
   const missing = analysis.missing_fields;
-  return <section className={layout.diagnosis} aria-label="AI 询盘成单诊断卡">
+  return <section className={layout.diagnosis} aria-label="询盘成单诊断卡">
     <div className={styles.diagnosisHeading}>
       <h2>成单诊断</h2>
+      {result.record && <Badge tone="info">复用已解析记录 · {result.record === "mail" ? "邮件" : "邮件与装箱单"} · 本地规则</Badge>}
       {insights ? <p>{insights.score >= 80 && <MascotBadge pose="cheer" />} <strong>{insights.score}</strong> / 100 · {insights.profile_label}</p>
         : <Badge tone="info">本地规则 · 未评分</Badge>}
     </div>
@@ -140,19 +141,23 @@ function Diagnosis({ result, followUp }: { result: AnalysisResult; followUp?: st
       <strong>待确认</strong>{missing.map(field => <Badge key={field} tone="info">{field}</Badge>)}
     </div>}
     {insights ? <details>
-      <summary>评分明细与回信待确认问题（{insights.customer_questions.length}）</summary>
-      {followUp && <p>{insights.strategy_tip}</p>}
+      <summary>评分明细</summary>
       <dl className={styles.dimensions}>
         {(Object.keys(scoreLabels) as (keyof typeof scoreLabels)[]).map((key) => <div key={key}>
           <dt>{scoreLabels[key]}</dt><dd>{insights.dimensions[key]} / 25</dd>
+          {insights.basis && <small className="w-full muted">{insights.basis[key]}</small>}
         </div>)}
       </dl>
-      <ul className={styles.checks}>{insights.customer_questions.map((question, index) => <li key={index}>{question}</li>)}</ul>
     </details> : <small className="muted">{result.draft_fallback_reason === "AI 服务返回 HTTP 401。"
       ? "AI 鉴权失败，请检查 API 设置后重新解析。"
       : result.mode === "demo" && result.draft_source === "local"
-        ? "本次仅使用本地规则。配置 AI 后重新解析可获取评分。"
-        : "本次未获得有效的 AI 评分，可重新解析。"}</small>}
+        ? "证据已更新，请重新解析以计算评分。"
+        : "请重新解析以更新评分。"}</small>}
+    {!!insights?.customer_questions.length && <details>
+      <summary>回信待确认问题（{insights.customer_questions.length}）</summary>
+      {followUp && <p>{insights.strategy_tip}</p>}
+      <ul className={styles.checks}>{insights.customer_questions.map((question, index) => <li key={index}>{question}</li>)}</ul>
+    </details>}
   </section>;
 }
 
@@ -309,6 +314,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   const [draft, setDraft] = useState<ReplyDraft | null>(null);
   const draftHeading = useRef<HTMLHeadingElement>(null);
   const [copyStatus, setCopyStatus] = useState("");
+  const chineseDraft = useRef<HTMLTextAreaElement>(null);
   const englishDraft = useRef<HTMLTextAreaElement>(null);
   const inquiryEditor = useRef<HTMLTextAreaElement>(null);
   const draftVersion = useRef(0);
@@ -374,13 +380,13 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     if (!parsedResult || !evidenceChanged || !precheck) return parsedResult;
     const previous = parsedResult.analysis;
     const updated = {
-      ...parsedResult, compliance_texts: evidenceAttachments.map(item => item.text),
+      ...parsedResult, record: undefined, ai_insights: null, compliance_texts: evidenceAttachments.map(item => item.text),
       attachment_results: attachments.map(item => item.result).filter(item => !!item),
     };
-    if (previous.cargo_items?.length || precheck.cargo_items.length || attachments.some(item => item.restored)) {
+    if (parsedResult.record || previous.cargo_items?.length || precheck.cargo_items.length || attachments.some(item => item.restored)) {
       const body = precheck.sources.map((item, i) => i ? "--- Attachment: " + item.label + " ---\n" + item.text : item.text).join("\n");
       const current = { body, from: text.match(/^From:[ \t]*(.+)$/im)?.[1], reply_to: text.match(/^Reply-To:[ \t]*(.+)$/im)?.[1] };
-      return { ...updated, mode: "demo" as const, ai_insights: null, analysis: analyzeLocally(current), risk: checkRisk(current) };
+      return { ...updated, mode: "demo" as const, analysis: analyzeLocally(current), risk: checkRisk(current) };
     }
     const review = precheck.commodityReview;
     const otherWarnings = previous.warnings.filter(item => item.code !== "vague_commodity" && item.code !== "hs_code_review");
@@ -439,12 +445,16 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     pending.current = null;
     setAnalyzing(false);
     setSelection(null);
-    if (clearReviews) setReviews({});
+    if (clearReviews) {
+      setReviews({});
+      draftVersion.current++;
+      setCopyStatus("");
+      if (parsedResult?.record && untouched) setDraft(null);
+    }
     if (draft && !newInquiry) setReviewDraft(true);
   }
 
   function changeText(next: string, id = "", clearAttachments = false) {
-    draftVersion.current++;
     const newInquiry = clearAttachments || (!next.trim() && !attachments.length);
     reviseInput(newInquiry);
     if (newInquiry) {
@@ -540,7 +550,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       }
       const data: AnalysisResult = await response.json();
       if (!active()) return;
-      reportMode("llm", data.mode);
+      if (!data.record) reportMode("llm", data.mode);
       if (data.attachment_results) {
         data.attachment_results = data.attachment_results.map((result, index) =>
           attachments[index]?.restored ? { ...result, name: attachments[index].file.name } : result);
@@ -606,17 +616,22 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     return data.tip as string;
   }
 
-  async function copyEnglish() {
-    if (!draft?.en.trim()) return;
-    const issue = customerCopyIssue(draft.en, strategies, externalRoutes, inquiryId, ready, approvals);
+  async function copyReply(lang: "en" | "zh") {
+    const content = draft?.[lang];
+    if (!content?.trim()) return;
+    const issue = customerCopyIssue(content, strategies, externalRoutes, inquiryId, ready, approvals);
     if (issue) { setCopyStatus(issue); return; }
+    const label = lang === "en" ? "英文回复" : "中文回复";
+    const editor = lang === "en" ? englishDraft : chineseDraft;
+    const version = draftVersion.current;
     try {
-      await navigator.clipboard.writeText(draft.en);
-      setCopyStatus("已复制英文回复。");
+      await navigator.clipboard.writeText(content);
+      if (version === draftVersion.current) setCopyStatus("已复制" + label + "。");
     } catch {
-      englishDraft.current?.focus();
-      englishDraft.current?.select();
-      setCopyStatus("无法访问剪贴板，请手动复制已选中的英文回复。");
+      if (version !== draftVersion.current) return;
+      editor.current?.focus();
+      editor.current?.select();
+      setCopyStatus("无法访问剪贴板，请手动复制已选中的" + label + "。");
     }
   }
 
@@ -741,7 +756,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
             </select>
             <Button type="submit" disabled={(!text.trim() && !attachments.length) || analyzing || preparingAttachments}>
               {analyzing ? <MascotBadge pose="carry" animate /> : <ScanLine size={16} />}
-              {analyzing ? "解析中…" : result ? "重新解析" : "解析询盘"}
+              {analyzing ? "解析中…" : result || (attachments.length > 0 && precheckStarted) ? "重新解析" : "解析询盘"}
             </Button>
           </div>
         </form>
@@ -786,8 +801,8 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
         {analysis && result && <div className={layout.fields} key={"fields-" + inquiryId} {...panelProps("fields")}>
           <div className={styles.diagnosisHeading}><h2>字段与证据</h2>
             <Badge tone={result.mode === "demo" ? "warning" : "accent"}
-              title={result.mode === "demo" ? "未配置模型或触发离线兜底，当前由本地规则引擎解析" : "已调用大模型结合知识库解析，关键字段已过原文证据校验"}>
-              {result.mode === "demo" ? "本地规则解析" : "大模型+知识库解析"}
+              title={result.record ? "复用已解析记录，已重新执行本地规则与合规预审" : result.mode === "demo" ? "未配置模型或触发离线兜底，当前由本地规则引擎解析" : "已调用大模型结合知识库解析，关键字段已过原文证据校验"}>
+              {result.record ? "复用已解析记录 · 本地规则" : result.mode === "demo" ? "本地规则解析" : "大模型+知识库解析"}
             </Badge>
           </div>
           <ShipmentDetails analysis={analysis} />
@@ -912,19 +927,22 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
             </div>
             <Textarea id="reply-en" lang="en" rows={10} value={draft.en} ref={englishDraft} disabled={analyzing} onCopy={guardManualCopy}
               onChange={(event) => { draftVersion.current++; setDraft({ ...draft, en: event.target.value }); setCopyStatus(""); }} />
-            <Button variant="secondary" size="sm" onClick={copyEnglish} disabled={analyzing || !draft.en.trim()}>
+            <Button variant="secondary" size="sm" onClick={() => copyReply("en")} disabled={analyzing || !draft.en.trim()}>
               <Copy size={14} />复制英文回复
             </Button>
-            {copyStatus && <p className="muted" role="status">{copyStatus}</p>}
           </div>
           <div className={styles.editor}>
             <div className={styles.draftLangRow}>
               <label htmlFor="reply-zh">中文回复</label>
               {result && <DraftLanguageBadge source={result.draft_sources?.zh ?? result.draft_source} reason={result.draft_fallback_reasons?.zh} />}
             </div>
-            <Textarea id="reply-zh" lang="zh-CN" rows={10} value={draft.zh} disabled={analyzing} onCopy={guardManualCopy}
-              onChange={(event) => { draftVersion.current++; setDraft({ ...draft, zh: event.target.value }); }} />
+            <Textarea id="reply-zh" lang="zh-CN" rows={10} value={draft.zh} ref={chineseDraft} disabled={analyzing} onCopy={guardManualCopy}
+              onChange={(event) => { draftVersion.current++; setDraft({ ...draft, zh: event.target.value }); setCopyStatus(""); }} />
+            <Button variant="secondary" size="sm" onClick={() => copyReply("zh")} disabled={analyzing || !draft.zh.trim()}>
+              <Copy size={14} />复制中文回复
+            </Button>
           </div>
+          {copyStatus && <p className="muted col-span-full px-4 pb-3 text-center" role="status">{copyStatus}</p>}
         </div>}
       </Card>
       <Dialog open={!!selected} onClose={() => setSelected(null)} title="人工确认成交">

@@ -1,3 +1,4 @@
+import { deskRecord } from "@/lib/desk-records";
 import { z } from "zod";
 import { extractAttachments, attachmentLimits, AttachmentValidationError } from "@/lib/attachment-extract";
 import { parseCustomKnowledgeCards } from "@/lib/knowledge-rag";
@@ -90,7 +91,9 @@ export async function POST(request: Request) {
     }) : undefined;
     const scopedBody = precheck?.separate.length ? precheck.sources.map((source, index) => index
       ? "--- Attachment: " + source.label + " ---\n" + source.text : source.text).join("\n\n").slice(0, MAX_INPUT) : null;
-    return respond({ ...await analyzeInquiry(scopedBody ? { ...input, body: scopedBody } : input, { request, tone, customCards, precheck }), attachment_results,
+    const record = precheck && !scopedBody && !customCardsRaw
+      ? await deskRecord(request, text, tone, customCardsRaw, { files, results: attachment_results, manual: manualTexts }) : undefined;
+    return respond({ ...await analyzeInquiry(scopedBody ? { ...input, body: scopedBody } : input, { request, tone, customCards, precheck, record }), attachment_results,
       ...(compliance && { compliance_texts: complianceTexts }) });
   } catch (error) {
     if (error instanceof AttachmentValidationError) return respond({ error: error.message }, 400);

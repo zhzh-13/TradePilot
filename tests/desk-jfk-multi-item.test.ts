@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createJiti } from "jiti";
+import records from "../data/desk-jfk-records.json";
+import { deskDiagnosis } from "../lib/rules/desk-diagnosis";
 import { deskStrategies } from "../lib/desk-business";
 import { analyzeLocally } from "../lib/rules/inquiry-check";
 import { buildPrecheck, findingFingerprint, adoptPrecheck } from "../lib/rules/compliance-precheck";
@@ -581,4 +583,56 @@ test("P2 · confirmed airport pair appears in both languages, including missing 
   const reply = await run("We will check flights ex SZX.", "我们将核查 SZX 的空运方案。");
   assert.deepEqual(reply.draft_sources, { en: "ai", zh: "ai" }, JSON.stringify(reply.draft_fallback_reasons));
   for (const value of [reply.draft.en, reply.draft.zh]) assert.match(value, /JFK/);
+});
+
+test("Desk records require the complete mail and default context, and scores ignore model drift", async t => {
+  const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { "server-only": createRequire(import.meta.url).resolve("server-only") } });
+  const { POST } = await jiti.import<typeof import("../app/api/analyze/route")>("../app/api/analyze/route");
+  const previous = process.env.OPENAI_API_KEY;
+  t.after(() => { if (previous === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previous; });
+  process.env.OPENAI_API_KEY = "fixture-desk";
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+    ai_insights: { score: 60, dimensions: { completeness: ++calls, timing: 15, intent: 20, compliance: 15 },
+      profile_label: "测试", strategy_tip: "核实", customer_questions: [] },
+  }) } }] }));
+  const run = async (text: string, options = {}, headers = {}) => (await POST(new Request("http://localhost", {
+    method: "POST", headers: { "X-Real-IP": "192.0.2.211", ...headers }, body: JSON.stringify({ text, compliance: true, ...options }),
+  }))).json();
+  const first = await run(mail);
+  assert.equal(first.record, "mail");
+  assert.deepEqual((await run(mail.replace(/\n/g, "\r\n") + "\r\n\r\n")).ai_insights, first.ai_insights);
+  assert.equal(calls, 0);
+  assert.doesNotMatch(JSON.stringify(first), /Aluminum|motor|remote controllers|AD\/CVD|双反|电池/i);
+  const edited = mail.replace("147 kgs", "148 kgs");
+  const one = await run(edited);
+  const two = await run(edited);
+  assert.equal(one.mode, "live");
+  assert.deepEqual(one.ai_insights.dimensions, two.ai_insights.dimensions);
+  assert.deepEqual(one.ai_insights.basis, two.ai_insights.basis);
+  assert.ok(one.ai_insights.basis);
+  assert.equal(one.ai_insights.score, two.ai_insights.score);
+  assert.equal((await run(mail, { tone: "strict" })).record, undefined);
+  assert.equal((await run(mail, { knowledge_cards: [{}] })).record, undefined);
+  assert.equal((await run(mail, {}, { "X-User-LLM-Model": "custom" })).record, undefined);
+  assert.equal((await run(mail, { compliance: false })).record, undefined);
+  assert.equal(calls, 6);
+});
+
+test("Desk snapshots match the local evidence and scoring accounts for newly applicable checks", () => {
+  const name = records.packing.cargo_items[0].evidence.source;
+  const body = packing.replace("Packing_List_TP-JFK-01.pdf", name);
+  const initial = local(mail), updated = local(mail + attach(body, name));
+  for (const [record, analysis] of [[records.mail, initial], [records.packing, updated]] as const) {
+    const serialized = JSON.parse(JSON.stringify(analysis));
+    for (const [key, value] of Object.entries(record)) assert.deepEqual(serialized[key], value, key);
+  }
+  const before = check(mail);
+  const after = buildPrecheck({ text: mail, attachments: [{ id: "one", name, text: body }] });
+  const first = deskDiagnosis(initial, before), second = deskDiagnosis(updated, after);
+  assert.deepEqual(first.dimensions, { completeness: 20, timing: 15, intent: 25, compliance: 6 });
+  assert.deepEqual(second.dimensions, { completeness: 25, timing: 20, intent: 25, compliance: 6 });
+  assert.deepEqual([before.readiness.earned, before.readiness.max, before.readiness.score], [17.5, 30, 58]);
+  assert.deepEqual([after.readiness.earned, after.readiness.max, after.readiness.score], [22.5, 50, 45]);
+  assert.equal(second.score, Object.values(second.dimensions).reduce((sum, n) => sum + n));
 });
