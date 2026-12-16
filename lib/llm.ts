@@ -416,8 +416,9 @@ export async function analyzeInquiry(
   input: InquiryInput,
   { request, tone = "standard", customCards = [], precheck, record }: { record?: keyof typeof records; request?: Request; tone?: ReplyTone; customCards?: RagKnowledgeCard[]; precheck?: Precheck } = {},
 ) {
-  if (record && (!precheck || !request || customCards.length || tone !== "standard")) record = undefined;
-  const limited = record && request && isLlmConfigured() && !allowAiRequest(request);
+  if (record && (!precheck || !request || tone !== "standard")) record = undefined;
+  const hasModel = Boolean(request?.headers.get("x-user-llm-key")?.trim()) || isLlmConfigured();
+  const limited = record && request && hasModel && !allowAiRequest(request);
   const local = InquiryAnalysisSchema.parse({ ...analyzeLocally(input), ...(record && !limited && records[record]) });
   const diagnosis: AiInsights | null = precheck ? {
     ...deskDiagnosis(local, precheck), profile_label: "初询 · 规则评分", strategy_tip: precheck.next, customer_questions: [],
@@ -439,7 +440,7 @@ export async function analyzeInquiry(
   });
   if (limited) return fallback("请求过于频繁，请稍后再试。");
   if (record) return { ...fallback(), record };
-  if (!request?.headers.get("x-user-llm-key")?.trim() && !isLlmConfigured()) return fallback();
+  if (!hasModel) return fallback();
 
   const text = shipmentText(input);
   const modelText = precheck ? precheck.modelEvidence

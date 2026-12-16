@@ -10,6 +10,7 @@ const requestSchema = z.object({
   tone: replyToneSchema.optional(),
   knowledge_cards: z.unknown().optional(),
   compliance: z.boolean().optional(),
+  use_model: z.boolean().optional(),
 });
 
 export async function POST(request: Request) {
@@ -35,6 +36,6 @@ export async function POST(request: Request) {
     subject: header("subject"),
   });
   const precheck = parsed.data.compliance ? buildPrecheck({ text: input.body }) : undefined;
-  const record = precheck && await deskRecord(request, text, tone, knowledge_cards);
+  const record = precheck && !parsed.data.use_model ? await deskRecord(text, tone) : undefined;
   return Response.json(await analyzeInquiry(input, { request, tone, customCards, precheck, record }), { headers: { "Cache-Control": "no-store" } });
 }

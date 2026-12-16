@@ -312,6 +312,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   const [tone, setTone] = useState<ReplyTone>("standard");
   const [parsedResult, setResult] = useState<AnalysisResult | null>(null);
   const [draft, setDraft] = useState<ReplyDraft | null>(null);
+  const [modelDraftAvailable, setModelDraftAvailable] = useState(false);
   const draftHeading = useRef<HTMLHeadingElement>(null);
   const [copyStatus, setCopyStatus] = useState("");
   const chineseDraft = useRef<HTMLTextAreaElement>(null);
@@ -446,6 +447,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     setAnalyzing(false);
     setSelection(null);
     if (clearReviews) {
+      setModelDraftAvailable(false);
       setReviews({});
       draftVersion.current++;
       setCopyStatus("");
@@ -508,7 +510,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     setAttachments((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
   }
 
-  async function analyze(event?: React.FormEvent<HTMLFormElement>) {
+  async function analyze(event?: React.FormEvent<HTMLFormElement>, useModel = false) {
     event?.preventDefault();
     if (pending.current || preparingAttachments || (!text.trim() && !attachments.length)) return;
     if (!input.current.inquiryId) input.current = { ...input.current, inquiryId: crypto.randomUUID() };
@@ -529,6 +531,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
         form.append("text", text);
         form.append("tone", tone);
         form.append("compliance", "true");
+        if (useModel) form.append("use_model", "true");
         if (customCards.length) form.append("knowledge_cards", JSON.stringify(customCards));
         attachments.forEach(({ file, manualOnly, manualText, restored }) => {
           // A restored attachment has extracted text only. Submit it through the text reader.
@@ -539,7 +542,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
           manualText.trim() ? [[index, manualText]] : []))));
         body = form;
       } else {
-        body = JSON.stringify({ text, tone, compliance: true, ...(customCards.length ? { knowledge_cards: customCards } : {}) });
+        body = JSON.stringify({ text, tone, compliance: true, ...(useModel && { use_model: true }), ...(customCards.length && { knowledge_cards: customCards }) });
       }
       const response = await fetch(hasAttachments ? "/api/analyze/attachment" : "/api/analyze", { method: "POST", headers, body, signal: controller.signal });
       if (!active()) return;
@@ -551,6 +554,10 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       const data: AnalysisResult = await response.json();
       if (!active()) return;
       if (!data.record) reportMode("llm", data.mode);
+      if (useModel && data.mode !== "live") {
+        setError(data.draft_fallback_reason ?? "未配置 AI 服务。请检查 API 设置。");
+        return;
+      }
       if (data.attachment_results) {
         data.attachment_results = data.attachment_results.map((result, index) =>
           attachments[index]?.restored ? { ...result, name: attachments[index].file.name } : result);
@@ -567,7 +574,9 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       setShowOriginal(false);
       setExpanded(false);
       setPrecheckStarted(true);
-      if (draftVersion.current === version && untouched) {
+      const canReplaceDraft = draftVersion.current === version && untouched;
+      setModelDraftAvailable(useModel && !canReplaceDraft);
+      if (canReplaceDraft) {
         setDraft(data.draft);
         setReviewDraft(false);
       }
@@ -759,6 +768,8 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
               {analyzing ? "解析中…" : result || (attachments.length > 0 && precheckStarted) ? "重新解析" : "解析询盘"}
             </Button>
           </div>
+          {result?.record && <Button type="button" variant="secondary" size="sm" disabled={analyzing || preparingAttachments}
+            onClick={() => void analyze(undefined, true)}>用当前模型和知识卡重新解析</Button>}
         </form>
       </Card>
       <section className={`panel ${layout.results}`} id="topics" ref={knowledge} aria-label="询盘处理">
@@ -903,7 +914,8 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
             <Tabs label="预览语言" value={language} onChange={setLanguage} items={[{ value: "en", label: "英文" }, { value: "zh", label: "中文" }]} />
             <p className={styles.preview} lang={language} onCopy={event => event.preventDefault()}>{draft[language].slice(0, 160)}</p>
           </>}
-          {expanded && result && (() => {
+          {expanded && result && !untouched && <Badge tone="neutral">当前草稿已编辑</Badge>}
+          {expanded && result && untouched && (() => {
             const enSource = result.draft_sources?.en ?? result.draft_source;
             const zhSource = result.draft_sources?.zh ?? result.draft_source;
             if (enSource === "ai" && zhSource === "ai") return <Badge tone="accent">AI 生成草稿</Badge>;
@@ -915,6 +927,13 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
             }
             return <Badge tone="neutral">本地规则草稿</Badge>;
           })()}
+          {modelDraftAvailable && result && !untouched && <Button variant="secondary" disabled={analyzing} onClick={() => {
+            draftVersion.current++;
+            setDraft(result.draft);
+            setModelDraftAvailable(false);
+            setReviewDraft(false);
+            setCopyStatus("");
+          }}>替换为本次生成的草稿</Button>}
           {draft ? <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
             {expanded ? "收起双语草稿" : "展开双语草稿"}<ChevronDown size={15} />
           </Button> : <p className="muted">解析询盘后生成回复。</p>}
@@ -923,7 +942,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
           <div className={styles.editor}>
             <div className={styles.draftLangRow}>
               <label htmlFor="reply-en">英文回复</label>
-              {result && <DraftLanguageBadge source={result.draft_sources?.en ?? result.draft_source} reason={result.draft_fallback_reasons?.en} />}
+              {result && untouched && <DraftLanguageBadge source={result.draft_sources?.en ?? result.draft_source} reason={result.draft_fallback_reasons?.en} />}
             </div>
             <Textarea id="reply-en" lang="en" rows={10} value={draft.en} ref={englishDraft} disabled={analyzing} onCopy={guardManualCopy}
               onChange={(event) => { draftVersion.current++; setDraft({ ...draft, en: event.target.value }); setCopyStatus(""); }} />
@@ -934,7 +953,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
           <div className={styles.editor}>
             <div className={styles.draftLangRow}>
               <label htmlFor="reply-zh">中文回复</label>
-              {result && <DraftLanguageBadge source={result.draft_sources?.zh ?? result.draft_source} reason={result.draft_fallback_reasons?.zh} />}
+              {result && untouched && <DraftLanguageBadge source={result.draft_sources?.zh ?? result.draft_source} reason={result.draft_fallback_reasons?.zh} />}
             </div>
             <Textarea id="reply-zh" lang="zh-CN" rows={10} value={draft.zh} ref={chineseDraft} disabled={analyzing} onCopy={guardManualCopy}
               onChange={(event) => { draftVersion.current++; setDraft({ ...draft, zh: event.target.value }); setCopyStatus(""); }} />

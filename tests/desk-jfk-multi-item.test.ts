@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+import { EventEmitter } from "node:events";
+import type { ClientRequest, IncomingMessage } from "node:http";
+import https from "node:https";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import { Readable } from "node:stream";
 import { createJiti } from "jiti";
 import records from "../data/desk-jfk-records.json";
 import { deskDiagnosis } from "../lib/rules/desk-diagnosis";
@@ -585,7 +589,7 @@ test("P2 · confirmed airport pair appears in both languages, including missing 
   for (const value of [reply.draft.en, reply.draft.zh]) assert.match(value, /JFK/);
 });
 
-test("Desk records require the complete mail and default context, and scores ignore model drift", async t => {
+test("Desk records require the complete mail and standard tone, and scores ignore model drift", async t => {
   const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { "server-only": createRequire(import.meta.url).resolve("server-only") } });
   const { POST } = await jiti.import<typeof import("../app/api/analyze/route")>("../app/api/analyze/route");
   const previous = process.env.OPENAI_API_KEY;
@@ -596,8 +600,8 @@ test("Desk records require the complete mail and default context, and scores ign
     ai_insights: { score: 60, dimensions: { completeness: ++calls, timing: 15, intent: 20, compliance: 15 },
       profile_label: "测试", strategy_tip: "核实", customer_questions: [] },
   }) } }] }));
-  const run = async (text: string, options = {}, headers = {}) => (await POST(new Request("http://localhost", {
-    method: "POST", headers: { "X-Real-IP": "192.0.2.211", ...headers }, body: JSON.stringify({ text, compliance: true, ...options }),
+  const run = async (text: string, options = {}) => (await POST(new Request("http://localhost", {
+    method: "POST", headers: { "X-Real-IP": "192.0.2.211" }, body: JSON.stringify({ text, compliance: true, ...options }),
   }))).json();
   const first = await run(mail);
   assert.equal(first.record, "mail");
@@ -613,10 +617,8 @@ test("Desk records require the complete mail and default context, and scores ign
   assert.ok(one.ai_insights.basis);
   assert.equal(one.ai_insights.score, two.ai_insights.score);
   assert.equal((await run(mail, { tone: "strict" })).record, undefined);
-  assert.equal((await run(mail, { knowledge_cards: [{}] })).record, undefined);
-  assert.equal((await run(mail, {}, { "X-User-LLM-Model": "custom" })).record, undefined);
   assert.equal((await run(mail, { compliance: false })).record, undefined);
-  assert.equal(calls, 6);
+  assert.equal(calls, 4);
 });
 
 test("Desk snapshots match the local evidence and scoring accounts for newly applicable checks", () => {
@@ -635,4 +637,104 @@ test("Desk snapshots match the local evidence and scoring accounts for newly app
   assert.deepEqual([before.readiness.earned, before.readiness.max, before.readiness.score], [17.5, 30, 58]);
   assert.deepEqual([after.readiness.earned, after.readiness.max, after.readiness.score], [22.5, 50, 45]);
   assert.equal(second.score, Object.values(second.dimensions).reduce((sum, n) => sum + n));
+});
+
+test("Desk reuses both JFK records with browser settings and offers explicit model analysis", async t => {
+  const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { "server-only": createRequire(import.meta.url).resolve("server-only") } });
+  const { POST: mailRoute } = await jiti.import<typeof import("../app/api/analyze/route")>("../app/api/analyze/route");
+  const { POST: attachmentRoute } = await jiti.import<typeof import("../app/api/analyze/attachment/route")>("../app/api/analyze/attachment/route");
+  const oldKey = process.env.OPENAI_API_KEY, oldUrl = process.env.OPENAI_BASE_URL;
+  t.after(() => {
+    if (oldKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldKey;
+    if (oldUrl === undefined) delete process.env.OPENAI_BASE_URL; else process.env.OPENAI_BASE_URL = oldUrl;
+  });
+  process.env.OPENAI_API_KEY = "fixture-server";
+  process.env.OPENAI_BASE_URL = "https://desk-server.invalid/v1";
+
+  const card = { id: "desk-private-fixture", title: "JFK KJ D0", summary: "JFK-PERSONAL-TEST",
+    content: "JFK inquiry notes.", tags: ["JFK", "KJ", "D0", "询盘", "空运"] };
+  const configured = { "X-User-LLM-Key": "fixture-browser", "X-User-LLM-Model": "desk-byok-model",
+    "X-User-LLM-Base-URL": "https://desk-byok.invalid/v1" };
+  const sent: { host: string; usesBrowserKey: boolean; model: string; hasCard: boolean }[] = [];
+  const output = { choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+    ai_insights: { score: 62, dimensions: { completeness: 15, timing: 15, intent: 17, compliance: 15 },
+      profile_label: "测试", strategy_tip: "核实", customer_questions: [] },
+  }) } }] };
+  const capture = (url: URL, body: string, headers: Record<string, string>) => {
+    const payload = JSON.parse(body);
+    sent.push({ host: url.hostname, usesBrowserKey: headers.Authorization === "Bearer fixture-browser",
+      model: payload.model, hasCard: payload.messages[0].content.includes(card.summary) });
+  };
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    capture(new URL(url), String(init.body), init.headers as Record<string, string>);
+    return Response.json(output);
+  });
+  const upstream = t.mock.method(https, "request", (url: URL, options: https.RequestOptions,
+    reply: (response: IncomingMessage) => void) => Object.assign(new EventEmitter(), { end(body: string) {
+    capture(url, body, options.headers as Record<string, string>);
+    const stream = Readable.from([Buffer.from(JSON.stringify(output))]);
+    queueMicrotask(() => reply(Object.assign(stream, { statusCode: 200 }) as IncomingMessage));
+  } }) as unknown as ClientRequest);
+  syncBuiltinESMExports();
+  t.after(() => { upstream.mock.restore(); syncBuiltinESMExports(); });
+
+  const cases = [[false, false], [true, false], [false, true], [true, true]];
+  const originalPdf = process.env.TRADEPILOT_JFK_PDF;
+  for (const stage of ["mail", "packing"] as const) {
+    await t.test(stage, { skip: stage === "packing" && !originalPdf ? "Set TRADEPILOT_JFK_PDF to the original PDF" : false }, async () => {
+      const attachment = stage === "packing" ? new File([readFileSync(originalPdf!)],
+        records.packing.cargo_items[0].evidence.source, { type: "application/pdf" }) : null;
+      for (const [index, [hasKey, hasCard]] of cases.entries()) {
+        const headers = { "X-Real-IP": "192.0.2." + (stage === "mail" ? 221 + index : 231 + index), ...(hasKey && configured) };
+        const knowledge_cards = hasCard ? [card] : undefined;
+        const submit = async (use_model = false, text = mail) => {
+          if (!attachment) return (await mailRoute(new Request("https://desk.invalid", {
+            method: "POST", headers, body: JSON.stringify({ text, compliance: true, knowledge_cards, use_model }),
+          }))).json();
+          const form = new FormData();
+          form.append("files", attachment);
+          form.append("text", text);
+          form.append("compliance", "true");
+          if (hasCard) form.append("knowledge_cards", JSON.stringify(knowledge_cards));
+          if (use_model) form.append("use_model", "true");
+          return (await attachmentRoute(new Request("https://desk.invalid", { method: "POST", headers, body: form }))).json();
+        };
+        const prior = sent.length;
+        const first = await submit(), repeated = await submit();
+        assert.equal(first.record, stage);
+        assert.equal(repeated.record, stage);
+        assert.deepEqual(repeated.ai_insights, first.ai_insights);
+        assert.equal(sent.length, prior);
+        assert.doesNotMatch(JSON.stringify(first), /fixture-browser|JFK-PERSONAL-TEST/);
+        for (const result of [await submit(true), await submit(false, mail + "\nPlease confirm pickup.")]) {
+          assert.equal(result.record, undefined);
+          assert.equal(result.mode, "live");
+        }
+        assert.equal(sent.length, prior + 2);
+        for (const outbound of sent.slice(prior)) {
+          assert.equal(outbound.host, hasKey ? "desk-byok.invalid" : "desk-server.invalid");
+          assert.equal(outbound.usesBrowserKey, hasKey);
+          if (hasKey) assert.equal(outbound.model, configured["X-User-LLM-Model"]);
+          assert.equal(outbound.hasCard, hasCard);
+        }
+      }
+    });
+  }
+
+  await t.test("browser key uses the same limit without a server key", async () => {
+    delete process.env.OPENAI_API_KEY;
+    const prior = sent.length;
+    const run = async (use_model = false, byok = true) => (await mailRoute(new Request("https://desk.invalid", {
+      method: "POST", headers: { "X-Real-IP": "192.0.2.241", ...(byok && configured) },
+      body: JSON.stringify({ text: mail, compliance: true, use_model }),
+    }))).json();
+    assert.equal((await run(false, false)).record, "mail");
+    for (let index = 0; index < 15; index++) assert.equal((await run()).record, "mail");
+    for (const useModel of [false, true]) {
+      const result = await run(useModel);
+      assert.equal(result.record, undefined);
+      assert.match(result.draft_fallback_reason, /请求过于频繁/);
+    }
+    assert.equal(sent.length, prior);
+  });
 });

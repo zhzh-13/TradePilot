@@ -91,8 +91,8 @@ export async function POST(request: Request) {
     }) : undefined;
     const scopedBody = precheck?.separate.length ? precheck.sources.map((source, index) => index
       ? "--- Attachment: " + source.label + " ---\n" + source.text : source.text).join("\n\n").slice(0, MAX_INPUT) : null;
-    const record = precheck && !scopedBody && !customCardsRaw
-      ? await deskRecord(request, text, tone, customCardsRaw, { files, results: attachment_results, manual: manualTexts }) : undefined;
+    const record = precheck && !scopedBody && form.get("use_model") !== "true"
+      ? await deskRecord(text, tone, { files, results: attachment_results, manual: manualTexts }) : undefined;
     return respond({ ...await analyzeInquiry(scopedBody ? { ...input, body: scopedBody } : input, { request, tone, customCards, precheck, record }), attachment_results,
       ...(compliance && { compliance_texts: complianceTexts }) });
   } catch (error) {

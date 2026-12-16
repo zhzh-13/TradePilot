@@ -9,10 +9,9 @@ const mailHash = "0ad27b3b307eb2fea79be55b3cf126b87104f62fba24a3f5ba3d48bb25149c
 const packingHash = "30b6f7c547eabc74cc3f2597c55c41fd8acaf63aedb82deef2783945e146b1b6";
 const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 
-export async function deskRecord(request: Request, text: string, tone: string | undefined, cards: unknown,
+export async function deskRecord(text: string, tone: string | undefined,
   upload?: { files: File[]; results: AttachmentResult[]; manual: Record<string, string> }) {
-  if ((tone ?? "standard") !== "standard" || (cards != null && (!Array.isArray(cards) || cards.length))
-    || [...request.headers.keys()].some(name => name.startsWith("x-user-llm-"))
+  if ((tone ?? "standard") !== "standard"
     || sha256(text.replace(/\r\n?/g, "\n").replace(/\n+$/, "")) !== mailHash) return;
   if (!upload) return "mail" as const;
   const { files, results, manual } = upload;
