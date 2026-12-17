@@ -543,6 +543,14 @@ test("customer copy blocks unsupported promises without blocking conditional che
     "We guarantee that no additional customs duties will apply.", "We guarantee that the import duty is 15%.",
     "Customs clearance is guaranteed.", "Space has been secured.", "We confirm the booking.",
     "我们不能承诺包清关。我们保证不会产生额外关税。",
+    "我们保证通关。", "这票清关包过。", "免征关税。", "我们保证不收关税。", "关税为零。",
+    "We guarantee no additional tariffs.", "We guarantee 0% import duty.", "Tariffs are waived.",
+    "We can guarantee your cargo will clear customs.", "Your shipment will clear customs without any duty.",
+    "We guarantee that you will pay no tariffs.", "We guarantee delivery with zero tariffs.",
+    "We will clear customs for you, guaranteed.", "We guarantee that 5 percent customs duty applies.",
+    "We cannot guarantee customs clearance, and no additional tariffs apply.",
+    "We cannot guarantee booking and tax will be 15%.", "We do not only guarantee customs clearance.",
+    "请先核实税费，同时保证通关。", "我们不保证准时到达，但包清关。",
   ]) assert.match(issue(text), /未经核实/, text);
   for (const text of [
     "我们不能承诺包清关或免关税。请先核实税率和舱位。", "舱位和运价以确认结果为准。",
@@ -550,5 +558,10 @@ test("customer copy blocks unsupported promises without blocking conditional che
     "The customer requested guaranteed customs clearance. We will check with the broker.",
     "If the carrier confirms space, we will share the next steps.",
     "Please verify whether the import duty is 15% with the broker.",
+    "请确认舱位。", "我们会向航司确认舱位。", "舱位已提交申请，待航司确认。", "能否确认舱位？",
+    "Please confirm space availability.", "Could you please confirm the booking?",
+    "We will confirm space with the airline.", "Please confirm the booking.",
+    "We cannot guarantee customs clearance and zero duties.",
+    "请报关行核实是否适用 0% 进口关税。", "We will check whether this is duty-free.",
   ]) assert.equal(issue(text), "", text);
 });
