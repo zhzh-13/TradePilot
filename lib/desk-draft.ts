@@ -9,6 +9,7 @@ export type DraftSource = "ai" | "rule_fallback" | "local";
 export type ReplyDraft = ReturnType<typeof draftInquiryReply>;
 export type AnalysisResult = {
   mode: RunMode; analysis: InquiryAnalysis; risk: RiskCheck; draft: ReplyDraft;
+  record?: "mail" | "packing";
   draft_source?: DraftSource;
   draft_sources?: { en: DraftSource; zh: DraftSource };
   draft_fallback_reason?: string;

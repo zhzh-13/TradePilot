@@ -117,7 +117,7 @@ setInterval(() => {
   }
 }, 60_000).unref();
 
-function allowed(request: Request) {
+export function allowAiRequest(request: Request) {
   const forwarded = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim()
     || request.headers.get("x-real-ip")?.trim() || "";
   const ip = isIP(forwarded) ? forwarded : "unknown";
@@ -161,7 +161,7 @@ export async function callAiJson({
   const model = (userKey ? userModel : process.env.OPENAI_MODEL)?.trim() || (deepseek ? "deepseek-flash" : "gpt-4o-mini");
   const details = () => ({ source, model: key && !model.includes(key) ? model : null, latencyMs: Date.now() - started });
   const fail = (error: string) => ({ ok: false as const, ...details(), error });
-  if (!allowed(request)) return { ...fail("请求过于频繁，请稍后再试。"), reason: "rate_limited" as const };
+  if (!allowAiRequest(request)) return { ...fail("请求过于频繁，请稍后再试。"), reason: "rate_limited" as const };
   if (!key) return fail("未配置 AI 服务。");
   if (!endpoint) return fail(userKey ? publicUrlError : "服务端 AI 地址配置无效。");
 
@@ -284,7 +284,7 @@ export async function callAiVisionText({ request, mimeType, image }: {
   const { source, key, model, base, userKey, byokVisionKey, serverKey } = visionSettings(request);
   const fail = (error: string) => ({ ok: false as const, source, error });
   if (source === "none" || !key || !model || !base) return { ...fail("未配置视觉模型。"), reason: "vision_unconfigured" as const };
-  if (!allowed(request)) return fail("请求过于频繁，请稍后再试。");
+  if (!allowAiRequest(request)) return fail("请求过于频繁，请稍后再试。");
   const endpoint = completionUrl(base, source === "byok");
   if (!endpoint) return fail(source === "byok" ? publicUrlError : "服务端 AI 地址配置无效。");
   try {

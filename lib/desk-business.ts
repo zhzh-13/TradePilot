@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasUnverifiedCustomerCommitment } from "./customer-commitments";
 import type { ApprovalCard, InquiryAnalysis, RouteProduct, SourcingRequest, StrategyResult, TransportMode } from "../shared/schema";
 import { canReleaseQuote, evaluateRouteStrategy, normalizeAirTier, normalizeContainer, normalizeTerminalCode, sourcingCommodity } from "./rules/route-strategy";
 import { freightRates, simulatorIntent } from "./simulator-intent";
@@ -96,6 +97,10 @@ export function customerCopyIssue(text: string, strategies: StrategyResult[], ex
   if (containsCode || containsReference || simulatorIntent(normalized).internalDisclosure
     || /\b(?:supplier code|approval (?:record|reference|card)|manager approv(?:al|ed))\b|供应商代号|底价|特批|审批|主管批准/i.test(normalized)) {
     return "草稿包含内部信息，请删除后再复制。";
+  }
+
+  if (hasUnverifiedCustomerCommitment(normalized)) {
+    return "草稿包含未经核实的税费、清关或运输承诺，请改为待核实表述后再复制。";
   }
 
   const clauses = normalized.split(/[!?。！？；;\n]|\.(?=\s|$)/);

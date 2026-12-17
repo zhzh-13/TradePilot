@@ -539,3 +539,63 @@ test("fulfillment attachments bind to order, precise subitem and flight history 
   await assert.rejects(saveWithEvidence(new File(["bad"], "SIM-invalid.pdf"), scope, () => { confirmed++; }), /内容与格式不符/);
   assert.equal(confirmed, 1);
 });
+
+test("customer copy blocks unsupported promises without blocking conditional checks", () => {
+  const issue = (text: string) => customerCopyIssue(text, [], [], "example", undefined, []);
+  for (const text of [
+    "我们保证没有额外关税，舱位已确认。", "我们保证不会产生额外税费。", "我们承诺包清关。",
+    "We guarantee that no additional customs duties will apply.", "We guarantee that the import duty is 15%.",
+    "Customs clearance is guaranteed.", "Space has been secured.", "We confirm the booking.",
+    "我们不能承诺包清关。我们保证不会产生额外关税。",
+    "我们保证通关。", "这票清关包过。", "免征关税。", "我们保证不收关税。", "关税为零。",
+    "We guarantee no additional tariffs.", "We guarantee 0% import duty.", "Tariffs are waived.",
+    "We can guarantee your cargo will clear customs.", "Your shipment will clear customs without any duty.",
+    "We guarantee that you will pay no tariffs.", "We guarantee delivery with zero tariffs.",
+    "We will clear customs for you, guaranteed.", "We guarantee that 5 percent customs duty applies.",
+    "We cannot guarantee customs clearance, and no additional tariffs apply.",
+    "We cannot guarantee booking and tax will be 15%.", "We do not only guarantee customs clearance.",
+    "请先核实税费，同时保证通关。", "我们不保证准时到达，但包清关。",
+  ]) assert.match(issue(text), /未经核实/, text);
+  for (const text of [
+    "我们不能承诺包清关或免关税。请先核实税率和舱位。", "舱位和运价以确认结果为准。",
+    "We cannot guarantee no additional duties. Space is subject to confirmation.",
+    "The customer requested guaranteed customs clearance. We will check with the broker.",
+    "If the carrier confirms space, we will share the next steps.",
+    "Please verify whether the import duty is 15% with the broker.",
+    "请确认舱位。", "我们会向航司确认舱位。", "舱位已提交申请，待航司确认。", "能否确认舱位？",
+    "Please confirm space availability.", "Could you please confirm the booking?",
+    "We will confirm space with the airline.", "Please confirm the booking.",
+    "We cannot guarantee customs clearance and zero duties.",
+    "请报关行核实是否适用 0% 进口关税。", "We will check whether this is duty-free.",
+  ]) assert.equal(issue(text), "", text);
+});
+
+test("customer copy distinguishes completed booking claims from verification", () => {
+  const issue = (text: string) => customerCopyIssue(text, [], [], "example", undefined, []);
+  const completed = [
+    "我们已确认您的舱位。", "我们已为您确认舱位。", "我们已向航司确认舱位。",
+    "我方已与承运人书面确认该票舱位。", "您的舱位已由航司确认。",
+    "税费还待核实，而且已向航空公司确认了您的舱位。",
+    "We have confirmed your booking.", "We have already confirmed your booking with the airline.",
+    "We’ve secured your air freight booking.", "The airline confirmed our requested slot.",
+    "Your booking has already been confirmed by the airline.", "The cargo space was booked.",
+    "We’ve confirmed with the carrier that your booking is confirmed.",
+    "We will check the rate and have officially confirmed your booking.",
+    "We will verify the rate and the airline has already confirmed your booking.",
+  ];
+  const checks = [
+    "我们尚未确认您的舱位。", "我们会向航司确认您的舱位。", "请确认您的舱位。",
+    "目前没有舱位回执，我们会向航空公司核实。", "请问航司已经确认舱位了吗？",
+    "我们已向航司确认舱位状态，舱位仍待确认。", "我们已确认您的舱位尚未落实。",
+    "我们已确认舱位状态，尚无回执。",
+    "We have not confirmed your booking yet.", "We haven’t confirmed your booking yet.",
+    "Could you please confirm your booking?", "Has the airline confirmed your requested slot?",
+    "When was your booking confirmed?", "We will confirm your booking with the airline.",
+    "No airline has confirmed your booking.", "Your booking has not yet been confirmed.",
+    "We have confirmed your booking details with the airline.",
+    "We have confirmed that your booking is still pending.",
+    "Your booking will be confirmed once the carrier approves it.",
+  ];
+  for (const text of completed) assert.match(issue(text), /未经核实/, text);
+  for (const text of checks) assert.equal(issue(text), "", text);
+});

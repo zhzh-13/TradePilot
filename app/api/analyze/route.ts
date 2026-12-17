@@ -1,3 +1,4 @@
+import { deskRecord } from "@/lib/desk-records";
 import { z } from "zod";
 import { parseCustomKnowledgeCards } from "@/lib/knowledge-rag";
 import { analyzeInquiry, replyToneSchema } from "@/lib/llm";
@@ -9,6 +10,7 @@ const requestSchema = z.object({
   tone: replyToneSchema.optional(),
   knowledge_cards: z.unknown().optional(),
   compliance: z.boolean().optional(),
+  use_model: z.boolean().optional(),
 });
 
 export async function POST(request: Request) {
@@ -34,5 +36,6 @@ export async function POST(request: Request) {
     subject: header("subject"),
   });
   const precheck = parsed.data.compliance ? buildPrecheck({ text: input.body }) : undefined;
-  return Response.json(await analyzeInquiry(input, { request, tone, customCards, precheck }), { headers: { "Cache-Control": "no-store" } });
+  const record = precheck && !parsed.data.use_model ? await deskRecord(text, tone) : undefined;
+  return Response.json(await analyzeInquiry(input, { request, tone, customCards, precheck, record }), { headers: { "Cache-Control": "no-store" } });
 }

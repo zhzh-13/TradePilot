@@ -1,0 +1,132 @@
+{
+  "mail": {
+    "requested_carriers": [
+      { "code": "KJ", "evidence_text": "quote KJ and D0", "status": "requested" },
+      { "code": "D0", "evidence_text": "quote KJ and D0", "status": "requested" }
+    ],
+    "routing_options": [
+      { "value": "direct", "evidence_text": "direct" },
+      { "value": "indirect", "evidence_text": "indirect" },
+      { "value": "flight_schedules", "evidence_text": "flight schedules" }
+    ],
+    "pickup_options": [
+      { "kind": "dedicated", "label": "专车提货", "evidence_text": "Express rate with dedicated pickup" },
+      { "kind": "standard", "label": "常规提货", "evidence_text": "General rate with standard pickup" }
+    ],
+    "packages": [
+      { "length": 127, "width": 55, "height": 115, "unit": "cm", "gross_weight_kg": 147, "volume_cbm": 0.803275, "evidence_text": "127 x 55 x 115 CM - 147 kgs" },
+      { "length": 201, "width": 64, "height": 69, "unit": "cm", "gross_weight_kg": 165, "volume_cbm": 0.887616, "evidence_text": "201 x 64 x 69 CM - 165 kgs" }
+    ]
+  },
+  "packing": {
+    "requested_carriers": [
+      { "code": "KJ", "evidence_text": "quote KJ and D0", "status": "requested" },
+      { "code": "D0", "evidence_text": "quote KJ and D0", "status": "requested" }
+    ],
+    "routing_options": [
+      { "value": "direct", "evidence_text": "direct" },
+      { "value": "indirect", "evidence_text": "indirect" },
+      { "value": "flight_schedules", "evidence_text": "flight schedules" }
+    ],
+    "pickup_options": [
+      { "kind": "dedicated", "label": "专车提货", "evidence_text": "Express rate with dedicated pickup" },
+      { "kind": "standard", "label": "常规提货", "evidence_text": "General rate with standard pickup" }
+    ],
+    "packages": [
+      { "length": 127, "width": 55, "height": 115, "unit": "cm", "package_no": "01", "gross_weight_kg": 147, "volume_cbm": 0.803275, "reference_note": "切长 1200 mm", "evidence_text": "PKG 01 1200 127 x 55 x 115 147" },
+      { "length": 201, "width": 64, "height": 69, "unit": "cm", "package_no": "02", "gross_weight_kg": 165, "volume_cbm": 0.887616, "reference_note": "切长 1950 mm", "evidence_text": "PKG 02 1950 201 x 64 x 69 165" }
+    ],
+    "cargo_items": [
+      {
+        "line_id": "A1",
+        "raw_name": "Aluminum extrusion profiles",
+        "specs": "6063-T5, unassembled, origin: China",
+        "quantity": 40,
+        "unit": "pcs",
+        "origin": "China",
+        "category": "金属结构与紧固件",
+        "subcategory": "挤压铝型材",
+        "classification_source": "local",
+        "transport_tags": [
+          "extrusion"
+        ],
+        "risk_status": "evidence_review",
+        "evidence": { "source": "02_JFK_Packing_装箱单_修订版(1).pdf", "page": 1, "quote": "A1 Aluminum extrusion profiles 6063-T5, unassembled, origin: China 40 pcs" }
+      },
+      {
+        "line_id": "A2",
+        "raw_name": "Stainless steel socket head screws",
+        "specs": "M6",
+        "quantity": 100,
+        "unit": "pcs",
+        "origin": null,
+        "category": "金属结构与紧固件",
+        "subcategory": "紧固件",
+        "classification_source": "local",
+        "transport_tags": [],
+        "risk_status": "pending",
+        "evidence": { "source": "02_JFK_Packing_装箱单_修订版(1).pdf", "page": 1, "quote": "A2 Stainless steel socket head screws M6 100 pcs" }
+      },
+      {
+        "line_id": "A3",
+        "raw_name": "Nylon end caps",
+        "specs": "For frame profiles",
+        "quantity": 60,
+        "unit": "pcs",
+        "origin": null,
+        "category": "塑料与橡胶配件",
+        "subcategory": "塑料配件",
+        "classification_source": "local",
+        "transport_tags": [],
+        "risk_status": "pending",
+        "evidence": { "source": "02_JFK_Packing_装箱单_修订版(1).pdf", "page": 1, "quote": "A3 Nylon end caps For frame profiles 60 pcs" }
+      },
+      {
+        "line_id": "A4",
+        "raw_name": "EPDM rubber sealing strips",
+        "specs": "For frame joints",
+        "quantity": 20,
+        "unit": "rolls",
+        "origin": null,
+        "category": "塑料与橡胶配件",
+        "subcategory": "橡胶密封件",
+        "classification_source": "local",
+        "transport_tags": [],
+        "risk_status": "pending",
+        "evidence": { "source": "02_JFK_Packing_装箱单_修订版(1).pdf", "page": 1, "quote": "A4 EPDM rubber sealing strips For frame joints 20 rolls" }
+      },
+      {
+        "line_id": "A5",
+        "raw_name": "DC motors",
+        "specs": "For frame drive assemblies",
+        "quantity": 4,
+        "unit": "pcs",
+        "origin": null,
+        "category": "机电驱动",
+        "subcategory": "电机",
+        "classification_source": "local",
+        "transport_tags": [
+          "motor"
+        ],
+        "risk_status": "evidence_review",
+        "evidence": { "source": "02_JFK_Packing_装箱单_修订版(1).pdf", "page": 1, "quote": "A5 DC motors For frame drive assemblies 4 pcs" }
+      },
+      {
+        "line_id": "A6",
+        "raw_name": "Wireless remote controllers",
+        "specs": "For drive control",
+        "quantity": 6,
+        "unit": "pcs",
+        "origin": null,
+        "category": "电子控制",
+        "subcategory": "遥控器",
+        "classification_source": "local",
+        "transport_tags": [
+          "remote"
+        ],
+        "risk_status": "evidence_review",
+        "evidence": { "source": "02_JFK_Packing_装箱单_修订版(1).pdf", "page": 1, "quote": "A6 Wireless remote controllers For drive control 6 pcs" }
+      }
+    ]
+  }
+}

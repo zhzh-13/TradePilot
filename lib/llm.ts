@@ -2,7 +2,9 @@
 import "server-only";
 import { z } from "zod";
 import { InquiryAnalysisSchema, InquiryDetailsSchema, TransportModeSchema, type InquiryAnalysis, type InquiryInput } from "@/shared/schema";
-import { callAiJson, hasInternalLeak } from "@/lib/ai-client";
+import { records } from "./desk-records";
+import { deskDiagnosis } from "./rules/desk-diagnosis";
+import { allowAiRequest, callAiJson, hasInternalLeak } from "@/lib/ai-client";
 import { adoptPrecheck, type Precheck } from "./rules/compliance-precheck";
 import { publicCompliance } from "./compliance-kb";
 import { insertChineseSnippet, insertEnglishSnippet } from "@/lib/desk-draft";
@@ -29,7 +31,7 @@ const insightsSchema = z.object({
   strategy_tip: z.string().trim().min(1).max(360),
   customer_questions: z.array(z.string().trim().min(1).max(240)).max(10),
 });
-export type AiInsights = z.infer<typeof insightsSchema>;
+export type AiInsights = z.infer<typeof insightsSchema> & { basis?: ReturnType<typeof deskDiagnosis>["basis"] };
 const draftText = z.string().trim().min(1).max(6000);
 const terminalCode = z.union([z.string().regex(/^[A-Z]{2}[A-Z2-9]{3}$/), z.string().regex(/^[A-Z]{3}$/)]);
 const candidate = <T extends z.ZodType>(value: T) => z.object({ value, evidence_text: z.string().min(1) }).nullish();
@@ -412,9 +414,15 @@ const explicitAirportTerminal = /\b[A-Z]{3}(?:[A-Z2-9]{2})?\b|\b(?:Pudong|Hongqi
 
 export async function analyzeInquiry(
   input: InquiryInput,
-  { request, tone = "standard", customCards = [], precheck }: { request?: Request; tone?: ReplyTone; customCards?: RagKnowledgeCard[]; precheck?: Precheck } = {},
+  { request, tone = "standard", customCards = [], precheck, record }: { record?: keyof typeof records; request?: Request; tone?: ReplyTone; customCards?: RagKnowledgeCard[]; precheck?: Precheck } = {},
 ) {
-  const local = InquiryAnalysisSchema.parse(analyzeLocally(input));
+  if (record && (!precheck || !request || tone !== "standard")) record = undefined;
+  const hasModel = Boolean(request?.headers.get("x-user-llm-key")?.trim()) || isLlmConfigured();
+  const limited = record && request && hasModel && !allowAiRequest(request);
+  const local = InquiryAnalysisSchema.parse({ ...analyzeLocally(input), ...(record && !limited && records[record]) });
+  const diagnosis: AiInsights | null = precheck ? {
+    ...deskDiagnosis(local, precheck), profile_label: "初询 · 规则评分", strategy_tip: precheck.next, customer_questions: [],
+  } : null;
   const risk = checkRisk(input);
   const restrictedDraft = precheck && (precheck.readiness.action === "暂停相关承诺并转人工" || precheck.findings.some(({ id }) => id === "TP-R01"));
   const ruleDraft = (analysis: InquiryAnalysis) => {
@@ -422,7 +430,7 @@ export async function analyzeInquiry(
     return restrictedDraft ? adoptPrecheck(draft, precheck.questions.filter(question => question.id === "tax")) : draft;
   };
   const fallback = (reason?: string) => ({
-    mode: "demo" as const, analysis: local, risk, draft: ruleDraft(local), ai_insights: null,
+    mode: "demo" as const, analysis: local, risk, draft: ruleDraft(local), ai_insights: diagnosis,
     draft_source: reason ? "rule_fallback" as const : "local" as const,
     draft_sources: {
       en: reason ? "rule_fallback" as const : "local" as const,
@@ -430,7 +438,9 @@ export async function analyzeInquiry(
     },
     ...(reason && { draft_fallback_reason: reason, draft_fallback_reasons: { en: reason, zh: reason } }),
   });
-  if (!request?.headers.get("x-user-llm-key")?.trim() && !isLlmConfigured()) return fallback();
+  if (limited) return fallback("请求过于频繁，请稍后再试。");
+  if (record) return { ...fallback(), record };
+  if (!hasModel) return fallback();
 
   const text = shipmentText(input);
   const modelText = precheck ? precheck.modelEvidence
@@ -685,6 +695,7 @@ export async function analyzeInquiry(
     draft_sources: restrictedDraft ? { en: "local" as const, zh: "local" as const } : draftSources,
     ...(!usedModelDraft && { draft_fallback_reason: fallbackReason }),
     ...((!en.text || !zh.text) && { draft_fallback_reasons: fallbackReasons }),
-    ai_insights: aiInsights,
+    ai_insights: diagnosis ? { ...diagnosis, ...(aiInsights && { strategy_tip: aiInsights.strategy_tip,
+      customer_questions: aiInsights.customer_questions }) } : aiInsights,
   };
 }
