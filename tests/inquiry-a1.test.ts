@@ -854,6 +854,71 @@ async function postInquiry(text: string, ip?: string): Promise<AnalysisResult> {
   return response.json();
 }
 
+test("commodity translation is displayed only for the matching grounded name", async t => {
+  const previousKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "local-commodity-fixture";
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
+  });
+  const name = "stainless steel bolts";
+  const inquiry = "Commodity: " + name + "\nPlease quote air freight from Shenzhen to Los Angeles.";
+  const original = analyzeLocally({ body: inquiry }).commodity;
+  let translation = { source: name, zh: "不锈钢螺栓" };
+  let submittedName = name;
+  const upstream = t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
+    const { messages } = JSON.parse(String(options.body));
+    assert.match(messages[0].content, /commodity_translation/);
+    assert.ok(messages[1].content.includes(JSON.stringify(submittedName)));
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ commodity_translation: translation }) } }] });
+  });
+  const translated = await postInquiry(inquiry, "192.0.2.62");
+  assert.equal(translated.mode, "live");
+  assert.deepEqual(translated.commodity_translation, translation);
+  assert.deepEqual(translated.analysis.commodity, original);
+  assert.equal(upstream.mock.callCount(), 1);
+
+  for (const zh of ["医用灭菌不锈钢螺栓", "316 不锈钢螺栓", "不锈钢螺栓（CE 认证）", "航空用不锈钢螺栓"]) {
+    translation = { source: name, zh };
+    const unexpected = await postInquiry(inquiry, "192.0.2.62");
+    assert.equal(unexpected.commodity_translation, undefined, zh);
+    assert.equal(unexpected.analysis.commodity?.value, name);
+  }
+
+  translation = { source: "steel nuts", zh: "钢螺母" };
+  const unmatched = await postInquiry(inquiry, "192.0.2.62");
+  assert.equal(unmatched.commodity_translation, undefined);
+  assert.deepEqual(unmatched.analysis.commodity, original);
+
+  translation = { source: name, zh: "steel bolts" };
+  const untranslated = await postInquiry(inquiry, "192.0.2.62");
+  assert.equal(untranslated.commodity_translation, undefined);
+  assert.deepEqual(untranslated.analysis.commodity, original);
+
+  const examples = [
+    ["electric motors", "电机"], ["remote controls", "遥控装置"], ["aluminum profiles", "铝型材"],
+    ["ceramic mugs and rubber seals", "陶瓷杯与橡胶密封件"], ["electric motors model AX-120", "电机型号AX-120"],
+    ["aluminum profiles", "挤压铝型材", false], ["remote controls", "无线遥控器", false],
+    ["electric motors model AX-120", "电机型号AX-121", false], ["electric motors", "家用电机", false],
+    ["ceramic mugs and rubber seals", "陶瓷杯", false],
+  ] as const;
+  for (const [index, [source, zh, accepted = true]] of examples.entries()) {
+    translation = { source, zh };
+    submittedName = source;
+    const result = await postInquiry(inquiry.replace(name, source), "192.0.2." + (90 + index));
+    assert.equal(result.analysis.commodity?.value, source);
+    assert.deepEqual(result.commodity_translation, accepted ? translation : undefined);
+  }
+
+  process.env.OPENAI_API_KEY = "";
+  submittedName = name;
+  const offline = await postInquiry(inquiry, "192.0.2.62");
+  assert.equal(offline.mode, "demo");
+  assert.equal(offline.commodity_translation, undefined);
+  assert.deepEqual(offline.analysis.commodity, original);
+  assert.equal(upstream.mock.callCount(), 7 + examples.length);
+});
+
 test("M4 air or courier inquiry retains the collection point, destination city and stack restriction", async (t) => {
   process.env.OPENAI_API_KEY = "";
   const fetch = t.mock.method(globalThis, "fetch");

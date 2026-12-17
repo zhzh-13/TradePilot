@@ -2,7 +2,7 @@ import type { draftInquiryReply } from "./rules/inquiry-reply";
 import type { RunMode } from "./run-mode";
 import type { InquiryAnalysis, RiskCheck } from "../shared/schema";
 import type { FirstShipmentApproval } from "./desk-business";
-import type { AiInsights, ReplyTone } from "./llm";
+import type { AiInsights, CommodityTranslation, ReplyTone } from "./llm";
 import type { AttachmentResult } from "./attachment-extract";
 
 export type DraftSource = "ai" | "rule_fallback" | "local";
@@ -16,6 +16,7 @@ export type AnalysisResult = {
   draft_fallback_reasons?: { en?: string; zh?: string };
   ai_insights?: AiInsights | null; attachment_results?: AttachmentResult[];
   compliance_texts?: string[];
+  commodity_translation?: CommodityTranslation;
 };
 type DeskSession = {
   sampleId: string; text: string; result: AnalysisResult | null; draft: ReplyDraft | null;

@@ -18,6 +18,7 @@ import {
 import { airBrief, airRoute, draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
 import { checkRisk } from "@/lib/rules/risk-check";
 import { extractHsCodes, findDraftHsMentions, hasDeclarationContext, isComputerProduct, mainHs6 } from "@/lib/rules/hs-commodity";
+import { matchesCommodityTranslation } from "./rules/commodity-translation";
 import { simulatorIntent } from "@/lib/simulator-intent";
 
 export const isLlmConfigured = () => Boolean(process.env.OPENAI_API_KEY?.trim());
@@ -58,8 +59,14 @@ const detailSchema = InquiryDetailsSchema.omit({ ocean_load: true }).extend({
   }).optional(),
   reply_priority: z.enum(replyPriorities).nullish(),
 });
+const commodityTranslationSchema = z.object({
+  source: z.string().trim().min(1).max(600),
+  zh: z.string().trim().min(1).max(400).regex(/\p{Script=Han}/u).refine(text => !/[<>\r\n]/.test(text)),
+});
+export type CommodityTranslation = z.infer<typeof commodityTranslationSchema>;
 const modelSchema = detailSchema.extend({
   ai_insights: insightsSchema.optional(), draft_en: draftText.optional(), draft_zh: draftText.optional(),
+  commodity_translation: commodityTranslationSchema.optional(),
 });
 const { $schema: _dialect, ...outputJson } = z.toJSONSchema(modelSchema, { unrepresentable: "any" });
 
@@ -445,6 +452,9 @@ export async function analyzeInquiry(
   const text = shipmentText(input);
   const modelText = precheck ? precheck.modelEvidence
     .replace(/\b(?:\d[ -]?){12,19}\b/g, "[redacted account]").replace(/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/gi, "[redacted email]") : text;
+  const localCommodity = local.commodity?.value;
+  const commodityForTranslation = localCommodity && localCommodity.length <= 600 && /[A-Za-z]/.test(localCommodity)
+    && localCommodity.split(" / ").every(name => modelText.includes(name)) ? localCommodity : undefined;
   const complianceContext = precheck && retrieveComplianceContext(precheck, publicCompliance);
   const localMismatch = packingMismatchQuestion(local);
   const conditionEn = "Any rate, schedule, and space are subject to confirmation.";
@@ -456,6 +466,7 @@ export async function analyzeInquiry(
       a1ReplyPrompt,
       "Only for clearly identified goods with no valid explicit code or local reference, hs_reference may list 1–3 international six-digit HS candidates (chapters 01–97) and short declaration element names. Never guess for vague goods. Never state a final classification, ten-digit code, duty rate or customs clearance guarantee. Keep candidate codes out of customer drafts. Never accuse the customer or cite penalties.",
       "For itemized lists return cargo_items, one entry per original goods row. Keep exact line_id, raw_name, quantity and unit. Classify synonyms by function. Never count package rows or totals as products. No invented origin, HS, pricing, flights or space. Ask only evidence-based questions for each item. Do not cite other companies.",
+      "Translate the grounded English commodity name into concise Simplified Chinese in commodity_translation. Use the locally extracted commodity if supplied, otherwise use the exact commodity.value. Copy that name into source and put only the Chinese product name in zh. Preserve every product and any model identifiers. Do not infer materials, uses, or specifications. Omit commodity_translation for Chinese names, missing goods, or uncertain translations.",
       airBrief(local) ? "Write a concise reply. Cover the routing, pickup and line-specific questions when applicable. Do not request dimensions already supplied." : "",
       toneInstructions[tone],
       `Include these confirmation sentences verbatim: "${conditionEn}" and "${conditionZh}".`,
@@ -467,7 +478,10 @@ export async function analyzeInquiry(
       localMismatch ? "First clarification before any quote (state both as competing figures): " + JSON.stringify(localMismatch) : "",
       "Output schema (JSON): " + JSON.stringify(outputJson),
     ].filter(Boolean).join("\n"),
-    user: modelText, maxTokens: 2400, timeoutMs: 25_000, forbiddenTerms: inquiryForbiddenTerms,
+    user: commodityForTranslation
+      ? modelText + "\n\nLocally extracted commodity (inquiry data): " + JSON.stringify(commodityForTranslation)
+      : modelText,
+    maxTokens: 2400, timeoutMs: 25_000, forbiddenTerms: inquiryForbiddenTerms,
     discardLeakingField: { fields: Object.keys(modelSchema.shape), cleanText: cleanModelText },
   });
   const missingDraft = "AI 未返回有效草稿。";
@@ -548,6 +562,10 @@ export async function analyzeInquiry(
   }
 
   const analysis = InquiryAnalysisSchema.parse(completeInquiry(input, fields));
+  const translation = commodityTranslationSchema.safeParse(raw.commodity_translation).data;
+  const commodityTranslation = translation && translation.source === analysis.commodity?.value
+    && analysis.commodity.evidence_text.includes(translation.source)
+    && matchesCommodityTranslation(translation.source, translation.zh) ? translation : undefined;
   for (const item of analysis.cargo_items ?? []) {
     const duplicateLine = analysis.cargo_items?.some(other => other !== item && other.line_id === item.line_id);
     const matches = parsedDetails.cargo_items?.filter(row => row.line_id === item.line_id &&
@@ -679,7 +697,7 @@ export async function analyzeInquiry(
   } : null;
 
   const modelSupplemented = Boolean(
-    usedModelDraft || analysis.cargo_items?.some(item => item.classification_source === "ai") || aiInsights || reply_priority || groundedCommodity || analysis.hs_assessment?.source === "ai_reference" || Object.values(details).some(Boolean)
+    usedModelDraft || commodityTranslation || analysis.cargo_items?.some(item => item.classification_source === "ai") || aiInsights || reply_priority || groundedCommodity || analysis.hs_assessment?.source === "ai_reference" || Object.values(details).some(Boolean)
     || fields.transport_mode !== local.transport_mode || fields.pol !== local.pol || fields.pod !== local.pod
     || fields.incoterm !== local.incoterm || fields.pieces !== local.pieces || fields.gross_weight !== local.gross_weight
     || fields.volume !== local.volume || fields.dimensions !== local.dimensions || fields.container !== local.container,
@@ -689,6 +707,7 @@ export async function analyzeInquiry(
   return {
     mode: "live" as const,
     analysis,
+    ...(commodityTranslation && { commodity_translation: commodityTranslation }),
     risk,
     draft,
     draft_source: restrictedDraft ? "local" as const : usedModelDraft ? "ai" as const : "rule_fallback" as const,
