@@ -565,3 +565,33 @@ test("customer copy blocks unsupported promises without blocking conditional che
     "请报关行核实是否适用 0% 进口关税。", "We will check whether this is duty-free.",
   ]) assert.equal(issue(text), "", text);
 });
+
+test("customer copy distinguishes completed booking claims from verification", () => {
+  const issue = (text: string) => customerCopyIssue(text, [], [], "example", undefined, []);
+  const completed = [
+    "我们已确认您的舱位。", "我们已为您确认舱位。", "我们已向航司确认舱位。",
+    "我方已与承运人书面确认该票舱位。", "您的舱位已由航司确认。",
+    "税费还待核实，而且已向航空公司确认了您的舱位。",
+    "We have confirmed your booking.", "We have already confirmed your booking with the airline.",
+    "We’ve secured your air freight booking.", "The airline confirmed our requested slot.",
+    "Your booking has already been confirmed by the airline.", "The cargo space was booked.",
+    "We’ve confirmed with the carrier that your booking is confirmed.",
+    "We will check the rate and have officially confirmed your booking.",
+    "We will verify the rate and the airline has already confirmed your booking.",
+  ];
+  const checks = [
+    "我们尚未确认您的舱位。", "我们会向航司确认您的舱位。", "请确认您的舱位。",
+    "目前没有舱位回执，我们会向航空公司核实。", "请问航司已经确认舱位了吗？",
+    "我们已向航司确认舱位状态，舱位仍待确认。", "我们已确认您的舱位尚未落实。",
+    "我们已确认舱位状态，尚无回执。",
+    "We have not confirmed your booking yet.", "We haven’t confirmed your booking yet.",
+    "Could you please confirm your booking?", "Has the airline confirmed your requested slot?",
+    "When was your booking confirmed?", "We will confirm your booking with the airline.",
+    "No airline has confirmed your booking.", "Your booking has not yet been confirmed.",
+    "We have confirmed your booking details with the airline.",
+    "We have confirmed that your booking is still pending.",
+    "Your booking will be confirmed once the carrier approves it.",
+  ];
+  for (const text of completed) assert.match(issue(text), /未经核实/, text);
+  for (const text of checks) assert.equal(issue(text), "", text);
+});
