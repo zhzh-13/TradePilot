@@ -877,6 +877,13 @@ test("commodity translation is displayed only for the matching grounded name", a
   assert.deepEqual(translated.analysis.commodity, original);
   assert.equal(upstream.mock.callCount(), 1);
 
+  for (const zh of ["医用灭菌不锈钢螺栓", "316 不锈钢螺栓", "不锈钢螺栓（CE 认证）", "航空用不锈钢螺栓"]) {
+    translation = { source: name, zh };
+    const unexpected = await postInquiry(inquiry, "192.0.2.62");
+    assert.equal(unexpected.commodity_translation, undefined, zh);
+    assert.equal(unexpected.analysis.commodity?.value, name);
+  }
+
   translation = { source: "steel nuts", zh: "钢螺母" };
   const unmatched = await postInquiry(inquiry, "192.0.2.62");
   assert.equal(unmatched.commodity_translation, undefined);
@@ -892,7 +899,7 @@ test("commodity translation is displayed only for the matching grounded name", a
   assert.equal(offline.mode, "demo");
   assert.equal(offline.commodity_translation, undefined);
   assert.deepEqual(offline.analysis.commodity, original);
-  assert.equal(upstream.mock.callCount(), 3);
+  assert.equal(upstream.mock.callCount(), 7);
 });
 
 test("M4 air or courier inquiry retains the collection point, destination city and stack restriction", async (t) => {
