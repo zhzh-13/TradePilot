@@ -8,7 +8,7 @@ import { buildPrecheck, findingFingerprint, adoptPrecheck } from "../lib/rules/c
 import { draftInquiryReply } from "../lib/rules/inquiry-reply";
 import { orderNumber, suggestLocalHs6 } from "../lib/rules/hs-commodity";
 import { readFileSync } from "node:fs";
-import { InquiryAnalysisSchema } from "../shared/schema";
+import { InquiryAnalysisSchema, RouteProductSchema } from "../shared/schema";
 
 const mail = `Subject: Air rates to JFK / EXW Nantong / TP-JFK-01
 
@@ -59,6 +59,59 @@ const full = mail + attach();
 const local = (body: string) => InquiryAnalysisSchema.parse(analyzeLocally({ body }));
 const check = (text: string) => buildPrecheck({ text });
 const lines = (text: string, id: string) => check(text).findings.filter(f => f.id === id);
+
+test("JFK 312 kg uses the KJ allotment with the Shenzhen partner as an alternative", () => {
+  const result = local(full);
+  assert.equal(result.chargeable_weight_kg?.value, 312);
+  const [route] = deskStrategies(result, mail, [], "2026-12-19");
+  assert.equal(route.mode, "优势直配模式");
+  assert.equal(route.primary.id, "szx-jfk-kj-bsa");
+  assert.ok(route.alternatives.some(item => item.id === "szx-jfk-partner-east"));
+});
+
+test("LAX 600 kg still prioritizes the existing direct BSA", () => {
+  const body = "Air freight from SZX to LAX. Gross weight: 600 kg. Volume: 1 CBM.";
+  const [route] = deskStrategies(local(body), body, [], "2026-12-19");
+  assert.equal(route.mode, "优势直配模式");
+  assert.equal(route.primary.id, "szx-lax-bsa");
+});
+
+test("declared vague names survive mail edits and the packing breakdown without changing the match", () => {
+  const name = "Industrial frame parts and accessories";
+  for (const body of [mail, full, "Commodity: " + name, "Commodity: " + name + ". 2 x 40HQ."]) {
+    const result = local(body);
+    assert.deepEqual(result.commodity, { value: name, evidence_text: name });
+    assert.equal(result.warnings.find(w => w.code === "vague_commodity")?.evidence_text, name);
+  }
+  const edited = check("Commodity: Spare frame parts and accessories").commodityReview;
+  assert.equal(edited.commodity?.value, "Spare frame parts and accessories");
+  assert.equal(edited.commodity_clarity.matched_term, "parts");
+  const plain = local("Please quote industrial frame parts and accessories.");
+  assert.equal(plain.commodity?.value, "parts");
+  assert.equal(plain.warnings.find(w => w.code === "vague_commodity")?.evidence_text, "parts");
+  assert.deepEqual(edited.commodity_clarity.follow_up, plain.commodity_clarity?.follow_up);
+});
+
+test("all seed routes validate and new air rates are anonymous and internally consistent", () => {
+  const raw = readFileSync(new URL("../data/products.json", import.meta.url), "utf8");
+  const products = RouteProductSchema.array().parse(JSON.parse(raw));
+  assert.equal(products.length, 14);
+  assert.equal(new Set(products.map(item => item.id)).size, 14);
+  assert.doesNotMatch(raw, /\b(?:Amy|Ellie|EQ)\b|欠重|罚款|罚金|延误/i);
+  assert.equal(products.find(item => item.id === "szx-jfk-kj-bsa")?.carrier_service, "KJ 固定包板（合成示例）");
+  assert.equal(new Set(products.map(item => item.carrier_service)).size, products.length);
+  for (const item of products.slice(7)) {
+    assert.equal(item.transport_mode, "air");
+    assert.equal(item.cut_off, "2026-12-31");
+    assert.equal(item.valid_until, item.cut_off);
+    assert.equal(item.etd, "2027-01-02");
+    assert.equal(Date.parse(item.eta) - Date.parse(item.etd), item.transit_days * 86400000);
+    assert.equal(item.cost_floor_usd, null);
+    assert.equal(item.supplier_code, null);
+    assert.ok(item.guide_quote_usd > 0);
+    assert.match(item.remarks, /合成示例参考价.*承运方的接收条件/);
+  }
+});
 
 test("T01 · manual inquiry separates the alternate, carriers and pickup without inventing goods", () => {
   const result = local(mail);

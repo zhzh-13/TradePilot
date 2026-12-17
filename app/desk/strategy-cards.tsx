@@ -26,7 +26,7 @@ export function RouteLine({ product, main, alternatePort, onSelect }: {
   product: RouteProduct; main?: boolean; alternatePort?: boolean; onSelect?: (product: RouteProduct) => void;
 }) {
   const Icon = product.transport_mode === "air" ? Plane : Ship;
-  const external = product.resource_tier === "external_partner";
+  const external = product.cost_floor_usd !== null && product.resource_tier === "external_partner";
   return <li className={styles.route} data-tier={external ? "external" : main ? "primary" : "alternate"}>
     <strong><Icon size={15} aria-hidden="true" />{product.pol}<ArrowRight size={12} aria-hidden="true" />{product.pod}</strong>
     <Badge tone={main || external ? "accent" : "neutral"}>{external ? "商务新录入·外部合作资源" : main ? "主推" : alternatePort ? "邻港备选" : "备选"}</Badge>
@@ -34,6 +34,7 @@ export function RouteLine({ product, main, alternatePort, onSelect }: {
     <small>{product.transit_days} 天 · {product.unit_type} · ETD {product.etd} · ETA {product.eta}</small>
     <small className={styles.price}>{!external && "示例产品 · "}指导价 <b>USD {product.guide_quote_usd}</b>／{costUnit(product)} · 有效至 {product.valid_until}</small>
     {product.advantage_tags.length > 0 && <small>{product.advantage_tags.join(" · ")}</small>}
+    {product.cost_floor_usd === null && <small>{product.remarks}</small>}
     {alternatePort && <small>需确认收货人接受替代港，并另算目的港及末端费用。</small>}
     {external && <small className={styles.internal}>内部 · {product.supplier_code} · 成本 USD {product.cost_floor_usd}／{costUnit(product)}。使用前须复核舱位及费用。</small>}
     {onSelect && <div><Button variant="secondary" size="sm" onClick={() => onSelect(product)}>确认使用此方案成交</Button></div>}
@@ -92,9 +93,10 @@ function CostApproval({ strategy, inquiryId, ready, approval, onApproval, onDraf
   const [reference, setReference] = useState("");
   const [verified, setVerified] = useState(false);
   const product = strategy.evaluated_product;
+  const floor = product.cost_floor_usd;
   const approved = approvedFirstShipment(approval);
   const declined = approval?.supervisor_approval === "declined";
-  const sameScope = rate !== "" && canReleaseQuote(Number(rate), product.cost_floor_usd, approved);
+  const sameScope = rate !== "" && canReleaseQuote(Number(rate), floor, approved);
   const canUseRate = sameScope && approval?.supervisor_approval !== "pending";
   const validReady = Boolean(ready && z.iso.date().safeParse(ready).success && ready <= product.cut_off);
   const eligible = profile !== "price_shopper";
@@ -107,7 +109,8 @@ function CostApproval({ strategy, inquiryId, ready, approval, onApproval, onDraf
   return <div className={styles.strategyBody}>
     <h4>客户潜力与本票底价核验</h4>
     <ul className={styles.checks}>{[customerChecks[profile], ...strategy.customer_checks.slice(1)].map((check) => <li key={check}>{check}</li>)}</ul>
-    {!approval && <>
+    {floor === null && <p className="muted">示例航线未登记内部成本。请先核实实际航线和费用，再录入真实报价。</p>}
+    {floor !== null && !approval && <>
       <label>客户类型 <select value={profile} onChange={(event) => {
         setProfile(event.target.value as typeof profile); setVerified(false);
       }}>
@@ -135,16 +138,16 @@ function CostApproval({ strategy, inquiryId, ready, approval, onApproval, onDraf
         </div>
       </>}
     </div>}
-    <p className={styles.internal}>内部 · 底价 USD {product.cost_floor_usd}／{costUnit(product)} · 等于底价须核对本票主管批准。</p>
+    {floor !== null && <><p className={styles.internal}>内部 · 底价 USD {floor}／{costUnit(product)} · 等于底价须核对本票主管批准。</p>
     <label>拟对客运价 (USD／{costUnit(product)}) <Input type="number" min="0" step="0.01" value={rate} onChange={(event) => setRate(event.target.value)} /></label>
-    {rate !== "" && <p className={!canUseRate ? "error-text" : "muted"} role="status">{Number(rate) < product.cost_floor_usd ? "低于底价，已拦截。"
+    {rate !== "" && <p className={!canUseRate ? "error-text" : "muted"} role="status">{Number(rate) < floor ? "低于底价，已拦截。"
       : !canUseRate ? declined ? "首单支持未获批准，等于底价的报价已拦截。" : "审批待核，只能发送条件式议价意向。"
         : "已通过本票底价检查，运价和舱位仍待确认。"}</p>}
     {canUseRate && <DraftAction key={rate} onViewDraft={onViewDraft} onWrite={() => {
       const lane = `${product.pol} → ${product.pod}`;
       onDraft(`${lane}, ETD ${product.etd}: indicative freight USD ${Number(rate)} per ${costUnit(product)}, subject to space and rate confirmation.`,
         `${lane}，ETD ${product.etd}：参考运价 USD ${Number(rate)} / ${costUnit(product)}，以舱位、费用及运价确认结果为准。`);
-    }}>写入条件报价</DraftAction>}
+    }}>写入条件报价</DraftAction>}</>}
     <DraftAction onViewDraft={onViewDraft} onWrite={() => onDraft(`${product.pod}: ${negotiationReply(profile)}`,
       profile === "price_shopper" ? `${product.pod}：请确认货好日及参与比价的费用范围。`
         : `${product.pod}：请先确认货好日及后续货量，我们可据此评估首单合作方案。`)}>采纳对客话术</DraftAction>

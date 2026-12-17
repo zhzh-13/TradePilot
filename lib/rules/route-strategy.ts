@@ -107,8 +107,8 @@ function sourcingReadyDate(raw: string | null) {
   return raw && /^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:next|this) (?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) \d{1,2}(?:,? \d{4})?)$/i.test(raw) ? raw : null;
 }
 
-export function canReleaseQuote(quoteUsd: number, costFloorUsd: number, supervisorAuthorized = false): boolean {
-  return Number.isFinite(quoteUsd) && Number.isFinite(costFloorUsd) && costFloorUsd >= 0
+export function canReleaseQuote(quoteUsd: number, costFloorUsd: number | null, supervisorAuthorized = false): boolean {
+  return Number.isFinite(quoteUsd) && costFloorUsd !== null && Number.isFinite(costFloorUsd) && costFloorUsd >= 0
     && (quoteUsd > costFloorUsd || (quoteUsd === costFloorUsd && supervisorAuthorized));
 }
 
@@ -133,7 +133,8 @@ export function evaluateRouteStrategy(input: RouteStrategyInput): StrategyResult
     route.transport_mode === transport_mode && route.pol === pol
     && route.valid_until >= asOf && route.cut_off >= earliestCutoff
     && (!target.success || route.cut_off <= target.data) && matchesUnit(route, input, box)
-  ).sort((a, b) => tierRank[a.resource_tier] - tierRank[b.resource_tier]
+  ).sort((a, b) => Number(a.cost_floor_usd === null) - Number(b.cost_floor_usd === null)
+    || tierRank[a.resource_tier] - tierRank[b.resource_tier]
     || a.transit_days - b.transit_days || a.guide_quote_usd - b.guide_quote_usd
     || a.etd.localeCompare(b.etd) || a.id.localeCompare(b.id));
 
@@ -176,7 +177,7 @@ export function evaluateRouteStrategy(input: RouteStrategyInput): StrategyResult
           customerChecks[customer_profile], "核对同行报价是否同箱型或重量档、同费用范围，以及可见附加费。",
           "确认货好日、对应船期和报价有效期。按单柜或每 kg CW 的实际报价口径比对底价。",
         ],
-        approval_card: customer_profile === "price_shopper" ? null : {
+        approval_card: customer_profile === "price_shopper" || primary.cost_floor_usd === null ? null : {
           product_id: primary.id, customer_profile,
           expected_monthly_units: input.expected_monthly_units ?? null,
           cargo_ready_date: ready, sailing_etd: primary.etd,
@@ -201,14 +202,16 @@ export function evaluateRouteStrategy(input: RouteStrategyInput): StrategyResult
     return [StrategyResultSchema.parse({
       ...lane, mode: "优势直配模式", primary,
       alternatives: [...exact.slice(1), ...(nearbyAdvantage ? [nearbyAdvantage] : [])],
-      customer_reply_en: [
-        transport_mode === "air" ? `We can check a contract flight option with an estimated ${primary.transit_days}-day transit.`
-          : `We can check a contract sailing with an estimated ${primary.transit_days}-day port-to-port transit.`,
-        primary.advantage_tags.some((tag) => /直航|直飞/.test(tag)) && "Direct service is available to check.",
-        primary.advantage_tags.some((tag) => /合约舱位|固定包板/.test(tag)) && "We will reconfirm the contract space allocation.",
-        primary.advantage_tags.includes("目的港合并免 D&D 14 天") && "The option includes 14 days of combined destination demurrage and detention, subject to the booking terms.",
-        `All options are ${conditional}.`,
-      ].filter(Boolean).join(" "),
+      customer_reply_en: primary.cost_floor_usd === null
+        ? "We can check routing, schedule and transit with the carrier. All options are subject to space and rate confirmation."
+        : [
+          transport_mode === "air" ? `We can check a contract flight option with an estimated ${primary.transit_days}-day transit.`
+            : `We can check a contract sailing with an estimated ${primary.transit_days}-day port-to-port transit.`,
+          primary.advantage_tags.some((tag) => /直航|直飞/.test(tag)) && "Direct service is available to check.",
+          primary.advantage_tags.some((tag) => /合约舱位|固定包板/.test(tag)) && "We will reconfirm the contract space allocation.",
+          primary.advantage_tags.includes("目的港合并免 D&D 14 天") && "The option includes 14 days of combined destination demurrage and detention, subject to the booking terms.",
+          `All options are ${conditional}.`,
+        ].filter(Boolean).join(" "),
     })];
   });
 }

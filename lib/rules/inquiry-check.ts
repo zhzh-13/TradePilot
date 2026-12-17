@@ -712,7 +712,7 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const packing = packageSizes(packingSource);
   const review = reviewCommodity(scope, !lane.conflict && usDestination(mail, pod?.value));
   const heading = mail.match(/(?:commodity|品名)\s*[:：][ \t]*([^\r\n]+)/i)?.[1];
-  const commodity = heading && (cargo_items.length || packed && review.commodity_clarity.status === "vague") ? evidence(heading, heading)
+  const commodity = heading && cargo_items.length ? evidence(heading, heading)
     : cargo_items.length ? evidence(cargo_items.map(item => item.raw_name).join(" / "), cargo_items[0].evidence.quote)
     : review.commodity_clarity.status !== "specific" ? review.commodity
     : result.commodity ?? packing.commodity ?? review.commodity;
@@ -828,6 +828,11 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const missing_fields = checks.filter(([missing]) => missing).map(([, label]) => label);
 
   const warnings: InquiryAnalysis["warnings"] = [...review.warnings];
+  // The packing breakdown resolves individual rows, but the mail still declares a generic name.
+  if (heading && cargo_items.length && documents.length && review.commodity_clarity.status === "specific") {
+    const warning = reviewCommodity(mail, false).warnings.find(w => w.code === "vague_commodity");
+    if (warning) warnings.push(warning);
+  }
   if (packed?.weight_reconciliation.conflict) warnings.push({ code: "packing_mismatch",
     message: "邮件、包装分项与附件总计有差异，请核对件数、毛重及体积后再确认报价。", evidence_text: [reconciliation?.mail?.evidence_text, totals?.evidence_text, reconciliation?.attachment?.evidence_text].filter(Boolean).join("\n") });
   if (lane.conflict) warnings.push({ code: "destination_conflict", message: "邮件与运输路线目的地不一致，请先核对目的机场。", evidence_text: lane.route![0] });

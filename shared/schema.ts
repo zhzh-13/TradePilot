@@ -196,7 +196,7 @@ const routeProduct = z.object({
   unit_type: text,
   resource_tier: ResourceTierSchema,
   supplier_code: text.nullable(),
-  cost_floor_usd: usd,
+  cost_floor_usd: usd.nullable(),
   guide_quote_usd: usd,
   advantage_tags: z.array(text),
   valid_until: date,
@@ -217,10 +217,10 @@ const validRoute = (product: z.infer<typeof routeProduct>, context: z.Refinement
   if (product.eta < product.etd) {
     context.addIssue({ code: "custom", path: ["eta"], message: "ETA 须晚于或等于 ETD" });
   }
-  if (product.guide_quote_usd < product.cost_floor_usd) {
+  if (product.cost_floor_usd !== null && product.guide_quote_usd < product.cost_floor_usd) {
     context.addIssue({ code: "custom", path: ["guide_quote_usd"], message: "指导报价不得低于成本底价" });
   }
-  if (product.resource_tier === "external_partner" && product.supplier_code === null) {
+  if (product.resource_tier === "external_partner" && product.cost_floor_usd !== null && product.supplier_code === null) {
     context.addIssue({ code: "custom", path: ["supplier_code"], message: "外部合作资源须填写内部供应商代号" });
   }
 };
@@ -230,6 +230,7 @@ export type RouteProduct = z.infer<typeof RouteProductSchema>;
 export const SupplierEntrySchema = routeProduct.extend({
   resource_tier: z.literal("external_partner"),
   supplier_code: text,
+  cost_floor_usd: usd,
 }).superRefine(validRoute);
 export type SupplierEntry = z.infer<typeof SupplierEntrySchema>;
 
