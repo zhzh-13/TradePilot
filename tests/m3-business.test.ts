@@ -535,3 +535,20 @@ test("fulfillment attachments bind to order, precise subitem and flight history 
   await assert.rejects(saveWithEvidence(new File(["bad"], "SIM-invalid.pdf"), scope, () => { confirmed++; }), /内容与格式不符/);
   assert.equal(confirmed, 1);
 });
+
+test("customer copy blocks unsupported promises without blocking conditional checks", () => {
+  const issue = (text: string) => customerCopyIssue(text, [], [], "example", undefined, []);
+  for (const text of [
+    "我们保证没有额外关税，舱位已确认。", "我们保证不会产生额外税费。", "我们承诺包清关。",
+    "We guarantee that no additional customs duties will apply.", "We guarantee that the import duty is 15%.",
+    "Customs clearance is guaranteed.", "Space has been secured.", "We confirm the booking.",
+    "我们不能承诺包清关。我们保证不会产生额外关税。",
+  ]) assert.match(issue(text), /未经核实/, text);
+  for (const text of [
+    "我们不能承诺包清关或免关税。请先核实税率和舱位。", "舱位和运价以确认结果为准。",
+    "We cannot guarantee no additional duties. Space is subject to confirmation.",
+    "The customer requested guaranteed customs clearance. We will check with the broker.",
+    "If the carrier confirms space, we will share the next steps.",
+    "Please verify whether the import duty is 15% with the broker.",
+  ]) assert.equal(issue(text), "", text);
+});

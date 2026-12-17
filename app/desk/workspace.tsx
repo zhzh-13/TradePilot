@@ -646,7 +646,10 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
 
   function guardManualCopy(event: React.ClipboardEvent<HTMLTextAreaElement>) {
     const { selectionStart, selectionEnd, value } = event.currentTarget;
-    const issue = customerCopyIssue(value.slice(selectionStart, selectionEnd), strategies, externalRoutes, inquiryId, ready, approvals);
+    if (selectionStart === selectionEnd) return;
+    const check = (text: string) => customerCopyIssue(text, strategies, externalRoutes, inquiryId, ready, approvals);
+    const selection = value.slice(selectionStart, selectionEnd);
+    const issue = check(value) || (selection !== value ? check(selection) : "");
     if (issue) { event.preventDefault(); setCopyStatus(issue); }
   }
 
