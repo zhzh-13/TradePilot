@@ -749,7 +749,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       <section className={`panel ${layout.results}`} id="topics" ref={knowledge} aria-label="询盘处理">
         <div className={layout.navigation} data-tour-target="desk-analysis">
           <Tabs idPrefix="desk" label="业务参考" value={panel} onChange={name => { setSelection(null); showPanel(name); }} items={panels.map(({ value, label, short, icon: Icon }) => ({
-            value, label: <span data-tour-target={value === "routes" ? "desk-routes" : undefined}>
+            value, label: <span data-tour-target={value === "routes" ? "desk-routes" : value === "compliance" ? "desk-compliance" : undefined}>
               <Icon size={16} aria-hidden="true" /><span className={layout.full}>{label}</span>
               <span aria-hidden="true" className={layout.short}>{short}</span>
             </span>,
