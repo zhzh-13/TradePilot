@@ -177,6 +177,7 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
                             <ModeIcon size={15} aria-hidden="true" /> {route.pol} <ArrowRight size={13} aria-hidden="true" /> {route.pod}
                           </strong>
                           <span className={styles.secondary}>{route.carrier_service}</span>
+                          {route.cost_floor_usd === null && route.transport_mode === "air" && <span className={styles.secondary}>{route.remarks}</span>}
                           {isExternal && <span className={styles.secondary}>{route.supplier_code}</span>}
                         </td>
                         <td role="cell" data-label="ETD / ETA" className={styles.numerals}>

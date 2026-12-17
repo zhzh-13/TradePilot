@@ -202,14 +202,16 @@ export function evaluateRouteStrategy(input: RouteStrategyInput): StrategyResult
     return [StrategyResultSchema.parse({
       ...lane, mode: "优势直配模式", primary,
       alternatives: [...exact.slice(1), ...(nearbyAdvantage ? [nearbyAdvantage] : [])],
-      customer_reply_en: [
-        primary.cost_floor_usd === null ? "We can check routing, schedule and transit with the carrier." : transport_mode === "air" ? `We can check a contract flight option with an estimated ${primary.transit_days}-day transit.`
-          : `We can check a contract sailing with an estimated ${primary.transit_days}-day port-to-port transit.`,
-        primary.advantage_tags.some((tag) => /直航|直飞/.test(tag)) && "Direct service is available to check.",
-        primary.advantage_tags.some((tag) => /合约舱位|固定包板/.test(tag)) && "We will reconfirm the contract space allocation.",
-        primary.advantage_tags.includes("目的港合并免 D&D 14 天") && "The option includes 14 days of combined destination demurrage and detention, subject to the booking terms.",
-        `All options are ${conditional}.`,
-      ].filter(Boolean).join(" "),
+      customer_reply_en: primary.cost_floor_usd === null
+        ? "We can check routing, schedule and transit with the carrier. All options are subject to space and rate confirmation."
+        : [
+          transport_mode === "air" ? `We can check a contract flight option with an estimated ${primary.transit_days}-day transit.`
+            : `We can check a contract sailing with an estimated ${primary.transit_days}-day port-to-port transit.`,
+          primary.advantage_tags.some((tag) => /直航|直飞/.test(tag)) && "Direct service is available to check.",
+          primary.advantage_tags.some((tag) => /合约舱位|固定包板/.test(tag)) && "We will reconfirm the contract space allocation.",
+          primary.advantage_tags.includes("目的港合并免 D&D 14 天") && "The option includes 14 days of combined destination demurrage and detention, subject to the booking terms.",
+          `All options are ${conditional}.`,
+        ].filter(Boolean).join(" "),
     })];
   });
 }

@@ -33,6 +33,7 @@ test("each port gets its own strategy, with same-day external rates and safe sou
   assert.equal(strategies[0].mode, "优势直配模式");
   assert.ok(strategies[0].alternatives.some((route) => route.pod === "USLGB"));
   assert.match(strategies[0].customer_reply_en, /check routing, schedule and transit/);
+  assert.doesNotMatch(strategies[0].customer_reply_en, /contract|guarantee|allocated|accepts/i);
   assert.equal(strategies[1].mode, "外部供应商整合模式");
   const request = sourcingText(strategies[1].sourcing_request);
   assert.match(request, /network switches/);

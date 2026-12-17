@@ -98,6 +98,8 @@ test("all seed routes validate and new air rates are anonymous and internally co
   assert.equal(products.length, 14);
   assert.equal(new Set(products.map(item => item.id)).size, 14);
   assert.doesNotMatch(raw, /\b(?:Amy|Ellie|EQ)\b|欠重|罚款|罚金|延误/i);
+  assert.equal(products.find(item => item.id === "szx-jfk-kj-bsa")?.carrier_service, "KJ 固定包板（合成示例）");
+  assert.equal(new Set(products.map(item => item.carrier_service)).size, products.length);
   for (const item of products.slice(7)) {
     assert.equal(item.transport_mode, "air");
     assert.equal(item.cut_off, "2026-12-31");

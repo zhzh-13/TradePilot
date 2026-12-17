@@ -6,7 +6,7 @@
     "supplier_code": null,
     "id": "yntn-lax-express",
     "pod": "USLAX",
-    "carrier_service": "合成航线示例 1",
+    "carrier_service": "盐田至洛杉矶 · 快线示例",
     "etd": "2027-01-02",
     "eta": "2027-01-15",
     "transit_days": 13,
@@ -27,7 +27,7 @@
     "supplier_code": null,
     "id": "yntn-lax-standard",
     "pod": "USLAX",
-    "carrier_service": "合成航线示例 2",
+    "carrier_service": "盐田至洛杉矶 · 常规班期示例",
     "etd": "2027-01-03",
     "eta": "2027-01-20",
     "transit_days": 17,
@@ -48,7 +48,7 @@
     "supplier_code": null,
     "id": "yntn-lgb-alternate",
     "pod": "USLGB",
-    "carrier_service": "合成航线示例 3",
+    "carrier_service": "长滩邻港 · 替代方案示例",
     "etd": "2027-01-03",
     "eta": "2027-01-20",
     "transit_days": 17,
@@ -69,7 +69,7 @@
     "supplier_code": null,
     "id": "yntn-lax-spot",
     "pod": "USLAX",
-    "carrier_service": "合成航线示例 4",
+    "carrier_service": "美西临时报价 · 海运示例",
     "etd": "2027-01-02",
     "eta": "2027-01-20",
     "transit_days": 18,
@@ -90,7 +90,7 @@
     "supplier_code": null,
     "id": "yntn-nyc-spot",
     "pod": "USNYC",
-    "carrier_service": "合成航线示例 5",
+    "carrier_service": "美东临时报价 · 海运示例",
     "etd": "2027-01-03",
     "eta": "2027-02-05",
     "transit_days": 33,
@@ -110,7 +110,7 @@
     "supplier_code": null,
     "id": "szx-lax-bsa",
     "pol": "SZX",
-    "carrier_service": "合成航线示例 6",
+    "carrier_service": "深圳至洛杉矶 · 固定配额示例",
     "etd": "2027-01-02",
     "eta": "2027-01-03",
     "transit_days": 1,
@@ -123,7 +123,7 @@
       "演示匹配"
     ],
     "valid_until": "2026-12-31",
-    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物须提供所需资料，并满足承运方的接收条件。"
+    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物能否收运待核，须核实适用文件及承运方的接收条件。"
   },
   {
     "transport_mode": "air",
@@ -131,7 +131,7 @@
     "supplier_code": null,
     "id": "hkg-lax-consolidation",
     "pol": "HKG",
-    "carrier_service": "合成航线示例 7",
+    "carrier_service": "香港至洛杉矶 · 集货示例",
     "etd": "2027-01-03",
     "eta": "2027-01-04",
     "transit_days": 1,
@@ -144,7 +144,7 @@
       "演示匹配"
     ],
     "valid_until": "2026-12-31",
-    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物须提供所需资料，并满足承运方的接收条件。"
+    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物能否收运待核，须核实适用文件及承运方的接收条件。"
   },
   {
     "transport_mode": "air",
@@ -152,7 +152,7 @@
     "supplier_code": null,
     "id": "szx-jfk-kj-bsa",
     "pol": "SZX",
-    "carrier_service": "KJ · 合成航线示例",
+    "carrier_service": "KJ 固定包板（合成示例）",
     "etd": "2027-01-02",
     "eta": "2027-01-06",
     "transit_days": 4,
@@ -166,7 +166,7 @@
       "演示匹配"
     ],
     "valid_until": "2026-12-31",
-    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物须提供所需资料，并满足承运方的接收条件。"
+    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物能否收运待核，须核实适用文件及承运方的接收条件。"
   },
   {
     "transport_mode": "air",
@@ -174,7 +174,7 @@
     "supplier_code": null,
     "id": "szx-jfk-partner-east",
     "pol": "SZX",
-    "carrier_service": "合成航线示例 9",
+    "carrier_service": "深圳至纽约 · 合作中转示例",
     "etd": "2027-01-02",
     "eta": "2027-01-05",
     "transit_days": 3,
@@ -187,7 +187,7 @@
       "演示匹配"
     ],
     "valid_until": "2026-12-31",
-    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物须提供所需资料，并满足承运方的接收条件。"
+    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物能否收运待核，须核实适用文件及承运方的接收条件。"
   },
   {
     "transport_mode": "air",
@@ -195,7 +195,7 @@
     "supplier_code": null,
     "id": "szx-lax-d0-ga",
     "pol": "SZX",
-    "carrier_service": "D0 · 合成航线示例",
+    "carrier_service": "D0 · 美西空运示例",
     "etd": "2027-01-02",
     "eta": "2027-01-04",
     "transit_days": 2,
@@ -209,7 +209,7 @@
       "演示匹配"
     ],
     "valid_until": "2026-12-31",
-    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物须提供所需资料，并满足承运方的接收条件。"
+    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物能否收运待核，须核实适用文件及承运方的接收条件。"
   },
   {
     "transport_mode": "air",
@@ -217,7 +217,7 @@
     "supplier_code": null,
     "id": "szx-cvg-d0-ga",
     "pol": "SZX",
-    "carrier_service": "D0 · 合成航线示例",
+    "carrier_service": "D0 · 辛辛那提空运示例",
     "etd": "2027-01-02",
     "eta": "2027-01-04",
     "transit_days": 2,
@@ -231,7 +231,7 @@
       "演示匹配"
     ],
     "valid_until": "2026-12-31",
-    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物须提供所需资料，并满足承运方的接收条件。"
+    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物能否收运待核，须核实适用文件及承运方的接收条件。"
   },
   {
     "transport_mode": "air",
@@ -239,7 +239,7 @@
     "supplier_code": null,
     "id": "szx-lej-d0-bsa",
     "pol": "SZX",
-    "carrier_service": "D0 · 合成航线示例",
+    "carrier_service": "D0 · 欧洲空运示例",
     "etd": "2027-01-02",
     "eta": "2027-01-04",
     "transit_days": 2,
@@ -253,7 +253,7 @@
       "演示匹配"
     ],
     "valid_until": "2026-12-31",
-    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物须提供所需资料，并满足承运方的接收条件。"
+    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物能否收运待核，须核实适用文件及承运方的接收条件。"
   },
   {
     "transport_mode": "air",
@@ -261,7 +261,7 @@
     "supplier_code": null,
     "id": "szx-ord-kj-bsa",
     "pol": "SZX",
-    "carrier_service": "KJ · 合成航线示例",
+    "carrier_service": "KJ · 芝加哥空运示例",
     "etd": "2027-01-02",
     "eta": "2027-01-06",
     "transit_days": 4,
@@ -275,7 +275,7 @@
       "演示匹配"
     ],
     "valid_until": "2026-12-31",
-    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物须提供所需资料，并满足承运方的接收条件。"
+    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物能否收运待核，须核实适用文件及承运方的接收条件。"
   },
   {
     "transport_mode": "air",
@@ -283,7 +283,7 @@
     "supplier_code": null,
     "id": "szx-lax-kj-bsa",
     "pol": "SZX",
-    "carrier_service": "KJ · 合成航线示例",
+    "carrier_service": "KJ · 洛杉矶空运示例",
     "etd": "2027-01-02",
     "eta": "2027-01-06",
     "transit_days": 4,
@@ -297,6 +297,6 @@
       "演示匹配"
     ],
     "valid_until": "2026-12-31",
-    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物须提供所需资料，并满足承运方的接收条件。"
+    "remarks": "合成示例参考价。实际航班、截点、运价与舱位须二次确认。带电货物能否收运待核，须核实适用文件及承运方的接收条件。"
   }
 ]

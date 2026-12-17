@@ -34,6 +34,7 @@ export function RouteLine({ product, main, alternatePort, onSelect }: {
     <small>{product.transit_days} 天 · {product.unit_type} · ETD {product.etd} · ETA {product.eta}</small>
     <small className={styles.price}>{!external && "示例产品 · "}指导价 <b>USD {product.guide_quote_usd}</b>／{costUnit(product)} · 有效至 {product.valid_until}</small>
     {product.advantage_tags.length > 0 && <small>{product.advantage_tags.join(" · ")}</small>}
+    {product.cost_floor_usd === null && <small>{product.remarks}</small>}
     {alternatePort && <small>需确认收货人接受替代港，并另算目的港及末端费用。</small>}
     {external && <small className={styles.internal}>内部 · {product.supplier_code} · 成本 USD {product.cost_floor_usd}／{costUnit(product)}。使用前须复核舱位及费用。</small>}
     {onSelect && <div><Button variant="secondary" size="sm" onClick={() => onSelect(product)}>确认使用此方案成交</Button></div>}
