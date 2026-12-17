@@ -169,7 +169,7 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
                 <tbody role="rowgroup">
                   {visibleRoutes.map((route, index) => {
                     const ModeIcon = route.transport_mode === "air" ? Plane : Ship;
-                    const isExternal = route.resource_tier === "external_partner";
+                    const isExternal = route.cost_floor_usd !== null && route.resource_tier === "external_partner";
                     return (
                       <tr role="row" key={route.id} data-tour-target={index === 0 ? "hub-route-table" : undefined}>
                         <td role="cell" data-label="航线与服务">
@@ -190,7 +190,7 @@ export function HubWorkspace({ products, cards, anchors, initialCard, initialVie
                         </td>
                         <td role="cell" data-label="指导价 (USD)" className={styles.numerals}>
                           <strong>{usd.format(route.guide_quote_usd)}</strong>
-                          {isExternal && <span className={styles.secondary}>内部成本 {usd.format(route.cost_floor_usd)}</span>}
+                          {isExternal && route.cost_floor_usd !== null && <span className={styles.secondary}>内部成本 {usd.format(route.cost_floor_usd)}</span>}
                         </td>
                         <td role="cell" data-label="运价有效至" className={styles.numerals}>
                           <time dateTime={route.valid_until}>{route.valid_until}</time>

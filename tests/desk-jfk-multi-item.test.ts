@@ -104,8 +104,10 @@ test("all seed routes validate and new air rates are anonymous and internally co
     assert.equal(item.valid_until, item.cut_off);
     assert.equal(item.etd, "2027-01-02");
     assert.equal(Date.parse(item.eta) - Date.parse(item.etd), item.transit_days * 86400000);
-    assert.ok(item.guide_quote_usd > item.cost_floor_usd);
-    assert.match(item.remarks, /示例参考价，随行就市以实单二确为准/);
+    assert.equal(item.cost_floor_usd, null);
+    assert.equal(item.supplier_code, null);
+    assert.ok(item.guide_quote_usd > 0);
+    assert.match(item.remarks, /合成示例参考价.*承运方的接收条件/);
   }
 });
 

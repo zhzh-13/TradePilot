@@ -23,7 +23,7 @@ const mail = inquiries.find(({ id }) => id === "savannah-sourcing")!;
 const analysis = analyzeLocally(mail);
 const savannah: RouteProduct = {
   ...products[0], id: "test-savannah", resource_tier: "external_partner", pod: "USSAV",
-  supplier_code: "SUP-ALPHA", valid_until: asOf, carrier_service: "Weekly Service",
+  supplier_code: "SUP-ALPHA", cost_floor_usd: 2300, valid_until: asOf, carrier_service: "Weekly Service",
 };
 
 test("each port gets its own strategy, with same-day external rates and safe sourcing on expiration", () => {
@@ -32,7 +32,7 @@ test("each port gets its own strategy, with same-day external rates and safe sou
   assert.deepEqual(strategies.map(({ pod, mode }) => [pod, mode]), [["USLAX", "优势直配模式"], ["USSAV", "外部供应商整合模式"]]);
   assert.equal(strategies[0].mode, "优势直配模式");
   assert.ok(strategies[0].alternatives.some((route) => route.pod === "USLGB"));
-  assert.match(strategies[0].customer_reply_en, /14 days/);
+  assert.match(strategies[0].customer_reply_en, /check routing, schedule and transit/);
   assert.equal(strategies[1].mode, "外部供应商整合模式");
   const request = sourcingText(strategies[1].sourcing_request);
   assert.match(request, /network switches/);
@@ -58,7 +58,10 @@ test("external form prefill normalizes abbreviations and computes calendar-day E
 });
 
 test("cost-floor copy needs matching first-shipment approval and protects internal fields", () => {
-  const strategies = deskStrategies(analysis, `${mail.body}\nCan you match their rate?`, [savannah], asOf);
+  const demo = deskStrategies(analysis, mail.body, [], asOf);
+  assert.ok(customerCopyIssue("Freight USD 8000 per 40HQ.", demo, [], "fixture", ready, []));
+  const quoted: RouteProduct = { ...products[0], id: "local-lax", resource_tier: "external_partner", supplier_code: "TEST-LAX", cost_floor_usd: 2420, transit_days: 1 };
+  const strategies = deskStrategies(analysis, `${mail.body}\nCan you match their rate?`, [savannah, quoted], asOf);
   const [strategy] = strategies;
   assert.equal(strategy.mode, "成本价维护评估与特批模式");
   assert.ok(strategy.approval_card);
