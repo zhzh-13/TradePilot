@@ -227,7 +227,7 @@ test("mascot_help sends only allowed context fields and redacts contact and orde
   assert.deepEqual(JSON.parse(requests[1].contextSummary), { orderCount: 1, nodes: [{ key: "booking", state: "pending" }] });
 });
 
-test("Docky leaves out timeline node data when the order picker shows its placeholder", () => {
+test("Docky reads the selected timeline order by ID and omits nodes when no order is selected", () => {
   const order: DemoOrder = {
     id: "hidden-demo-id", confirmed_at: "2026-12-06T06:00:00Z",
     product: { id: "demo", transport_mode: "air", pol: "SZX", pod: "LAX", carrier_service: "Demo",
@@ -236,17 +236,20 @@ test("Docky leaves out timeline node data when the order picker shows its placeh
       cost_floor_usd: 20, guide_quote_usd: 30, advantage_tags: [], remarks: "" },
     nodes: [{ key: "booking", label: "Booking", confirmed_at: null, scheduled_at: null }],
   };
-  const placeholder = { disabled: true };
-  const picker = { selectedIndex: 0, selectedOptions: [placeholder] };
+  const oceanOrder: DemoOrder = { ...order, id: "another-order", product: { ...order.product, transport_mode: "ocean" }, nodes: [] };
+  let selectedId: string | null = null;
+  const toolbar = { getAttribute: () => selectedId };
   const original = Object.getOwnPropertyDescriptor(globalThis, "document");
-  Object.defineProperty(globalThis, "document", { configurable: true, value: { querySelector: () => picker } });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { querySelector: () => toolbar } });
   try {
-    const assets = { orders: [order], externalRoutes: [], knowledgeCards: [] };
-    assert.deepEqual(JSON.parse(readDockyContext("timeline", assets)!), { orderCount: 1 });
-    placeholder.disabled = false;
+    const assets = { orders: [oceanOrder, order], externalRoutes: [], knowledgeCards: [] };
+    assert.deepEqual(JSON.parse(readDockyContext("timeline", assets)!), { orderCount: 2 });
+    selectedId = order.id;
     assert.deepEqual(JSON.parse(readDockyContext("timeline", assets)!), {
-      orderCount: 1, mode: "air", nodes: [{ key: "booking", state: "pending" }],
+      orderCount: 2, mode: "air", nodes: [{ key: "booking", state: "pending" }],
     });
+    selectedId = oceanOrder.id;
+    assert.deepEqual(JSON.parse(readDockyContext("timeline", assets)!), { orderCount: 2, mode: "ocean", nodes: [] });
   } finally {
     if (original) Object.defineProperty(globalThis, "document", original);
     else Reflect.deleteProperty(globalThis, "document");
