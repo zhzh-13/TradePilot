@@ -16,6 +16,7 @@ import {
 import { airBrief, airRoute, draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
 import { checkRisk } from "@/lib/rules/risk-check";
 import { extractHsCodes, findDraftHsMentions, hasDeclarationContext, isComputerProduct, mainHs6 } from "@/lib/rules/hs-commodity";
+import { matchesCommodityTranslation } from "./rules/commodity-translation";
 import { simulatorIntent } from "@/lib/simulator-intent";
 
 export const isLlmConfigured = () => Boolean(process.env.OPENAI_API_KEY?.trim());
@@ -61,12 +62,6 @@ const commodityTranslationSchema = z.object({
   zh: z.string().trim().min(1).max(400).regex(/\p{Script=Han}/u).refine(text => !/[<>\r\n]/.test(text)),
 });
 export type CommodityTranslation = z.infer<typeof commodityTranslationSchema>;
-const verifiedCommodityNames = new Map<string, string>([
-  ["industrial frame parts and accessories", "工业框架零件及配件"],
-  ["stainless steel bolts", "不锈钢螺栓"],
-  ["network switches", "网络交换机"],
-  ["wireless routers", "无线路由器"],
-]);
 const modelSchema = detailSchema.extend({
   ai_insights: insightsSchema.optional(), draft_en: draftText.optional(), draft_zh: draftText.optional(),
   commodity_translation: commodityTranslationSchema.optional(),
@@ -559,7 +554,8 @@ export async function analyzeInquiry(
   const analysis = InquiryAnalysisSchema.parse(completeInquiry(input, fields));
   const translation = commodityTranslationSchema.safeParse(raw.commodity_translation).data;
   const commodityTranslation = translation && translation.source === analysis.commodity?.value
-    && verifiedCommodityNames.get(translation.source.toLowerCase().replace(/\s+/g, " ")) === translation.zh ? translation : undefined;
+    && analysis.commodity.evidence_text.includes(translation.source)
+    && matchesCommodityTranslation(translation.source, translation.zh) ? translation : undefined;
   for (const item of analysis.cargo_items ?? []) {
     const duplicateLine = analysis.cargo_items?.some(other => other !== item && other.line_id === item.line_id);
     const matches = parsedDetails.cargo_items?.filter(row => row.line_id === item.line_id &&

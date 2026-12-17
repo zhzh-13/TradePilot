@@ -5,15 +5,21 @@ type CargoItem = NonNullable<InquiryAnalysis["cargo_items"]>[number];
 type Package = NonNullable<InquiryAnalysis["packages"]>[number];
 type Totals = NonNullable<InquiryAnalysis["weight_reconciliation"]>["rows"];
 
+export const shipmentCommodityTerms = {
+  aluminumExtrusions: /(?:alumin[ui]+m[- ]extrusi(?:on|ons)|extruded alumin[ui]+m)/,
+  electricMotors: /electric[ -]motors?/,
+  remoteControls: /remote[ -]control(?:ler)?s?/,
+};
+
 const metal = "金属结构与紧固件";
 const polymer = "塑料与橡胶配件";
 const classifications: [RegExp, string, string, string?][] = [
-  [/\b(?:alumin[ui]+m[- ]extrusi(?:on|ons)|extruded alumin[ui]+m|6063)\b|挤压铝|铝型材/i, metal, "挤压铝型材", "extrusion"],
+  [new RegExp("\\b(?:" + shipmentCommodityTerms.aluminumExtrusions.source + "|6063)\\b|挤压铝|铝型材", "i"), metal, "挤压铝型材", "extrusion"],
   [/\b(?:screws?|bolts?|fasteners?|nuts?|washers?)\b|螺钉|螺栓/i, metal, "紧固件"],
   [/\b(?:EPDM|rubber|sealing strips?)\b|橡胶|密封条/i, polymer, "橡胶密封件"],
   [/\b(?:nylon|plastic|end caps?)\b|尼龙|塑料/i, polymer, "塑料配件"],
-  [/\b(?:DC|AC|electric|servo|stepper|brushless)[ -]motors?\b|电机|马达/i, "机电驱动", "电机", "motor"],
-  [/\b(?:wireless|RF|infrared|IR)[ -]remote(?:[ -]control(?:ler)?s?)?\b|无线遥控|红外遥控/i, "电子控制", "遥控器", "remote"],
+  [new RegExp("\\b(?:" + shipmentCommodityTerms.electricMotors.source + "|(?:DC|AC|servo|stepper|brushless)[ -]motors?)\\b|电机|马达", "i"), "机电驱动", "电机", "motor"],
+  [new RegExp("\\b(?:wireless|RF|infrared|IR)[ -](?:" + shipmentCommodityTerms.remoteControls.source + "|remote)\\b|无线遥控|红外遥控", "i"), "电子控制", "遥控器", "remote"],
 ];
 
 export function cargoRows(sources: { name: string; text: string }[]) {
