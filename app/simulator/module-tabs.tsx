@@ -2,16 +2,19 @@
 
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { Button, Tabs } from "@/components/ui";
 import { WorkspaceTour } from "@/components/workspace-tour";
 import { ASK_HANDOVER, type HandoffOffer, type NegotiationPort } from "@/lib/rules/incotermsHandoff";
 import { SimulatorWorkspace } from "./workspace";
+import { simulatorCaseEvent } from "@/components/docky-context";
 import styles from "./workspace.module.css";
 
 const IncotermsWorkspace = dynamic(() => import("./incoterms/workspace").then(module => module.IncotermsWorkspace), {
   loading: () => <p role="status">正在打开贸易术语…</p>,
 });
+const JfkWorkspace = dynamic(() => import("./jfk-workspace").then(module => module.JfkWorkspace));
+
 type Mode = "negotiation" | "incoterms";
 const preference = "tradepilot.simulator.module";
 const modules: { value: Mode; label: string }[] = [
@@ -26,10 +29,16 @@ function remember(mode: Mode) {
   try { localStorage.setItem(preference, mode); } catch {}
 }
 
-export function SimulatorModules({ initialMode, subtitle, date, negotiation }: {
-  initialMode?: Mode; subtitle: string; date: string; negotiation: ComponentProps<typeof SimulatorWorkspace>;
+export function SimulatorModules({ initialMode, launchJfk, subtitle, date, negotiation }: {
+  initialMode?: Mode; launchJfk: boolean; subtitle: string; date: string; negotiation: ComponentProps<typeof SimulatorWorkspace>;
 }) {
   const [mode, setMode] = useState<Mode>(initialMode ?? "negotiation");
+  const [caseMode, setCaseMode] = useState<"ocean" | "jfk">(launchJfk ? "jfk" : "ocean");
+  const [showJfk, setShowJfk] = useState(launchJfk);
+  const jfkVisible = mode === "negotiation" && caseMode === "jfk";
+  useLayoutEffect(() => {
+    window.dispatchEvent(new Event(simulatorCaseEvent));
+  }, [jfkVisible]);
   const [showIncoterms, setShowIncoterms] = useState(initialMode === "incoterms");
   const [fromNegotiation, setFromNegotiation] = useState(false);
   const handoff = useRef<NegotiationPort>(null);
@@ -42,7 +51,7 @@ export function SimulatorModules({ initialMode, subtitle, date, negotiation }: {
   useEffect(() => {
     function restoreLocation(first = false) {
       const query = new URLSearchParams(window.location.search);
-      let restored = readMode(query.get("mode"));
+      let restored = first && launchJfk ? "negotiation" as const : readMode(query.get("mode"));
       if (first && !restored) {
         try { restored = readMode(localStorage.getItem(preference)); } catch {}
       }
@@ -54,13 +63,13 @@ export function SimulatorModules({ initialMode, subtitle, date, negotiation }: {
       setMode(next);
       if (next === "incoterms" && query.get("context") !== "negotiation") setShowIncoterms(true);
       setFromNegotiation(next === "incoterms" && query.get("context") === "negotiation");
-      remember(next);
+      if (!(first && launchJfk)) remember(next);
     }
     const onPop = () => restoreLocation();
     restoreLocation(true);
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  }, [launchJfk]);
 
   function select(next: Mode, lookup = false) {
     if (next === mode && !lookup) return;
@@ -93,22 +102,29 @@ export function SimulatorModules({ initialMode, subtitle, date, negotiation }: {
   return <>
     <div className={styles.moduleBar}>
       <Tabs items={modules} value={mode} onChange={select} label="沙盘模块" idPrefix="simulation-module" />
-      <div id="simulator-docky-entry" />
+      {mode === "negotiation" && <div className={styles.caseOptions} role="group" aria-label="商务谈判案例">
+        <Button size="sm" variant={caseMode === "ocean" ? "primary" : "secondary"} aria-pressed={caseMode === "ocean"} onClick={() => setCaseMode("ocean")}>海运谈判</Button>
+        <Button size="sm" variant={caseMode === "jfk" ? "primary" : "secondary"} aria-pressed={caseMode === "jfk"} onClick={() => { setShowJfk(true); setCaseMode("jfk"); }}>JFK 空运专项</Button>
+      </div>}
+      <div id="simulator-docky-entry" hidden={jfkVisible} />
     </div>
     <section role="tabpanel" id="simulation-module-panel-negotiation" aria-labelledby="simulation-module-tab-negotiation"
       hidden={mode !== "negotiation"} tabIndex={0}>
-      <div className={styles.moduleIntro}>
-        <div><h2>商务谈判</h2><p>{subtitle}</p><p className="muted">演练业务日 {date}</p></div>
-        <div className={styles.moduleTools}>
-          <Button size="sm" variant="secondary" onClick={() => select("incoterms", true)}>查责任</Button>
-          <details className={styles.toolsMenu}>
-            <summary>演练工具</summary>
-            <Link href="/simulator/cases" className="inline-action">压力验收用例（B01–B15）</Link>
-          </details>
-          {mode === "negotiation" && <WorkspaceTour />}
+      <div hidden={caseMode !== "ocean"}>
+        <div className={styles.moduleIntro}>
+          <div><h2>商务谈判</h2><p>{subtitle}</p><p className="muted">演练业务日 {date}</p></div>
+          <div className={styles.moduleTools}>
+            <Button size="sm" variant="secondary" onClick={() => select("incoterms", true)}>查责任</Button>
+            <details className={styles.toolsMenu}>
+              <summary>演练工具</summary>
+              <Link href="/simulator/cases" className="inline-action">压力验收用例（B01–B15）</Link>
+            </details>
+            {mode === "negotiation" && <WorkspaceTour />}
+          </div>
         </div>
+        <SimulatorWorkspace {...negotiation} handoff={handoff} active={mode === "negotiation" && caseMode === "ocean"} />
       </div>
-      <SimulatorWorkspace {...negotiation} handoff={handoff} active={mode === "negotiation"} />
+      {showJfk && <div data-jfk-training hidden={!jfkVisible}><JfkWorkspace presentation={launchJfk} /></div>}
     </section>
     <section role="tabpanel" id="simulation-module-panel-incoterms" aria-labelledby="simulation-module-tab-incoterms"
       hidden={mode !== "incoterms"} tabIndex={0}>
