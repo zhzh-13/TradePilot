@@ -93,6 +93,7 @@ export function SimulatorModules({ initialMode, subtitle, date, negotiation }: {
   return <>
     <div className={styles.moduleBar}>
       <Tabs items={modules} value={mode} onChange={select} label="沙盘模块" idPrefix="simulation-module" />
+      <div id="simulator-docky-entry" />
     </div>
     <section role="tabpanel" id="simulation-module-panel-negotiation" aria-labelledby="simulation-module-tab-negotiation"
       hidden={mode !== "negotiation"} tabIndex={0}>

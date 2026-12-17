@@ -196,7 +196,7 @@
   .dock[data-compact] .pill span { display: none; }
 }
 @media (max-width: 640px) {
-  :global(body):has(.dock) :global(#main-content) { padding-bottom: 80px; }
+  :global(body):has(.dock, :global(#simulator-docky-entry)) :global(#main-content) { padding-bottom: 80px; }
   .dock { flex-direction: column; }
   .launcher, .dock[data-open="true"] .launcher { width: 48px; }
   .dock[data-open="true"] .launcher[data-model="true"] { width: 116px; }
