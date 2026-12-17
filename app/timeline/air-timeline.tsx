@@ -71,10 +71,13 @@ function FlightDetails({ flight, pod }: { flight: AirFlight; pod: string }) {
   </dl>;
 }
 
-function AirDrafts({ order, air, review }: AirProps & { review?: KnowledgeCard }) {
+export type AirDraftState = { prepared: boolean; edited?: { source: string; en: string; zh: string } };
+
+type AirDraftProps = { draftState?: AirDraftState; onDraftChange: (value: AirDraftState) => void };
+
+function AirDrafts({ order, air, review, draftState, onDraftChange }: AirProps & AirDraftProps & { review?: KnowledgeCard }) {
   const draft = airCustomerDraft(order, air);
-  const [edited, setEdited] = useState<{ source: string; en: string; zh: string }>();
-  const [prepared, setPrepared] = useState(false);
+  const edited = draftState?.edited;
   const generated = JSON.stringify(draft);
   const current = edited?.source === generated ? edited : { source: generated, ...draft };
   const facts = airReview(order, air);
@@ -82,13 +85,13 @@ function AirDrafts({ order, air, review }: AirProps & { review?: KnowledgeCard }
     <section className="panel">
       <div className="panel-heading"><h2>对客进度播报</h2></div>
       <div className={styles.airBody} data-tour-target="timeline-progress">
-        <div><Button variant="secondary" size="sm" onClick={() => { setPrepared(true); setEdited(undefined); }}>生成双语播报</Button></div>
-        {prepared && <>
+        <div><Button variant="secondary" size="sm" onClick={() => onDraftChange({ prepared: true })}>生成双语播报</Button></div>
+        {draftState?.prepared && <>
           <label className={styles.formField}>中文播报草稿
-            <Textarea rows={5} value={current.zh} onChange={(e) => setEdited({ ...current, zh: e.target.value })} />
+            <Textarea rows={5} value={current.zh} onChange={(e) => onDraftChange({ prepared: true, edited: { ...current, zh: e.target.value } })} />
           </label>
           <label className={styles.formField}>英文播报草稿
-            <Textarea lang="en" rows={5} value={current.en} onChange={(e) => setEdited({ ...current, en: e.target.value })} />
+            <Textarea lang="en" rows={5} value={current.en} onChange={(e) => onDraftChange({ prepared: true, edited: { ...current, en: e.target.value } })} />
           </label>
         </>}
       </div>
@@ -112,7 +115,7 @@ function AirDrafts({ order, air, review }: AirProps & { review?: KnowledgeCard }
   </div>;
 }
 
-export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: DemoOrder; review?: KnowledgeCard }) {
+export function AirTimeline({ order, demo, review, draftState, onDraftChange }: AirDraftProps & { order: DemoOrder; demo: DemoOrder; review?: KnowledgeCard }) {
   const air = order.air ?? createAirSnapshot(order);
   const [edit, setEdit] = useState<AirEdit>();
   const [confirmReset, setConfirmReset] = useState(false);
@@ -152,6 +155,7 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
     try {
       await clearAirDemoEvidence(order);
       resetAirDemo(demo);
+      onDraftChange({ prepared: false });
       setConfirmReset(false);
       setResetCount((previous) => previous + 1);
       setNotice("AIR-01 已恢复到初始状态。");
@@ -347,7 +351,7 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
           </label>
         </section>
       </section>
-      <AirDrafts order={order} air={air} review={review} />
+      <AirDrafts order={order} air={air} review={review} draftState={draftState} onDraftChange={onDraftChange} />
     </div>
     {edit && <AirEditor order={order} air={air} edit={edit} onSave={update} onClose={() => setEdit(undefined)} />}
     <Dialog open={confirmReset} title="重置 AIR-01" onClose={() => { if (!resetting) setConfirmReset(false); }}>

@@ -42,10 +42,10 @@ const tours: Record<TourRoute, Tour> = {
   timeline: {
     title: "履约时间线",
     steps: [
-      { title: "订单与运输计划", body: "点击「海运」或「空运」切换演示订单。已有成交订单可从「其他订单」选择。先核对 ETD、ETA 和运输计划。", target: "timeline-order" },
-      { title: "节点登记与凭据白名单", body: "登记实际节点和凭据，并明确哪些凭据允许用于对客播报。", target: "timeline-execution" },
+      { title: "订单与运输计划", body: "选择海运或空运演示单，或从订单选择器打开已有成交订单。先核对 ETD、ETA 和运输计划。", target: "timeline-order" },
+      { title: "节点登记与凭据白名单", body: "登记实际节点、空运实测货况与凭据，明确哪些凭据允许用于对客播报。", target: "timeline-execution" },
       { title: "对客进度播报", body: "选定订单后，可按计划和实际节点生成双语播报，再人工核对。", target: "timeline-progress", fallback: "timeline-order" },
-      { title: "单票复盘与经验卡", body: "有实际记录后生成复盘，核对公开内容并保存可复用经验卡。", target: "timeline-review" },
+      { title: "单票复盘与经验卡", body: "有实际记录后可整理单票复盘。海运支持生成 AI 复盘，空运依据已登记事实整理。核对可公开的内容后，保存为经验卡，日后可在资源库查阅。", target: "timeline-review" },
     ],
   },
 };
