@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import Link, { useLinkStatus } from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { Archive, BookOpen, FlaskConical, Inbox, Radio, RotateCcw, Route } from "lucide-react";
@@ -18,8 +18,17 @@ const links = [
   { path: "/timeline", label: "履约时间线", shortLabel: "履约", icon: Route },
 ];
 
+function NavigationStatus({ label }: { label: string }) {
+  const { pending } = useLinkStatus();
+  return pending ? <span className="nav-pending" data-nav-pending role="status">
+    <span className="sr-only">正在打开{label}</span>
+  </span> : null;
+}
+
 export function AppHeader() {
   const path = usePathname();
+  const [prefetchTarget, setPrefetchTarget] = useState<string>();
+  const hover = useRef<ReturnType<typeof setTimeout>>(undefined);
   const home = path === "/";
   const [scrolled, setScrolled] = useState(false);
   const { externalRoutes, knowledgeCards, orders } = useLocalAssets();
@@ -31,6 +40,19 @@ export function AppHeader() {
   const live = (observed.llm ? observed.llm === "live" : configured.llm)
     && (observed.zhihu ? observed.zhihu === "live" : configured.zhihu);
   const total = externalRoutes.length + knowledgeCards.length + orders.length;
+
+  function cancelPrefetch() {
+    clearTimeout(hover.current);
+  }
+
+  function prefetchOnIntent(href: string, delay = 0) {
+    cancelPrefetch();
+    if (href !== path && href !== "/desk") {
+      hover.current = setTimeout(() => setPrefetchTarget(href), delay);
+    }
+  }
+
+  useEffect(() => () => clearTimeout(hover.current), [path]);
 
   function closeAssets() {
     setOpen(false);
@@ -75,10 +97,14 @@ export function AppHeader() {
         </Link>
         <nav className="main-nav" aria-label="主导航">
           {links.map(({ path: href, label, shortLabel, icon: Icon }) => (
-            <Link key={href} href={href} aria-label={label}
+            <Link key={href} href={href} aria-label={label} prefetch={prefetchTarget === href && path !== href ? true : undefined}
+              onMouseEnter={() => prefetchOnIntent(href, 140)} onMouseLeave={cancelPrefetch}
+              onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) prefetchOnIntent(href, 140); }}
+              onBlur={cancelPrefetch} onNavigate={cancelPrefetch}
               aria-current={path === href ? "page" : path.startsWith(href + "/") ? "location" : undefined}>
               <Icon size={16} aria-hidden="true" /><span className="nav-label">{label}</span>
               <span className="nav-short-label" aria-hidden="true">{shortLabel}</span>
+              <NavigationStatus label={label} />
             </Link>
           ))}
         </nav>

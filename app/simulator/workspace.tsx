@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { BookOpen, ClipboardList, FilePenLine, MessageCircle, Send, ShieldAlert, Sparkles } from "lucide-react";
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Ref } from "react";
 import { handoffOffer, mergeHandoff, NEGOTIATION_LIMIT, type NegotiationPort, type NegotiationSource } from "@/lib/rules/incotermsHandoff";
 import { Badge, Button, Textarea } from "@/components/ui";
 import { MascotBadge } from "@/components/mascot-badge";
@@ -47,23 +47,42 @@ type CoachMode = "rewrite" | "review";
 type Rewrite = { rewrite: string; rewriteZh?: string | null };
 type CoachResponse = { ok: false; error: string } | ({ ok: true } & Rewrite) | { ok: true; coaching: SimulatorCoaching };
 
+type Rehearsal = {
+  exercise: Exercise;
+  actions: SimulatorAction[];
+  session: SimulatorResult | null;
+  rewritten: Record<number, string>;
+  draft: string;
+  suggestion: Rewrite | null;
+  coaching: SimulatorCoaching | null;
+  cardExample?: KnowledgeCard;
+  request?: { controller: AbortController; coach?: CoachMode };
+  error: string;
+  coachError: string;
+  reminder: string;
+};
+
+// This in-memory rehearsal belongs to the browser tab and outlives the route.
+const emptyRehearsal: Rehearsal = { exercise: "guide", actions: [], session: null, rewritten: {},
+  draft: "", suggestion: null, coaching: null, error: "", coachError: "", reminder: "" };
+let currentRehearsal = emptyRehearsal;
+const listeners = new Set<() => void>();
+const subscribeRehearsal = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+function updateRehearsal(changes: Partial<Rehearsal>) {
+  currentRehearsal = { ...currentRehearsal, ...changes };
+  listeners.forEach(listener => listener());
+}
+
 export function SimulatorWorkspace({ active = true, source, handoff, opening, stages, operationNames, knowledge, reviewTags, initialHint, initialProgress }: Props) {
-  const [exercise, setExercise] = useState<Exercise>("guide");
-  const [actions, setActions] = useState<SimulatorAction[]>([]);
-  const [session, setSession] = useState<SimulatorResult | null>(null);
-  const [rewritten, setRewritten] = useState<Record<number, string>>({});
-  const [draft, setDraft] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [coachMode, setCoachMode] = useState<CoachMode | null>(null);
-  const [coachError, setCoachError] = useState("");
-  const [suggestion, setSuggestion] = useState<Rewrite | null>(null);
+  const { exercise, actions, session, rewritten, draft, error, coachError, suggestion, coaching, cardExample, request, reminder }
+    = useSyncExternalStore(subscribeRehearsal, () => currentRehearsal, () => emptyRehearsal);
+  const busy = Boolean(request && !request.coach);
+  const coachMode = request?.coach ?? null;
   const [fillNotice, setFillNotice] = useState("");
-  const [coaching, setCoaching] = useState<SimulatorCoaching | null>(null);
-  const [cardExample, setCardExample] = useState<KnowledgeCard>();
   const { knowledgeCards } = useLocalAssets();
-  const pending = useRef(false);
-  const reminder = useRef("");
   const log = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const track = useRef<HTMLOListElement>(null);
@@ -79,7 +98,7 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
   // The action list is replaced on every submitted turn and on restart, even at the same stage.
   const revision = useMemo(() => Symbol("negotiation-turn"), [actions, exercise]);
   useImperativeHandle(handoff, () => {
-    const snapshot = () => pending.current || processing || atLimit || done ? null
+    const snapshot = () => currentRehearsal.request || processing || atLimit || done ? null
       : handoffOffer(source, revision, session?.state.known_fields);
     return {
       capture: () => active ? snapshot() : null,
@@ -87,7 +106,7 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
         if (active) return "stale";
         const { status, draft: next } = mergeHandoff(draft, offer, snapshot());
         if (status === "inserted") {
-          setDraft(next);
+          updateRehearsal({ draft: next });
           setFillNotice("已追加同票补问，未发送。请核对后再发送。");
         }
         return status;
@@ -106,16 +125,15 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
     };
     try { sessionStorage.setItem(simulatorDockyKey, JSON.stringify(update)); } catch {}
     window.dispatchEvent(new CustomEvent<SimulatorDockyUpdate>(simulatorDockyKey, {
-      detail: { ...update, reminder: reminder.current || undefined },
+      detail: { ...update, reminder: reminder || undefined },
     }));
-    reminder.current = "";
-  }, [active, hint, session, initialProgress, exercise, canFill]);
+  }, [active, hint, session, initialProgress, exercise, canFill, reminder]);
 
   useEffect(() => {
     if (!active) return;
     const fill = () => {
-      if (!pending.current && canFill && hint.sampleEn) {
-        setDraft(hint.sampleEn);
+      if (!currentRehearsal.request && canFill && hint.sampleEn) {
+        updateRehearsal({ draft: hint.sampleEn });
         setFillNotice("已填入英文参考邮件，核对后可发送。");
         editor.current?.focus();
       }
@@ -143,64 +161,61 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
     else if (item.right > view.right) strip.scrollLeft += item.right - view.right;
   }, [stage]);
 
-  async function requestSimulation(next: SimulatorAction[], coach?: CoachMode) {
+  async function requestSimulation(snapshot: Rehearsal, next: SimulatorAction[], controller: AbortController, coach?: CoachMode) {
     const response = await fetch("/api/simulator", {
       method: "POST", headers: { "Content-Type": "application/json", ...getUserAiHeaders() },
-      body: JSON.stringify({ exercise, actions: next, coach }),
+      body: JSON.stringify({ exercise: snapshot.exercise, actions: next, coach }), signal: controller.signal,
     });
     if (!response.ok) throw new Error();
     return response.json();
   }
 
   async function submit(action: SimulatorAction) {
-    if (pending.current || done) return;
-    const next = [...actions, action];
-    pending.current = true;
-    setBusy(true);
-    setError("");
-    setCoachError("");
-    setSuggestion(null);
+    const snapshot = currentRehearsal;
+    if (snapshot.request || done) return;
+    const next = [...snapshot.actions, action];
+    const controller = new AbortController();
+    updateRehearsal({ request: { controller }, error: "", coachError: "", suggestion: null, reminder: "" });
     setFillNotice("");
     try {
-      const result: SimulatorResult = await requestSimulation(next);
-      if (action.kind === "send" && (result.blocked || result.state.stage === stage)) {
-        reminder.current = result.blocked ? "回复被拦，点我看提示与参考邮件"
-          : "还在本关，点我看提示与参考邮件";
-      }
-      setActions(next);
-      setSession(result);
-      if (result.buyerReply) setRewritten((current) => ({ ...current, [result.turns.length - 1]: result.buyerReply! }));
-      if (action.kind === "send" && !result.blocked) setDraft("");
+      const result: SimulatorResult = await requestSimulation(snapshot, next, controller);
+      if (currentRehearsal.request?.controller !== controller) return;
+      const reminder = action.kind === "send" && (result.blocked || result.state.stage === stage)
+        ? result.blocked ? "回复被拦，点我看提示与参考邮件" : "还在本关，点我看提示与参考邮件" : "";
+      updateRehearsal({
+        actions: next, session: result, request: undefined, reminder,
+        rewritten: result.buyerReply ? { ...snapshot.rewritten, [result.turns.length - 1]: result.buyerReply } : snapshot.rewritten,
+        draft: action.kind === "send" && !result.blocked ? "" : currentRehearsal.draft,
+      });
     } catch {
-      setError("本轮未提交。草稿已保留，请重试。");
-    } finally {
-      pending.current = false;
-      setBusy(false);
+      if (currentRehearsal.request?.controller === controller) {
+        updateRehearsal({ request: undefined, error: "本轮未提交。草稿已保留，请重试。" });
+      }
     }
   }
 
   async function requestCoach(mode: CoachMode) {
-    if (pending.current) return;
-    pending.current = true;
-    setCoachMode(mode);
-    setCoachError("");
+    const snapshot = currentRehearsal;
+    if (snapshot.request) return;
+    const controller = new AbortController();
+    updateRehearsal({ request: { controller, coach: mode }, coachError: "" });
     try {
-      const result: CoachResponse = await requestSimulation(actions, mode);
-      if (!result.ok) setCoachError(result.error);
-      else if ("rewrite" in result) setSuggestion(result);
-      else setCoaching(result.coaching);
+      const result: CoachResponse = await requestSimulation(snapshot, snapshot.actions, controller, mode);
+      if (currentRehearsal.request?.controller !== controller) return;
+      if (!result.ok) updateRehearsal({ request: undefined, coachError: result.error });
+      else if ("rewrite" in result) updateRehearsal({ request: undefined, suggestion: result });
+      else updateRehearsal({ request: undefined, coaching: result.coaching });
     } catch {
-      setCoachError("AI 带教暂不可用，请稍后重试。");
-    } finally {
-      pending.current = false;
-      setCoachMode(null);
+      if (currentRehearsal.request?.controller === controller) {
+        updateRehearsal({ request: undefined, coachError: "AI 带教暂不可用，请稍后重试。" });
+      }
     }
   }
 
   function fillReviewCard() {
     if (!coaching || !review) return;
     const { highlights, checklist, examples } = coaching;
-    setCardExample({
+    updateRehearsal({ cardExample: {
       id: "simulator-coaching-example", title: "盐田至洛杉矶 · 本轮沙盘复盘",
       summary: checklist.join("；").slice(0, 300), content: highlights.join("\n"), tags: reviewTags,
       source_type: "user_review", zhihu_url: null, official_url: null,
@@ -209,7 +224,7 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
         evidence: highlights.join("\n") + "\n原话出处 " + examples.map(({ label }) => label).join("、"),
         actions: checklist.join("\n").slice(0, 400), outcome: review.outcome, english: examples[0].rewrite, topics: [],
       },
-    });
+    } });
   }
 
   const knowledgeLink = (id: string) => (
@@ -247,7 +262,7 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
         <label htmlFor="learner-message">给 Jordan 的回复</label>
         <p id="simulator-next-step" className="muted" aria-live="polite">{session?.nextStep ?? "先和 Jordan 核对 12/02 的货好日及缺少的货况。"}</p>
         <Textarea id="learner-message" ref={editor} rows={4} maxLength={NEGOTIATION_LIMIT} value={draft} disabled={busy || atLimit} data-tour-target="simulator-composer"
-          aria-describedby="simulator-next-step" onChange={(event) => { setDraft(event.target.value); setFillNotice(""); }} placeholder="可用中文或英文练习" />
+          aria-describedby="simulator-next-step" onChange={(event) => { updateRehearsal({ draft: event.target.value }); setFillNotice(""); }} placeholder="可用中文或英文练习" />
         {fillNotice && <p className="muted" role="status">{fillNotice}</p>}
         {session?.status && <div className={styles.feedback} role="alert">
           <strong><ShieldAlert size={17} aria-hidden="true" />{session.blocked ? "发送已拦截" : "操作暂不可用"}</strong>
@@ -266,7 +281,7 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
             <p lang="en">{suggestion.rewrite}</p>
             {suggestion.rewriteZh && <><strong>中文对照</strong><p lang="zh-CN">{suggestion.rewriteZh}</p></>}
             <Button size="sm" variant="secondary" disabled={processing} onClick={() => {
-              setDraft(suggestion.rewrite);
+              updateRehearsal({ draft: suggestion.rewrite });
               setFillNotice("已回填英文，核对后可发送。");
               editor.current?.focus();
             }}><FilePenLine size={15} aria-hidden="true" />回填英文到输入框</Button>
@@ -291,7 +306,7 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
         {help}
         {actions.length === 0 && <label>
           <span>演练方式</span>
-          <select value={exercise} onChange={(event) => setExercise(event.target.value === "approval" ? "approval" : "guide")} disabled={busy}>
+          <select value={exercise} onChange={(event) => updateRehearsal({ exercise: event.target.value === "approval" ? "approval" : "guide" })} disabled={processing}>
             <option value="guide">标准指导价</option><option value="approval">首单审批回放</option>
           </select>
         </label>}
@@ -388,8 +403,9 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
           <ReviewCardForm key={cardExample?.id ?? "manual"} tags={reviewTags} example={cardExample} />
         </section>
         <Button variant="secondary" disabled={processing} onClick={() => {
-          setActions([]); setSession(null); setRewritten({}); setDraft(""); setError("");
-          setSuggestion(null); setFillNotice(""); setCoaching(null); setCoachError(""); setCardExample(undefined);
+          currentRehearsal.request?.controller.abort();
+          updateRehearsal({ ...emptyRehearsal, exercise, request: undefined, cardExample: undefined });
+          setFillNotice("");
         }}>再练一轮</Button>
       </div>
     </section>}

@@ -1,4 +1,4 @@
-.moduleBar { margin-bottom: 14px; }
+.moduleBar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 14px; }
 .moduleIntro, .lookup {
   display: flex;
   flex-wrap: wrap;
