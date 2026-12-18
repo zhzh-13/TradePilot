@@ -418,6 +418,8 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
     if (restored) writeDeskSession({ sampleId, text, result, draft, inquiryId, approvals, tone });
   }, [restored, sampleId, text, result, draft, inquiryId, approvals, tone]);
   const analysis = result?.analysis;
+  const hideInquirySource = sampleId === jfkDemoInquiry && parsedResult?.jfk_mail
+    && !parsedResult.attachment_results?.length && !attachments.length;
   const recordTitle = result?.model_record
     ? "复用已核验模型记录 · " + result.model_record.model + " · " + result.model_record.receivedAt
     : "复用已解析记录，已重新执行本地规则与合规预审";
@@ -921,10 +923,10 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
           </div>
         </div> : <form className={styles.editor} onSubmit={analyze}>
           <div className={styles.inquiryActions}>
-            {result ? <Badge tone="info" title={result.record ? recordTitle : undefined}>
+            {!hideInquirySource && (result ? <Badge tone="info" title={result.record ? recordTitle : undefined}>
               {result.model_record ? "大模型解析" : result.record ? "复用已解析记录 · 本地规则" : result.mode === "live" ? "实时 AI" : "本地规则"}
             </Badge>
-              : <Badge tone={sample ? "accent" : "info"} title={sample?.source_note}>{sample?.source_label ?? "实时输入"}</Badge>}
+              : <Badge tone={sample ? "accent" : "info"} title={sample?.source_note}>{sample?.source_label ?? "实时输入"}</Badge>)}
             <Button variant="ghost" size="sm" disabled={(!text && !attachments.length) || analyzing || preparingAttachments}
               onClick={() => { changeText("", "", true); inquiryEditor.current?.focus(); }}><Eraser size={14} />清空重填</Button>
           </div>

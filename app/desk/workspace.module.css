@@ -58,6 +58,7 @@
 .editor select { border: 1px solid #aac3d6; border-radius: 4px; min-height: 38px; padding: 5px 8px; background: #edf5fa; color: var(--navy); }
 .samplePicker select { color: var(--accent); font-size: 13px; text-overflow: ellipsis; }
 .inquiryActions, .diagnosisHeading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.inquiryActions > button:only-child { margin-inline-start: auto; }
 .attachments { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 11px; border: 1px dashed #9ab8cc; border-radius: 6px; background: #f3f9fc; overflow-wrap: anywhere; }
 .attachments summary { font-size: 12px; color: var(--muted); cursor: pointer; }
 .attachmentsDragging { border-color: var(--accent); background: #e5f2fb; }
