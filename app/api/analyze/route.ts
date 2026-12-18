@@ -1,6 +1,6 @@
 import { deskRecord, matchesJfkMail } from "@/lib/desk-records";
 import { matchesJfkDemoMail, normalizeJfkMail } from "@/lib/jfk-demo-mail";
-import { jfkModelEvidence, mailExcerpts, readJfkModelPair, verifiedExcerpts } from "@/lib/jfk-model-records";
+import { findJfkModelRecord, jfkModelEvidence, mailExcerpts, verifiedExcerpts } from "@/lib/jfk-model-records";
 import { z } from "zod";
 import { parseCustomKnowledgeCards } from "@/lib/knowledge-rag";
 import { analyzeInquiry, replyToneSchema } from "@/lib/llm";
@@ -42,7 +42,7 @@ export async function POST(request: Request) {
   const publicJfk = !!precheck && matchesJfkDemoMail(text);
   const originalJfk = !!precheck && matchesJfkMail(text);
   const jfk = publicJfk || originalJfk;
-  const modelRecord = record && originalJfk ? (await readJfkModelPair())?.mail : undefined;
+  const modelRecord = record ? await findJfkModelRecord("mail", text, undefined, originalJfk) : undefined;
   const safeMail = jfk && !record ? (publicJfk ? [normalizeJfkMail(text)] : verifiedExcerpts(text, mailExcerpts)) : undefined;
   return Response.json({
     ...await analyzeInquiry(input, { request, tone, customCards, precheck, record, modelRecord,

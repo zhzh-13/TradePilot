@@ -10,6 +10,7 @@ import { jfkDemoMail, jfkOfflineMail, normalizeJfkMail } from "../lib/jfk-demo-m
 import { matchesJfkExperienceMail, matchesJfkExperiencePacking } from "../lib/jfk-experience-evidence";
 import { jfkDemoReview } from "../lib/jfk-demo-review";
 import records from "../data/desk-jfk-records.json";
+import reviewedModels from "../data/desk-jfk-model-records.json";
 import { JFK_CASE_ID, assessJfkReply, jfkExamples, jfkActionsSchema, jfkCoachingActionsSchema, protectJfkActions, protectJfkRound, runJfkTraining } from "../lib/jfk-training";
 import { packingText } from "../app/desk/demo-packing";
 import { deskDiagnosis } from "../lib/rules/desk-diagnosis";
@@ -815,7 +816,9 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
         const prior = sent.length;
         const first = await submit(), repeated = await submit();
         assert.equal(first.record, stage);
+        assert.deepEqual(first.model_record, reviewedModels[stage].receipt);
         assert.equal(repeated.record, stage);
+        assert.deepEqual(repeated.model_record, first.model_record);
         assert.equal(first.training_case, stage === "packing" ? JFK_CASE_ID : undefined);
         assert.deepEqual(repeated.ai_insights, first.ai_insights);
         assert.equal(sent.length, prior);
@@ -826,6 +829,7 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
         assert.equal(edited.training_case, undefined);
         for (const result of [live, edited]) {
           assert.equal(result.record, undefined);
+          assert.equal(result.model_record, undefined);
           assert.equal(result.mode, "live");
         }
         assert.equal(sent.length, prior + 2);
@@ -853,8 +857,12 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
     assert.equal(await matchesJfkExperienceMail(changed), false);
     const prior = sent.length;
     const first = await submitMail(jfkDemoMail);
-    assert.equal((await submitMail(jfkOfflineMail)).record, "mail");
+    const offline = await submitMail(jfkOfflineMail);
+    assert.equal(offline.record, "mail");
+    assert.equal(offline.model_record, undefined);
     assert.equal(first.record, "mail");
+    assert.deepEqual(first.model_record, reviewedModels.mail.receipt);
+    assert.equal(first.analysis.pol, null);
     assert.equal(first.jfk_mail, true);
     assert.equal(first.ai_insights.score, 66);
     assert.equal(first.training_case, undefined);
@@ -866,6 +874,39 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
     const edited = await submitMail(changed);
     assert.equal(edited.record, undefined);
     assert.equal(edited.jfk_mail, undefined);
+
+    await preset.test("exact demo TXT reuses the packing receipt without the original PDF", async () => {
+      const fileName = "TP-JFK-01_演示装箱单.txt";
+      const upload = async (content: string, options: Record<string, string> = {}) => {
+        const form = new FormData();
+        form.append("files", new File([content], fileName, { type: "text/plain" }));
+        for (const [key, value] of Object.entries({ text: jfkDemoMail, compliance: "true", ...options })) form.set(key, value);
+        return (await attachmentRoute(new Request("https://desk.invalid", { method: "POST", headers, body: form }))).json();
+      };
+      const before = sent.length;
+      for (const text of [jfkDemoMail, mail]) {
+        const result = await upload(packingText, { text });
+        assert.equal(result.training_case, JFK_CASE_ID);
+        assert.equal(result.record, "packing");
+        assert.deepEqual(result.model_record, reviewedModels.packing.receipt);
+        assert.equal(result.ai_insights.score, 76);
+        assert.equal(result.analysis.cargo_items.length, 6);
+        assert.ok(result.analysis.cargo_items.every((row: { evidence: { source: string } }) => row.evidence.source === fileName));
+      }
+      assert.equal(sent.length, before);
+      const changed = packingText.replace("40 pcs", "41 pcs");
+      for (const [content, options] of [[packingText, { tone: "strict" }], [packingText, { use_model: "true" }],
+        [changed, {}]] as [string, Record<string, string>][]) {
+        const result = await upload(content, options);
+        assert.equal(result.record, undefined);
+        assert.equal(result.model_record, undefined);
+        assert.equal(result.mode, "live");
+      }
+      assert.equal(sent.length, before + 3);
+      const legacy = await upload(packingText, { text: jfkOfflineMail });
+      assert.equal(legacy.training_case, JFK_CASE_ID);
+      assert.equal(legacy.model_record, undefined);
+    });
 
     await preset.test("original PDF, explicit reanalysis and attachment mismatches",
       { skip: !originalPdf ? "Set TRADEPILOT_JFK_PDF to the original PDF" : false }, async () => {
@@ -879,7 +920,6 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
         changedBytes[changedBytes.length - 1] ^= 1;
         const wrong = new File([changedBytes], name, { type: "application/pdf" });
         const extra = new File(["SYNTHETIC UNVERIFIED ATTACHMENT"], "extra.txt", { type: "text/plain" });
-        const demo = new File([packingText], "TP-JFK-01_演示装箱单.txt", { type: "text/plain" });
         const upload = async (files: File[], options: Record<string, string> = {}) => {
           const form = new FormData();
           for (const file of files) form.append("files", file);
@@ -890,9 +930,11 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
         for (const file of [original, alias]) {
           const result = await upload([file]);
           assert.equal(result.record, "packing");
+          assert.deepEqual(result.model_record, reviewedModels.packing.receipt);
           assert.equal(result.training_case, JFK_CASE_ID);
           assert.equal(result.ai_insights.score, 76);
           assert.equal(result.analysis.cargo_items.length, 6);
+          assert.ok(result.analysis.cargo_items.every((row: { evidence: { source: string } }) => row.evidence.source === file.name));
           const evidence = { file, result: result.attachment_results[0], complianceText: result.compliance_texts[0], manualText: "" };
           assert.equal(await matchesJfkExperiencePacking(evidence), true);
           assert.equal(await matchesJfkExperiencePacking({ ...evidence, file: renamed }), false);
@@ -913,15 +955,13 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
         for (const missed of [withExtra, await upload([wrong]), await upload([renamed]),
           await upload([original], { text: changed }), await upload([original], { manual_texts: JSON.stringify({ "0": "Synthetic manual text" }) })]) {
           assert.equal(missed.record, undefined);
+          assert.equal(missed.model_record, undefined);
           assert.equal(missed.training_case, undefined);
         }
-        const demoResult = await upload([demo]);
-        assert.equal(demoResult.training_case, JFK_CASE_ID);
-        assert.equal(demoResult.record, undefined);
       });
   });
 
-  await t.test("browser key uses the same limit without a server key", async () => {
+  await t.test("replaying consumes no live allowance and BYOK live calls remain limited", async () => {
     delete process.env.OPENAI_API_KEY;
     const prior = sent.length;
     const run = async (use_model = false, byok = true) => (await mailRoute(new Request("https://desk.invalid", {
@@ -929,14 +969,51 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
       body: JSON.stringify({ text: mail, compliance: true, use_model }),
     }))).json();
     assert.equal((await run(false, false)).record, "mail");
-    for (let index = 0; index < 15; index++) assert.equal((await run()).record, "mail");
-    for (const useModel of [false, true]) {
-      const result = await run(useModel);
-      assert.equal(result.record, undefined);
-      assert.match(result.draft_fallback_reason, /请求过于频繁/);
-    }
+    for (let index = 0; index < 16; index++) assert.deepEqual((await run()).model_record, reviewedModels.mail.receipt);
     assert.equal(sent.length, prior);
+    for (let index = 0; index < 15; index++) assert.equal((await run(true)).mode, "live");
+    const limited = await run(true);
+    assert.equal(limited.record, undefined);
+    assert.match(limited.draft_fallback_reason, /请求过于频繁/);
+    assert.deepEqual((await run()).model_record, reviewedModels.mail.receipt);
+    assert.equal(sent.length, prior + 15);
   });
+});
+
+test("reviewed receipts require the current evidence and reject an unbound local pair", async t => {
+  const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { "server-only": createRequire(import.meta.url).resolve("server-only") } });
+  const { findJfkModelRecord, readJfkModelPair } = await jiti.import<typeof import("../lib/jfk-model-records")>("../lib/jfk-model-records");
+  assert.deepEqual((await findJfkModelRecord("mail", jfkDemoMail))?.receipt, reviewedModels.mail.receipt);
+  assert.deepEqual((await findJfkModelRecord("packing", jfkDemoMail, packingText))?.receipt, reviewedModels.packing.receipt);
+  assert.equal(await findJfkModelRecord("mail", jfkOfflineMail), undefined);
+  assert.equal(await findJfkModelRecord("packing", jfkDemoMail, packingText.replace("40 pcs", "41 pcs")), undefined);
+  assert.equal(await findJfkModelRecord("packing", jfkDemoMail), undefined);
+
+  const { mkdtemp, rm, rmdir, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const directory = await mkdtemp(join(tmpdir(), "tradepilot-jfk-test-"));
+  const file = join(directory, "pair.json");
+  const previous = process.env.TRADEPILOT_JFK_MODEL_RECORDS;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.TRADEPILOT_JFK_MODEL_RECORDS;
+    else process.env.TRADEPILOT_JFK_MODEL_RECORDS = previous;
+    await rm(file, { force: true });
+    await rmdir(directory);
+  });
+  process.env.TRADEPILOT_JFK_MODEL_RECORDS = file;
+  const local = structuredClone(reviewedModels);
+  local.mail.receipt.receivedAt = "2026-01-01T00:00:00.000Z";
+  await writeFile(file, JSON.stringify(local));
+  assert.deepEqual((await readJfkModelPair())?.mail.receipt, local.mail.receipt);
+  assert.deepEqual((await findJfkModelRecord("mail", mail, undefined, true))?.receipt, local.mail.receipt);
+  local.mail.receipt.inputSha256 = "0".repeat(64);
+  await writeFile(file, JSON.stringify(local));
+  assert.deepEqual((await findJfkModelRecord("mail", mail, undefined, true))?.receipt, reviewedModels.mail.receipt);
+  local.mail.fields.grossKg = 999;
+  await writeFile(file, JSON.stringify(local));
+  assert.equal(await readJfkModelPair(), undefined);
+  assert.deepEqual((await findJfkModelRecord("mail", mail, undefined, true))?.receipt, reviewedModels.mail.receipt);
 });
 
 test("JFK training differentiates omissions from unsafe commitments and follows actual turns", () => {

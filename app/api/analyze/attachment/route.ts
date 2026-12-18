@@ -1,6 +1,6 @@
 import { matchJfkPacking, matchesJfkMail } from "@/lib/desk-records";
 import { matchesJfkDemoMail, normalizeJfkMail } from "@/lib/jfk-demo-mail";
-import { jfkModelEvidence, mailExcerpts, pdfExcerpts, readJfkModelPair, verifiedExcerpts } from "@/lib/jfk-model-records";
+import { findJfkModelRecord, jfkModelEvidence, mailExcerpts, pdfExcerpts, verifiedExcerpts } from "@/lib/jfk-model-records";
 import { JFK_CASE_ID } from "@/lib/jfk-training";
 import { z } from "zod";
 import { extractAttachments, attachmentLimits, AttachmentValidationError } from "@/lib/attachment-extract";
@@ -98,11 +98,12 @@ export async function POST(request: Request) {
       ? "--- Attachment: " + source.label + " ---\n" + source.text : source.text).join("\n\n").slice(0, MAX_INPUT) : null;
     const jfkPacking = precheck && !scopedBody
       ? await matchJfkPacking(text, { files, results: attachment_results, manual: manualTexts }) : undefined;
-    const record = jfkPacking === "pdf" && tone === "standard" && form.get("use_model") !== "true" ? "packing" : undefined;
     const publicJfk = compliance && matchesJfkDemoMail(text);
     const originalJfk = compliance && matchesJfkMail(text);
     const jfk = publicJfk || originalJfk;
-    const modelRecord = record && originalJfk ? (await readJfkModelPair())?.packing : undefined;
+    const reuse = jfkPacking && tone === "standard" && form.get("use_model") !== "true";
+    const modelRecord = reuse ? await findJfkModelRecord("packing", text, complianceTexts[0], originalJfk) : undefined;
+    const record = reuse && (jfkPacking === "pdf" || modelRecord) ? "packing" : undefined;
     const safeMail = jfk && !record ? (publicJfk ? [normalizeJfkMail(text)] : verifiedExcerpts(text, mailExcerpts)) : undefined;
     const safePacking = jfkPacking && !record ? verifiedExcerpts(complianceTexts[0], pdfExcerpts) : undefined;
     return respond({ ...await analyzeInquiry(scopedBody ? { ...input, body: scopedBody } : input, {

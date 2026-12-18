@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "source": "byok",
+  "mailSha256": "0ad27b3b307eb2fea79be55b3cf126b87104f62fba24a3f5ba3d48bb25149cb8",
+  "pdfSha256": "30b6f7c547eabc74cc3f2597c55c41fd8acaf63aedb82deef2783945e146b1b6",
+  "mail": {
+    "receipt": {
+      "model": "deepseek-flash",
+      "receivedAt": "2026-12-18T07:17:20.339Z",
+      "inputSha256": "fad96e3e455d7d817cc1e686dc015bc819bca148e866ae6cbdad1d615af799d5",
+      "resultSha256": "d70f1fff25689624cacb51c130eb1bd13868690f953313113a804480fd7f6fb5",
+      "providerReceiptSha256": "8630263673b69700a36a7c69f1918ac75e3688c9463484fae9052b0a3ec09051"
+    },
+    "fields": {
+      "mode": "air",
+      "destination": "JFK",
+      "incoterm": "EXW",
+      "origin": null,
+      "alternateOrigin": "HKG",
+      "carriers": [
+        "KJ",
+        "D0"
+      ],
+      "commodity": "Industrial frame parts and accessories",
+      "pieces": 2,
+      "grossKg": 312,
+      "volumeCbm": null,
+      "packages": [
+        {
+          "lengthCm": 127,
+          "widthCm": 55,
+          "heightCm": 115,
+          "grossKg": 147
+        },
+        {
+          "lengthCm": 201,
+          "widthCm": 64,
+          "heightCm": 69,
+          "grossKg": 165
+        }
+      ],
+      "goods": []
+    }
+  },
+  "packing": {
+    "receipt": {
+      "model": "deepseek-flash",
+      "receivedAt": "2026-12-18T07:17:21.992Z",
+      "inputSha256": "d67976cc6a696f9ad49a5f7b8856092cfb4513d8cf128904bbd041425547d3cd",
+      "resultSha256": "d54f5a31fdee2f67768fba6d5d032ca87930b35f6ea32ef71d3542936224f8d1",
+      "providerReceiptSha256": "4dc49ba6e323b5434a4329a48fafc25bd4c23c9801523964b5e6802868f0114b"
+    },
+    "fields": {
+      "mode": "air",
+      "destination": "JFK",
+      "incoterm": "EXW",
+      "origin": "SZX",
+      "alternateOrigin": "HKG",
+      "carriers": [
+        "KJ",
+        "D0"
+      ],
+      "commodity": "Industrial frame parts and accessories",
+      "pieces": 2,
+      "grossKg": 312,
+      "volumeCbm": 1.691,
+      "packages": [
+        {
+          "lengthCm": 127,
+          "widthCm": 55,
+          "heightCm": 115,
+          "grossKg": 147
+        },
+        {
+          "lengthCm": 201,
+          "widthCm": 64,
+          "heightCm": 69,
+          "grossKg": 165
+        }
+      ],
+      "goods": [
+        {
+          "line": "A1",
+          "name": "Aluminum extrusion profiles",
+          "quantity": 40,
+          "unit": "pcs",
+          "category": "金属结构与紧固件"
+        },
+        {
+          "line": "A2",
+          "name": "Stainless steel socket head screws",
+          "quantity": 100,
+          "unit": "pcs",
+          "category": "金属结构与紧固件"
+        },
+        {
+          "line": "A3",
+          "name": "Nylon end caps",
+          "quantity": 60,
+          "unit": "pcs",
+          "category": "塑料与橡胶配件"
+        },
+        {
+          "line": "A4",
+          "name": "EPDM rubber sealing strips",
+          "quantity": 20,
+          "unit": "rolls",
+          "category": "塑料与橡胶配件"
+        },
+        {
+          "line": "A5",
+          "name": "DC motors",
+          "quantity": 4,
+          "unit": "pcs",
+          "category": "机电驱动"
+        },
+        {
+          "line": "A6",
+          "name": "Wireless remote controllers",
+          "quantity": 6,
+          "unit": "pcs",
+          "category": "电子控制"
+        }
+      ]
+    }
+  }
+}

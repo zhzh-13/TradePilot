@@ -3,6 +3,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { z } from "zod";
+import reviewedRecords from "@/data/desk-jfk-model-records.json";
 import { packingText } from "@/app/desk/demo-packing";
 import type { InquiryAnalysis } from "@/shared/schema";
 import { mailHash, packingHash } from "./desk-records";
@@ -107,20 +108,37 @@ export type JfkModelRecord = { receipt: z.infer<typeof receipt>; fields: Fields 
 export type JfkModelPair = z.infer<typeof pairSchema>;
 export const modelRecordPath = () => process.env.TRADEPILOT_JFK_MODEL_RECORDS;
 
+function validatePair(data: unknown) {
+  const parsed = pairSchema.safeParse(data);
+  if (!parsed.success) return;
+  const pair = parsed.data;
+  for (const stage of ["mail", "packing"] as const) {
+    const { fields, receipt } = pair[stage];
+    if (!validatedJfkFields(stage, fields) || sha256(JSON.stringify(fields)) !== receipt.resultSha256) return;
+  }
+  if (pair.mail.receipt.providerReceiptSha256 === pair.packing.receipt.providerReceiptSha256) return;
+  return pair;
+}
+
+const reviewedPair = validatePair(reviewedRecords);
+
 export async function readJfkModelPair() {
   const path = modelRecordPath();
   if (!path) return;
-  try {
-    const parsed = pairSchema.safeParse(JSON.parse(await readFile(path, "utf8")));
-    if (!parsed.success) return;
-    const pair = parsed.data;
-    for (const stage of ["mail", "packing"] as const) {
-      const { fields, receipt } = pair[stage];
-      if (!validatedJfkFields(stage, fields) || sha256(JSON.stringify(fields)) !== receipt.resultSha256) return;
-    }
-    if (pair.mail.receipt.providerReceiptSha256 === pair.packing.receipt.providerReceiptSha256) return;
-    return pair;
-  } catch { return; }
+  try { return validatePair(JSON.parse(await readFile(path, "utf8"))); }
+  catch { return; }
+}
+
+// Callers establish the full input and attachment match before looking up a receipt.
+export async function findJfkModelRecord(stage: "mail" | "packing", mail: string, packing?: string, preferLocal = false) {
+  const mailLines = verifiedExcerpts(mail, mailExcerpts);
+  const packingLines = packing && verifiedExcerpts(packing, pdfExcerpts);
+  if (!mailLines || (stage === "packing" && !packingLines)) return;
+  const hash = sha256(jfkModelEvidence(mailLines, stage === "packing" ? packingLines || undefined : undefined));
+  const local = preferLocal ? (await readJfkModelPair())?.[stage] : undefined;
+  if (local?.receipt.inputSha256 === hash) return local;
+  const reviewed = reviewedPair?.[stage];
+  if (reviewed?.receipt.inputSha256 === hash) return reviewed;
 }
 
 export async function saveJfkModelPair(pair: JfkModelPair) {
