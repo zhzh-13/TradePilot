@@ -30,6 +30,7 @@ export function AppHeader() {
   const [prefetchTarget, setPrefetchTarget] = useState<string>();
   const hover = useRef<ReturnType<typeof setTimeout>>(undefined);
   const home = path === "/";
+  const offline = path === "/desk/offline";
   const [scrolled, setScrolled] = useState(false);
   const { externalRoutes, knowledgeCards, orders } = useLocalAssets();
   const [configured, setConfigured] = useState({ llm: false, zhihu: false });
@@ -69,6 +70,7 @@ export function AppHeader() {
   }, [home]);
 
   useEffect(() => {
+    if (offline) return;
     const controller = new AbortController();
     fetch("/api/mode", { signal: controller.signal })
       .then((response) => response.ok ? response.json() : null)
@@ -85,7 +87,7 @@ export function AppHeader() {
       controller.abort();
       window.removeEventListener(modeEvent, update);
     };
-  }, []);
+  }, [offline]);
 
   return (
     <header className="topbar" data-home={home || undefined} data-scrolled={home && scrolled || undefined}>
@@ -108,7 +110,7 @@ export function AppHeader() {
             </Link>
           ))}
         </nav>
-        <div className="header-controls">
+        {offline ? <Badge tone="info">离线演示 · 本地预置</Badge> : <div className="header-controls">
           <Badge className="mode-badge" tone={live ? "accent" : "warning"}>
             <Radio size={13} aria-hidden="true" /><span>{live ? "Live" : "Demo"}<span className="mode-suffix"> Mode</span></span>
           </Badge>
@@ -117,7 +119,7 @@ export function AppHeader() {
             <Archive size={15} /><span>本地资产</span><strong>{total}</strong>
           </button>
           <ZhihuLoginControl />
-        </div>
+        </div>}
       </div>
       <Dialog open={open} onClose={closeAssets} title="本地资产">
         <dl className="asset-detail">

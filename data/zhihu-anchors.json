@@ -259,5 +259,27 @@
     ],
     "query": "美线海运 GRI PSS FMC 运价生效 日期 carrier cargo receipt full gate-in 重柜进场 订舱",
     "card_id": "gri-pss-gate-in-rule"
+  },
+  {
+    "id": "first_reply",
+    "aliases": [
+      "第一封回信"
+    ],
+    "query": "货代首封询盘回复 空运 EXW 已有信息",
+    "card_id": "inquiry-reply-golden-checklist"
+  },
+  {
+    "id": "jfk_motor",
+    "aliases": [
+      "A5 电机"
+    ],
+    "query": "空运 电机 磁性 磁检 航司"
+  },
+  {
+    "id": "jfk_remote",
+    "aliases": [
+      "A6 遥控器"
+    ],
+    "query": "空运 遥控器 电池 射频 FCC"
   }
 ]

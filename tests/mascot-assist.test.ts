@@ -85,6 +85,59 @@ function mockProvider(t: TestContext, response: (init: RequestInit) => Response)
 
 const model = (data: object) => Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] });
 
+function mergeDrafts(overrides: Record<string, string> = {}) {
+  return ask({
+    action: "zhihu_merge", route: undefined, question: undefined,
+    inquirySummary: "Air shipment to JFK, 2 packages.",
+    anchorTitle: "第一封回信", zhihuSummary: "Reconfirm dimensions and report verified progress.",
+    currentDraftEn: "Hello,\n\nPlease send the alloy certificate.\n\nBest regards,",
+    currentDraftZh: "您好，\n\n请发送合金材质证明。\n\n顺祝商祺！",
+    ...overrides,
+  });
+}
+
+test("Zhihu merge accepts a bilingual addition while preserving existing paragraphs and sign-off", async t => {
+  const mergedEn = "Hello,\n\nPlease send the alloy certificate.\n\nCould you confirm the dimensions?\n\nBest regards,";
+  const mergedZh = "您好，\n\n请发送合金材质证明。\n\n请确认尺寸。\n\n顺祝商祺！";
+  const upstream = mockProvider(t, () => model({ tip: "复核尺寸", mergedEn, mergedZh }));
+  assert.deepEqual(await (await mergeDrafts()).json(), { ok: true, source: "server", tip: "复核尺寸", mergedEn, mergedZh });
+  assert.equal(upstream.mock.callCount(), 1);
+});
+
+test("Zhihu merge rejects leaks, same-day promises, duties guarantees, duplicates and rewritten paragraphs", async t => {
+  let mergedEn = "";
+  let mergedZh = "";
+  const upstream = mockProvider(t, () => model({ tip: "复核尺寸", mergedEn, mergedZh }));
+  const leak = await (await mergeDrafts({ currentDraftZh: "内部成本待确认。" })).json();
+  assert.equal(leak.ok, false);
+  assert.equal(upstream.mock.callCount(), 0);
+  for (const [en, zh] of [
+    ["We’ll update you today.", "请确认尺寸。"],
+    ["Could you confirm the dimensions?", "今天会先向您反馈进展。"],
+    ["Could you confirm the dimensions?", "保证免关税。"],
+    ["Could you confirm the dimensions?", "内部成本待确认。"],
+    ["Please send the alloy certificate.", "请确认尺寸。"],
+    ["Could you confirm the dimensions?", "请确认尺寸。\n\n请确认尺寸。"],
+  ]) {
+    mergedEn = "Hello,\n\nPlease send the alloy certificate.\n\n" + en + "\n\nBest regards,";
+    mergedZh = "您好，\n\n请发送合金材质证明。\n\n" + zh + "\n\n顺祝商祺！";
+    const result = await (await mergeDrafts()).json();
+    assert.equal(result.ok, false);
+    assert.equal(result.mergedEn, null);
+    assert.equal(result.mergedZh, null);
+  }
+  mergedEn = "Hello,\n\nCould you confirm the dimensions?\n\nBest regards,";
+  mergedZh = "您好，\n\n请确认尺寸。\n\n顺祝商祺！";
+  assert.equal((await (await mergeDrafts()).json()).ok, false);
+});
+
+test("Zhihu merge returns no replacement drafts when the service is unavailable", async () => {
+  const result = await (await mergeDrafts()).json();
+  assert.equal(result.ok, false);
+  assert.equal(result.mergedEn, null);
+  assert.equal(result.mergedZh, null);
+});
+
 test("tour Docky prefers the left, then the right, then above the card", () => {
   const viewport = { width: 1440, height: 900 };
   const pet = { width: 140, height: 140 };

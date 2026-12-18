@@ -299,9 +299,18 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
 
   useEffect(() => {
     if (!bubble) return;
-    const timer = window.setTimeout(() => setBubble(""), 6000);
-    return () => window.clearTimeout(timer);
-  }, [bubble, bounce]);
+    const dismiss = () => setBubble("");
+    const timer = window.setTimeout(dismiss, 6000);
+    if (route === "desk") {
+      window.addEventListener("scroll", dismiss, true);
+      window.addEventListener("pointerdown", dismiss);
+    }
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("pointerdown", dismiss);
+    };
+  }, [bubble, bounce, route]);
 
   useEffect(() => {
     if (!bounce || paused || tourLocked.current) return;
@@ -444,7 +453,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
     }
   }
 
-  if (!route || jfkActive && inSimulator) return null;
+  if (!route || (inSimulator && jfkActive)) return null;
   const compact = (route === "desk" || route === "hub") && !touring && !open;
   if (collapsed && !touring && !inSimulator) {
     return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" data-compact={compact || undefined} data-collapsed="true">

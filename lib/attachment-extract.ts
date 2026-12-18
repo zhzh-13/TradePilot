@@ -10,6 +10,7 @@ const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 const MAX_BINARY_BYTES = maxImageBytes;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_CHARS = 12_000;
+const truncatedNote = "提取内容超过 12,000 字符，请精简后重新上传或补录完整货况。";
 const MAX_PDF_PAGES = 8;
 const MAX_SCAN_PAGES = 3;
 const MIN_PAGE_CHARS = 20;
@@ -170,13 +171,15 @@ async function extractPdf(bytes: Buffer, name: string, request: Request): Promis
   if (recognized.size) notes.add("已自动通过视觉模型识别扫描 PDF 内容，请核对关键货况数字。");
   const count = pages.join("").replace(/\s/g, "").length;
   const insufficient = count < MIN_PAGE_CHARS && !recognized.size;
-  const incomplete = scans.some(page => !recognized.has(page)) || totalPages > pageCount;
-  const status = insufficient ? "needs_manual_text" : incomplete ? "partial" : "parsed";
-  const text = insufficient ? "" : pages.flatMap((value, index) => {
+  const combined = insufficient ? "" : pages.flatMap((value, index) => {
     const pageNumber = index + 1;
     const scan = recognized.has(pageNumber) ? "（扫描件视觉识别）" : "";
     return value ? [`[附件: ${name} · 第 ${pageNumber} 页${scan}]\n${value}`] : [];
-  }).join("\n\n").slice(0, MAX_TEXT_CHARS);
+  }).join("\n\n");
+  const text = combined.slice(0, MAX_TEXT_CHARS);
+  if (combined.length > text.length) notes.add(truncatedNote);
+  const incomplete = scans.some(page => !recognized.has(page)) || totalPages > pageCount || combined.length > text.length;
+  const status = insufficient ? "needs_manual_text" : incomplete ? "partial" : "parsed";
   return {
     text,
     result: {
@@ -200,8 +203,12 @@ async function extractOne(file: File, request: Request, manualText: string | und
     text: "", result: { name, kind, status: "needs_manual_text", extracted_chars: 0, source: "none", note },
   });
   const parsed = (value: string, source: AttachmentResult["source"], note?: string): Extracted => {
-    const text = value.trim().slice(0, MAX_TEXT_CHARS);
-    return { text, result: { name, kind, status: "parsed", extracted_chars: text.length, source, extracted_preview: preview(text), note } };
+    const content = value.trim();
+    if (!content) return manualNeeded("未提取到文字，请手动补录或重新上传。");
+    const text = content.slice(0, MAX_TEXT_CHARS);
+    const truncated = text.length < content.length;
+    return { text, result: { name, kind, status: truncated ? "partial" : "parsed", extracted_chars: text.length,
+      source, extracted_preview: preview(text), note: truncated ? truncatedNote : note } };
   };
   if (kind === "unknown" && !image) return rejected("仅支持 PDF、常见图片、TXT 和 EML。");
   if (file.size > limit) return rejected(`单文件超过 ${limit / 1024 / 1024} MB 限制。`);
@@ -212,7 +219,10 @@ async function extractOne(file: File, request: Request, manualText: string | und
     : manualNeeded("图片为空。请在微信中点「查看原图」后重新保存上传，或直接手动补录。");
   const bytes = Buffer.from(await file.arrayBuffer());
   if (isText) {
-    try { return parsed(textBytes(bytes), "text"); }
+    try {
+      const text = textBytes(bytes);
+      return manualText?.trim() ? manual() : parsed(text, "text");
+    }
     catch (error) {
       if (error instanceof AttachmentValidationError) return rejected(error.message);
       throw error;

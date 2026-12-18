@@ -13,6 +13,11 @@
 .footer { border-top: 1px solid var(--line); padding-top: 12px; }
 .footer p { margin-bottom: 8px; font-size: 13px; max-height: 90px; overflow: auto; }
 .footer button { flex: 1; }
+.added { color: #146e58; font-weight: 650; }
+.results[data-weight="true"] .reference { gap: 9px; }
+.results[data-weight="true"] .snippet { background: #f0f6fc; border-color: var(--accent); }
+.results[data-weight="true"] .snippet .translation { font-size: 14px; color: var(--ink); line-height: 1.6; }
+.results[data-weight="true"] .actions button { min-width: fit-content; }
 
 .results h3,
 .results p,
@@ -44,6 +49,9 @@
 .snippet h4 { margin: 0 0 4px; color: var(--muted); font-size: 12px; font-weight: 650; }
 .snippet .translation { margin-top: 4px; color: var(--muted); font-size: 12px; }
 .attribution { font-size: 12px; color: var(--muted); }
+.sectionLabel { margin: 0 0 4px; color: var(--navy); font-size: 13px; font-weight: 700; }
+.snippet details { margin-top: 7px; }
+.snippet summary { cursor: pointer; }
 
 .reference blockquote {
   line-height: 1.6;
