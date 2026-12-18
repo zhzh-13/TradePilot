@@ -1,7 +1,7 @@
 import { WorkspaceFooter, WorkspaceHeading } from "@/components/workspace-heading";
 import { publicCompliance } from "@/lib/compliance-kb";
 import type { AnalysisResult } from "@/lib/desk-draft";
-import { jfkDemoMail as text } from "@/lib/jfk-demo-mail";
+import { jfkOfflineMail as text } from "@/lib/jfk-demo-mail";
 import { JFK_CASE_ID } from "@/lib/jfk-training";
 import { buildPrecheck } from "@/lib/rules/compliance-precheck";
 import { deskDiagnosis } from "@/lib/rules/desk-diagnosis";

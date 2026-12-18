@@ -438,12 +438,13 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
     let active = true;
     async function verify() {
       if (!await matchesJfkExperienceMail(text)) return;
-      const attachment = currentPacking && await matchesJfkExperiencePacking(currentPacking) ? currentPacking : undefined;
+      const attachment = currentPacking && await matchesJfkExperiencePacking({ ...currentPacking, verifiedOriginalPdf: trainingEligible })
+        ? currentPacking : undefined;
       if (active) setExperienceEvidence({ text, attachment });
     }
     void verify().catch(() => {});
     return () => { active = false; };
-  }, [offline, analysis, text, currentPacking]);
+  }, [offline, analysis, text, currentPacking, trainingEligible]);
   const matchingExperienceMail = experienceEvidence?.text === text;
   const packingExperience = offline ? trainingEligible : matchingExperienceMail && !!currentPacking
     && experienceEvidence?.attachment === currentPacking;

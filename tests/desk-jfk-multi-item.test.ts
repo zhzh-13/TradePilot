@@ -6,8 +6,8 @@ import https from "node:https";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 import { createJiti } from "jiti";
-import { jfkDemoMail } from "../lib/jfk-demo-mail";
-import { matchesJfkExperienceMail } from "../lib/jfk-experience-evidence";
+import { jfkDemoMail, jfkOfflineMail, normalizeJfkMail } from "../lib/jfk-demo-mail";
+import { matchesJfkExperienceMail, matchesJfkExperiencePacking } from "../lib/jfk-experience-evidence";
 import { jfkDemoReview } from "../lib/jfk-demo-review";
 import records from "../data/desk-jfk-records.json";
 import { JFK_CASE_ID, assessJfkReply, jfkExamples, jfkActionsSchema, jfkCoachingActionsSchema, protectJfkActions, protectJfkRound, runJfkTraining } from "../lib/jfk-training";
@@ -853,11 +853,15 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
     assert.equal(await matchesJfkExperienceMail(changed), false);
     const prior = sent.length;
     const first = await submitMail(jfkDemoMail);
+    assert.equal((await submitMail(jfkOfflineMail)).record, "mail");
     assert.equal(first.record, "mail");
     assert.equal(first.jfk_mail, true);
+    assert.equal(first.ai_insights.score, 66);
     assert.equal(first.training_case, undefined);
     assert.equal(first.analysis.cargo_items?.length ?? 0, 0);
-    assert.deepEqual(await submitMail(withCrLf), first);
+    const repeated = await submitMail(withCrLf);
+    assert.equal(repeated.record, first.record);
+    assert.deepEqual(repeated.ai_insights, first.ai_insights);
     assert.equal(sent.length, prior);
     const edited = await submitMail(changed);
     assert.equal(edited.record, undefined);
@@ -868,6 +872,9 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
         const bytes = readFileSync(originalPdf!);
         const name = records.packing.cargo_items[0].evidence.source;
         const original = new File([bytes], name, { type: "application/pdf" });
+        const rootName = "02_JFK_Packing_装箱单.pdf";
+        const alias = new File([bytes], rootName, { type: "application/pdf" });
+        const renamed = new File([bytes], "other.pdf", { type: "application/pdf" });
         const changedBytes = Buffer.from(bytes);
         changedBytes[changedBytes.length - 1] ^= 1;
         const wrong = new File([changedBytes], name, { type: "application/pdf" });
@@ -880,10 +887,18 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
           return (await attachmentRoute(new Request("https://desk.invalid", { method: "POST", headers, body: form }))).json();
         };
         const before = sent.length;
-        const result = await upload([original]);
-        assert.equal(result.record, "packing");
-        assert.equal(result.training_case, JFK_CASE_ID);
-        assert.equal(result.analysis.cargo_items.length, 6);
+        for (const file of [original, alias]) {
+          const result = await upload([file]);
+          assert.equal(result.record, "packing");
+          assert.equal(result.training_case, JFK_CASE_ID);
+          assert.equal(result.ai_insights.score, 76);
+          assert.equal(result.analysis.cargo_items.length, 6);
+          const evidence = { file, result: result.attachment_results[0], complianceText: result.compliance_texts[0], manualText: "" };
+          assert.equal(await matchesJfkExperiencePacking(evidence), true);
+          assert.equal(await matchesJfkExperiencePacking({ ...evidence, file: renamed }), false);
+          assert.equal(await matchesJfkExperiencePacking({ ...evidence, restored: true }), false);
+          assert.equal(await matchesJfkExperiencePacking({ ...evidence, restored: true, verifiedOriginalPdf: true }), true);
+        }
         assert.equal(sent.length, before);
         const live = await upload([original], { use_model: "true" });
         assert.equal(live.training_case, JFK_CASE_ID);
@@ -895,7 +910,7 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
         assert.equal(sent.length, before + 2);
         assert.equal(sent.at(-1)?.verifiedPacking, false);
         assert.equal(sent.at(-1)?.unverifiedText, false);
-        for (const missed of [withExtra, await upload([wrong]),
+        for (const missed of [withExtra, await upload([wrong]), await upload([renamed]),
           await upload([original], { text: changed }), await upload([original], { manual_texts: JSON.stringify({ "0": "Synthetic manual text" }) })]) {
           assert.equal(missed.record, undefined);
           assert.equal(missed.training_case, undefined);
@@ -1070,6 +1085,21 @@ test("JFK coach rejects an unsafe rewrite and sends only outcome summaries upstr
   assert.ok(!content?.includes(fixture));
   en = jfkExamples.risk.en;
   assert.equal((await (await POST(request(actions))).json()).ok, true);
+});
+
+test("JFK public preset preserves every original line outside the pickup address", () => {
+  const source = process.env.TRADEPILOT_JFK_ORIGINAL_MAIL_TEST;
+  const original = normalizeJfkMail(source ? readFileSync(source, "utf8") : mail);
+  const originalLines = original.split("\n");
+  const demoLines = jfkDemoMail.split("\n");
+  assert.deepEqual([original.length, originalLines.length, demoLines.length], [841, 29, 29]);
+  assert.ok(originalLines[15].endsWith("Nantong City, Jiangsu Province, China"));
+  for (const [index, line] of originalLines.entries()) {
+    if (index === 14 || index === 15) continue;
+    assert.ok(demoLines[index] === line, "Public preset changed original line " + (index + 1));
+  }
+  assert.equal(demoLines[14], "[Detailed pickup address redacted]");
+  assert.equal(demoLines[15], "Nantong City, Jiangsu Province, China");
 });
 
 test("JFK standard review only counts sent Docky replies in the reachable order", () => {
