@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, Textarea } from "@/components/ui";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { addKnowledgeCard, listKnowledgeCards } from "@/lib/local-store";
-import { JFK_CASE_ID, jfkExamples, jfkFollowUp, jfkOpening, jfkRisks, jfkSource, jfkSteps, jfkTitle, jfkActionsSchema, protectJfkActions, protectJfkRawActions, protectJfkRound, runJfkTraining, type JfkAction } from "@/lib/jfk-training";
+import { JFK_CASE_ID, jfkExamples, jfkFollowUp, jfkOpening, jfkRisks, jfkSensitiveText, jfkSource, jfkSteps, jfkTitle, jfkActionsSchema, protectJfkActions, protectJfkRawActions, protectJfkRound, runJfkTraining, type JfkAction } from "@/lib/jfk-training";
 import { jfkDemoReview, jfkDemoReviewSource, jfkReviewGroups, legacyFullReviewSummary } from "@/lib/jfk-demo-review";
 import styles from "./jfk-workspace.module.css";
 
@@ -13,11 +13,12 @@ const storageKey = "tradepilot.simulator." + JFK_CASE_ID;
 type StandardStage = "risk" | "business";
 type Round = { actions: JfkAction[]; draft: string; standardDraft?: StandardStage; cardId?: string };
 const empty: Round = { actions: [], draft: "" };
+let draftInTab = "";
 
 function readRound(): Round | null {
   try {
     const raw = sessionStorage.getItem(storageKey);
-    if (!raw) return null;
+    if (!raw) return draftInTab ? { ...empty, draft: draftInTab } : null;
     const saved = JSON.parse(raw);
     const actions = jfkActionsSchema.safeParse(saved?.actions);
     if (!actions.success || typeof saved.draft !== "string" || saved.draft.length > 1600) {
@@ -27,7 +28,7 @@ function readRound(): Round | null {
     const clean: Round = restoreDraftMetadata(protectJfkRound({ actions: actions.data, draft: saved.draft }), saved);
     const serialized = JSON.stringify(clean);
     if (raw !== serialized) sessionStorage.setItem(storageKey, serialized);
-    return clean;
+    return draftInTab && draftInTab !== clean.draft ? { ...clean, draft: draftInTab, standardDraft: undefined } : clean;
   } catch {
     try { sessionStorage.removeItem(storageKey); } catch { /* Storage may be disabled. */ }
     return null;
@@ -94,6 +95,7 @@ export function JfkWorkspace({ presentation }: { presentation: boolean }) {
 
   function save(value: Round) {
     setRound(value);
+    draftInTab = jfkSensitiveText(value.draft) ? "" : value.draft;
     try { sessionStorage.setItem(storageKey, JSON.stringify(restoreDraftMetadata(protectJfkRound(value), value))); }
     catch { setNotice("浏览器无法保存本轮练习，请保留当前页面。"); }
   }
@@ -201,7 +203,7 @@ export function JfkWorkspace({ presentation }: { presentation: boolean }) {
           submit(standard ? { kind: "standard-reply", stage: step } : { kind: "reply", text: round.draft.trim() });
         }}>
           {resume && <div className={styles.resume}>
-            <p>当前展示首关。浏览器保留了上次练习和草稿。</p>
+            <p>当前展示首关。浏览器保留上次练习进度，自写草稿仅在当前标签页保留。</p>
             <div className={styles.actions}>
               <Button size="sm" onClick={() => { setRound(resume); setResume(null); }}>继续上次练习</Button>
               <Button size="sm" variant="secondary" onClick={() => { setResume(null); save(empty); }}>清空旧记录并开始新练习</Button>

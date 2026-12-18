@@ -385,7 +385,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
       ? [{ id: item.id, name: item.file.name, text: item.complianceText }] : []), [attachments]);
   const needsReading = attachments.some(item => item.result?.status !== "parsed" || item.failed);
   const trainingEligible = parsedResult?.training_case === JFK_CASE_ID && attachments.length === 1
-    && !needsReading && !evidenceChanged && !analyzing && !preparingAttachments;
+    && !attachments[0].manualText && !needsReading && !evidenceChanged && !analyzing && !preparingAttachments;
   const needsCheck = !!parsedResult || precheckStarted;
   const precheck = useMemo(() => needsCheck ? buildPrecheck({
     ...activeInput, text, stage, reviews,

@@ -1,16 +1,16 @@
 import { z } from "zod";
 import { callAiJson } from "@/lib/ai-client";
 import { customerForbiddenTerms, isLlmConfigured, safeCustomerText } from "@/lib/llm";
-import { JFK_CASE_ID, assessJfkReply, jfkFollowUp, jfkActionsSchema, jfkOpening, jfkRisks, jfkSensitiveText, runJfkTraining } from "@/lib/jfk-training";
+import { JFK_CASE_ID, assessJfkReply, jfkFollowUp, jfkCoachingActionsSchema, jfkOpening, jfkRisks, jfkSensitiveText, runJfkTraining } from "@/lib/jfk-training";
 
-const input = z.object({ actions: jfkActionsSchema.min(1) }).strict();
+const input = z.object({ actions: jfkCoachingActionsSchema }).strict();
 
 export async function POST(request: Request) {
   const fail = (error: string, status = 200) => Response.json({ ok: false, error }, { status });
   const body = await request.text().catch(() => "");
   if (body.length > 110_000) return fail("练习记录超出长度限制。", 413);
   const parsed = input.safeParse(await new Response(body).json().catch(() => null));
-  if (!parsed.success || parsed.data.actions.some(action => action.kind === "reply" && jfkSensitiveText(action.text))) {
+  if (!parsed.success) {
     return fail("请检查练习记录，辅导请求只接受脱敏内容。", 400);
   }
   const run = runJfkTraining(parsed.data.actions);

@@ -130,7 +130,7 @@ export function protectJfkRawActions(actions: JfkAction[]): JfkAction[] {
   });
 }
 
-// Store and send only fixed outcome messages. Free-form replies are evaluated in the browser.
+// Send only fixed outcome messages. Free-form replies are evaluated in the browser.
 export function protectJfkActions(actions: JfkAction[]) {
   const run = runJfkTraining(actions);
   const safe: z.infer<typeof jfkCoachingActionsSchema> = run.attempts.map(({ blocked, missing }) => ({ kind: "outcome", blocked, missing }));
@@ -139,7 +139,9 @@ export function protectJfkActions(actions: JfkAction[]) {
 }
 
 export function protectJfkRound({ actions, draft }: { actions: JfkAction[]; draft: string }) {
-  return { actions: protectJfkRawActions(actions), draft: jfkSensitiveText(draft) ? "" : draft };
+  const { savedActions } = replayJfkTraining(protectJfkRawActions(actions));
+  const isPreset = draft === jfkExamples.risk.en || draft === jfkExamples.business.en;
+  return { actions: savedActions, draft: isPreset ? draft : "" };
 }
 
 export function assessJfkReply(input: string, stage: DrillStage) {
@@ -168,28 +170,41 @@ export function assessJfkReply(input: string, stage: DrillStage) {
   return { blocked, missing: omitted.filter(item => item !== "") };
 }
 
-export function runJfkTraining(actions: JfkAction[]) {
+function replayJfkTraining(actions: JfkAction[]) {
   let stage: JfkStage = "risk";
   const attempts = [];
+  const savedActions: Exclude<JfkAction, { kind: "reply" }>[] = [];
   let passedRisk = false;
   let passedBusiness = false;
   for (const action of actions) {
     if (stage === "review") break;
-    if (action.kind === "finish") { stage = "review"; break; }
+    if (action.kind === "finish") {
+      savedActions.push(action);
+      stage = "review";
+      break;
+    }
     const current: DrillStage = stage;
     if (action.kind === "private-block") {
       const blocked = [blockMessages.private, ...new Set(action.reasons.map(reason => blockMessages[reason]))];
       attempts.push({ stage: current, text: undefined, blocked, missing: [] });
+      savedActions.push(action);
       continue;
     }
     if (action.kind === "standard-reply" && action.stage !== current) continue;
     const text = action.kind === "standard-reply" ? jfkExamples[current].en : action.kind === "reply" ? action.text : undefined;
     const result = action.kind === "outcome" ? { blocked: action.blocked, missing: action.missing } : assessJfkReply(text ?? "", current);
-    attempts.push({ stage: current, text: text && !result.blocked.length ? text : undefined,
-      ...result, missing: result.blocked.length ? [] : result.missing });
+    const { blocked } = result;
+    const missing = blocked.length ? [] : result.missing;
+    attempts.push({ stage: current, text: text && !blocked.length ? text : undefined, blocked, missing });
+    savedActions.push(action.kind === "standard-reply" ? action : { kind: "outcome", blocked, missing });
     if (result.blocked.length || result.missing.length) continue;
     if (current === "risk") { passedRisk = true; stage = "business"; }
     else { passedBusiness = true; stage = "review"; }
   }
+  return { stage, attempts, passedRisk, passedBusiness, savedActions };
+}
+
+export function runJfkTraining(actions: JfkAction[]) {
+  const { stage, attempts, passedRisk, passedBusiness } = replayJfkTraining(actions);
   return { stage, attempts, passedRisk, passedBusiness };
 }

@@ -120,8 +120,12 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   }, []);
 
   useLayoutEffect(() => {
-    setSimulatorEntry(inSimulator ? document.getElementById("simulator-docky-entry") : null);
-    const update = () => setJfkActive(inSimulator && !!document.querySelector("[data-jfk-training]:not([hidden])"));
+    const update = () => {
+      setSimulatorEntry(inSimulator ? document.getElementById("simulator-docky-entry") : null);
+      const active = inSimulator && !!document.querySelector("[data-jfk-training]:not([hidden])");
+      setJfkActive(active);
+      if (active) setOpen(false);
+    };
     update();
     window.addEventListener(simulatorCaseEvent, update);
     return () => window.removeEventListener(simulatorCaseEvent, update);

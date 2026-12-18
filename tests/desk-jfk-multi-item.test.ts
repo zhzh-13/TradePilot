@@ -8,7 +8,7 @@ import { Readable } from "node:stream";
 import { createJiti } from "jiti";
 import { jfkDemoReview } from "../lib/jfk-demo-review";
 import records from "../data/desk-jfk-records.json";
-import { JFK_CASE_ID, assessJfkReply, jfkExamples, jfkActionsSchema, protectJfkRound, runJfkTraining } from "../lib/jfk-training";
+import { JFK_CASE_ID, assessJfkReply, jfkExamples, jfkActionsSchema, jfkCoachingActionsSchema, protectJfkActions, protectJfkRound, runJfkTraining } from "../lib/jfk-training";
 import { packingText } from "../app/desk/demo-packing";
 import { deskDiagnosis } from "../lib/rules/desk-diagnosis";
 import { deskStrategies } from "../lib/desk-business";
@@ -935,8 +935,9 @@ test("JFK blocks affirmative cargo and duty promises in either stage despite a c
   }
 });
 
-test("JFK migration and snapshots retain safe progress and replace sensitive replies with reason codes", () => {
+test("JFK migration and coaching retain progress using only fixed outcomes", () => {
   const sensitive = "Synthetic contact test@example.invalid.";
+  const privateDraft = "A free-form draft";
   const input = {
     draft: sensitive,
     actions: [
@@ -948,16 +949,24 @@ test("JFK migration and snapshots retain safe progress and replace sensitive rep
   const actions = jfkActionsSchema.parse(input.actions);
   const protectedRound = protectJfkRound({ ...input, actions });
   assert.deepEqual(protectedRound.actions[1], { kind: "private-block", reasons: ["quote"] });
-  assert.doesNotMatch(JSON.stringify(protectedRound), /example\.invalid/);
+  assert.doesNotMatch(JSON.stringify(protectedRound), /example\.invalid|"text"/);
   assert.equal(protectedRound.draft, "");
-  assert.equal(protectJfkRound({ actions, draft: "A safe draft" }).draft, "A safe draft");
+  assert.equal(protectJfkRound({ actions, draft: privateDraft }).draft, "");
+  assert.equal(protectJfkRound({ actions, draft: jfkExamples.risk.en }).draft, jfkExamples.risk.en);
   const original = runJfkTraining(actions);
   const restored = runJfkTraining(jfkActionsSchema.parse(protectedRound.actions));
   assert.equal(restored.stage, "review");
   assert.ok(restored.passedRisk && restored.passedBusiness);
-  assert.deepEqual(restored.attempts.map(({ stage, blocked }) => [stage, blocked]), original.attempts.map(({ stage, blocked }) => [stage, blocked]));
+  const outcomes = ({ attempts }: ReturnType<typeof runJfkTraining>) =>
+    attempts.map(({ stage, blocked, missing }) => ({ stage, blocked, missing }));
+  assert.deepEqual(outcomes(restored), outcomes(original));
   assert.equal(restored.attempts[1].text, undefined);
   assert.equal(protectJfkRound({ actions: [], draft: "test＠example．invalid" }).draft, "");
+  const coaching = protectJfkActions(actions);
+  assert.ok(jfkCoachingActionsSchema.safeParse(coaching).success);
+  assert.equal(jfkCoachingActionsSchema.safeParse(actions).success, false);
+  assert.deepEqual(outcomes(runJfkTraining(coaching)), outcomes(original));
+  assert.deepEqual(protectJfkActions(coaching), coaching);
 });
 
 test("JFK coach rejects an unsafe rewrite and sends only outcome summaries upstream", async t => {
@@ -968,6 +977,7 @@ test("JFK coach rejects an unsafe rewrite and sends only outcome summaries upstr
     method: "POST", body: JSON.stringify({ actions }), headers: { "X-Real-IP": "192.0.2.140" },
   });
   assert.equal((await POST(request([{ kind: "reply", text: fixture }]))).status, 400);
+  assert.equal((await POST(request([{ kind: "reply", text: "Any free-form reply" }]))).status, 400);
   assert.equal((await POST(request([{ kind: "private-block", reasons: [fixture] }]))).status, 400);
   const oldKey = process.env.OPENAI_API_KEY, oldUrl = process.env.OPENAI_BASE_URL;
   t.after(() => {
@@ -995,7 +1005,8 @@ test("JFK standard review only counts sent Docky replies in the reachable order"
   const risk = { kind: "standard-reply", stage: "risk" } as const;
   const business = { kind: "standard-reply", stage: "business" } as const;
   for (const [actions, score] of ([[[finish], 0], [[risk, finish], 60], [[risk, business], 100]] as const)) {
-    const restored = jfkActionsSchema.parse(JSON.parse(JSON.stringify(actions)));
+    const snapshot = protectJfkRound({ actions: [...actions], draft: "" });
+    const restored = jfkActionsSchema.parse(JSON.parse(JSON.stringify(snapshot.actions)));
     const review = jfkDemoReview(restored);
     assert.equal(review?.score, score);
     assert.equal(review?.items.reduce((sum, item) => sum + item.earned, 0), score);

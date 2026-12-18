@@ -5,6 +5,7 @@ import type { FirstShipmentApproval } from "./desk-business";
 import type { AiInsights, CommodityTranslation, ReplyTone } from "./llm";
 import type { AttachmentResult } from "./attachment-extract";
 import type { JfkModelRecord } from "./jfk-model-records";
+import type { JFK_CASE_ID } from "./jfk-case";
 
 export type DraftSource = "ai" | "rule_fallback" | "local";
 export type ReplyDraft = ReturnType<typeof draftInquiryReply>;
@@ -13,7 +14,7 @@ export type AnalysisResult = {
   record?: "mail" | "packing";
   model_record?: JfkModelRecord["receipt"];
   jfk_mail?: true;
-  training_case?: "tp-jfk-01";
+  training_case?: typeof JFK_CASE_ID;
   draft_source?: DraftSource;
   draft_sources?: { en: DraftSource; zh: DraftSource };
   draft_fallback_reason?: string;

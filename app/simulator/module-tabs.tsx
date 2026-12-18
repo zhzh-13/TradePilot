@@ -7,13 +7,14 @@ import { Button, Tabs } from "@/components/ui";
 import { WorkspaceTour } from "@/components/workspace-tour";
 import { ASK_HANDOVER, type HandoffOffer, type NegotiationPort } from "@/lib/rules/incotermsHandoff";
 import { SimulatorWorkspace } from "./workspace";
-import { JfkWorkspace } from "./jfk-workspace";
 import { simulatorCaseEvent } from "@/components/docky-context";
 import styles from "./workspace.module.css";
 
 const IncotermsWorkspace = dynamic(() => import("./incoterms/workspace").then(module => module.IncotermsWorkspace), {
   loading: () => <p role="status">正在打开贸易术语…</p>,
 });
+const JfkWorkspace = dynamic(() => import("./jfk-workspace").then(module => module.JfkWorkspace));
+
 type Mode = "negotiation" | "incoterms";
 const preference = "tradepilot.simulator.module";
 const modules: { value: Mode; label: string }[] = [
@@ -110,18 +111,18 @@ export function SimulatorModules({ initialMode, launchJfk, subtitle, date, negot
     <section role="tabpanel" id="simulation-module-panel-negotiation" aria-labelledby="simulation-module-tab-negotiation"
       hidden={mode !== "negotiation"} tabIndex={0}>
       <div hidden={caseMode !== "ocean"}>
-      <div className={styles.moduleIntro}>
-        <div><h2>商务谈判</h2><p>{subtitle}</p><p className="muted">演练业务日 {date}</p></div>
-        <div className={styles.moduleTools}>
-          <Button size="sm" variant="secondary" onClick={() => select("incoterms", true)}>查责任</Button>
-          <details className={styles.toolsMenu}>
-            <summary>演练工具</summary>
-            <Link href="/simulator/cases" className="inline-action">压力验收用例（B01–B15）</Link>
-          </details>
-          {mode === "negotiation" && <WorkspaceTour />}
+        <div className={styles.moduleIntro}>
+          <div><h2>商务谈判</h2><p>{subtitle}</p><p className="muted">演练业务日 {date}</p></div>
+          <div className={styles.moduleTools}>
+            <Button size="sm" variant="secondary" onClick={() => select("incoterms", true)}>查责任</Button>
+            <details className={styles.toolsMenu}>
+              <summary>演练工具</summary>
+              <Link href="/simulator/cases" className="inline-action">压力验收用例（B01–B15）</Link>
+            </details>
+            {mode === "negotiation" && <WorkspaceTour />}
+          </div>
         </div>
-      </div>
-      <SimulatorWorkspace {...negotiation} handoff={handoff} active={mode === "negotiation" && caseMode === "ocean"} />
+        <SimulatorWorkspace {...negotiation} handoff={handoff} active={mode === "negotiation" && caseMode === "ocean"} />
       </div>
       {showJfk && <div data-jfk-training hidden={!jfkVisible}><JfkWorkspace presentation={launchJfk} /></div>}
     </section>
