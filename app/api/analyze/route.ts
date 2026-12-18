@@ -1,4 +1,5 @@
-import { deskRecord } from "@/lib/desk-records";
+import { deskRecord, matchesJfkMail } from "@/lib/desk-records";
+import { jfkModelEvidence, mailExcerpts, readJfkModelPair, verifiedExcerpts } from "@/lib/jfk-model-records";
 import { z } from "zod";
 import { parseCustomKnowledgeCards } from "@/lib/knowledge-rag";
 import { analyzeInquiry, replyToneSchema } from "@/lib/llm";
@@ -37,5 +38,12 @@ export async function POST(request: Request) {
   });
   const precheck = parsed.data.compliance ? buildPrecheck({ text: input.body }) : undefined;
   const record = precheck && !parsed.data.use_model ? await deskRecord(text, tone) : undefined;
-  return Response.json(await analyzeInquiry(input, { request, tone, customCards, precheck, record }), { headers: { "Cache-Control": "no-store" } });
+  const jfk = !!precheck && matchesJfkMail(text);
+  const modelRecord = record ? (await readJfkModelPair())?.mail : undefined;
+  const safeMail = jfk && !record ? verifiedExcerpts(text, mailExcerpts) : undefined;
+  return Response.json({
+    ...await analyzeInquiry(input, { request, tone, customCards, precheck, record, modelRecord,
+      safeModelEvidence: jfk && !record ? jfkModelEvidence(safeMail ?? []) : undefined }),
+    ...(jfk && { jfk_mail: true }),
+  }, { headers: { "Cache-Control": "no-store" } });
 }

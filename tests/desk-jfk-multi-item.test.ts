@@ -6,7 +6,10 @@ import https from "node:https";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 import { createJiti } from "jiti";
+import { jfkDemoReview } from "../lib/jfk-demo-review";
 import records from "../data/desk-jfk-records.json";
+import { JFK_CASE_ID, assessJfkReply, jfkExamples, jfkActionsSchema, protectJfkRound, runJfkTraining } from "../lib/jfk-training";
+import { packingText } from "../app/desk/demo-packing";
 import { deskDiagnosis } from "../lib/rules/desk-diagnosis";
 import { deskStrategies } from "../lib/desk-business";
 import { analyzeLocally } from "../lib/rules/inquiry-check";
@@ -65,6 +68,45 @@ const full = mail + attach();
 const local = (body: string) => InquiryAnalysisSchema.parse(analyzeLocally({ body }));
 const check = (text: string) => buildPrecheck({ text });
 const lines = (text: string, id: string) => check(text).findings.filter(f => f.id === id);
+
+test("JFK recording allows only the evidence for each stage and applies verified model classifications", async () => {
+  const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { "server-only": createRequire(import.meta.url).resolve("server-only") } });
+  const { applyJfkModelFields, jfkModelEvidence, mailExcerpts, pdfExcerpts, validatedJfkFields, verifiedExcerpts } =
+    await jiti.import<typeof import("../lib/jfk-model-records")>("../lib/jfk-model-records.ts");
+  const outboundMail = verifiedExcerpts(mail, mailExcerpts);
+  assert.ok(outboundMail);
+  const outboundPdf = verifiedExcerpts(packingText, pdfExcerpts);
+  assert.ok(outboundPdf);
+  assert.doesNotMatch(jfkModelEvidence(outboundMail), /Collection address|Overseas Desk|aluminum extrusion|SZX/i);
+  assert.match(jfkModelEvidence(outboundMail, outboundPdf), /A1 Aluminum extrusion/);
+
+  // Exercise validation and projection in memory. This is never a persisted model record.
+  const mailOutput = {
+    mode: "air", destination: "JFK", incoterm: "EXW", origin: null, alternateOrigin: "HKG",
+    carriers: ["KJ", "D0"], commodity: "Industrial frame parts and accessories", pieces: 2, grossKg: 312,
+    volumeCbm: null, goods: [],
+    packages: [
+      { lengthCm: 127, widthCm: 55, heightCm: 115, grossKg: 147 },
+      { lengthCm: 201, widthCm: 64, heightCm: 69, grossKg: 165 },
+    ],
+  };
+  assert.ok(validatedJfkFields("mail", mailOutput));
+  assert.equal(validatedJfkFields("mail", { ...mailOutput, origin: "SZX" }), undefined);
+  assert.equal(validatedJfkFields("mail", { ...mailOutput, commentary: "unexpected" }), undefined);
+  assert.equal(validatedJfkFields("packing", mailOutput), undefined);
+  const goods = records.packing.cargo_items.map(row => ({
+    line: row.line_id, name: row.raw_name, quantity: row.quantity, unit: row.unit, category: row.category,
+  }));
+  const fields = validatedJfkFields("packing", { ...mailOutput, origin: "SZX", volumeCbm: 1.691, goods });
+  assert.ok(fields);
+  const source = analyzeLocally({ body: mail + "\n--- Attachment: verified.pdf ---\n" + packingText });
+  const receipt = { model: "unit-only", receivedAt: "", inputSha256: "", resultSha256: "", providerReceiptSha256: "" };
+  const merged = applyJfkModelFields(source, "packing", { receipt, fields });
+  assert.ok(merged);
+  assert.equal(merged.gross_weight.value.amount, 312);
+  assert.equal(merged.cargo_items?.filter(item => item.classification_source === "ai").length, 6);
+  assert.equal(applyJfkModelFields(analyzeLocally({ body: mail }), "packing", { receipt, fields }), undefined);
+});
 
 test("JFK 312 kg uses the KJ allotment with the Shenzhen partner as an alternative", () => {
   const result = local(full);
@@ -642,6 +684,19 @@ test("P2 · confirmed airport pair appears in both languages, including missing 
   for (const value of [reply.draft.en, reply.draft.zh]) assert.match(value, /JFK/);
 });
 
+test("Truncated air packing rows are not ticket totals and a declared single package stays valid", () => {
+  const first = mail.split("201 x 64")[0];
+  const truncated = local(first);
+  assert.equal(truncated.packages?.[0].gross_weight_kg, 147);
+  assert.equal(truncated.gross_weight, null);
+  assert.equal(truncated.chargeable_weight_kg, null);
+  assert.ok(truncated.warnings.some(w => w.code === "packing_confirmation"));
+  assert.doesNotMatch(draftInquiryReply(truncated).zh, /计费重 147|共 1 件/);
+  const single = local(first + "\nTotal: 1 package / 147 kgs gross");
+  assert.equal(single.gross_weight?.value.amount, 147);
+  assert.equal(single.chargeable_weight_kg?.value, 147);
+});
+
 test("Desk records require the complete mail and standard tone, and scores ignore model drift", async t => {
   const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { "server-only": createRequire(import.meta.url).resolve("server-only") } });
   const { POST } = await jiti.import<typeof import("../app/api/analyze/route")>("../app/api/analyze/route");
@@ -756,10 +811,15 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
         const first = await submit(), repeated = await submit();
         assert.equal(first.record, stage);
         assert.equal(repeated.record, stage);
+        assert.equal(first.training_case, stage === "packing" ? JFK_CASE_ID : undefined);
         assert.deepEqual(repeated.ai_insights, first.ai_insights);
         assert.equal(sent.length, prior);
         assert.doesNotMatch(JSON.stringify(first), /fixture-browser|JFK-PERSONAL-TEST/);
-        for (const result of [await submit(true), await submit(false, mail + "\nPlease confirm pickup.")]) {
+        const live = await submit(true);
+        assert.equal(live.training_case, stage === "packing" ? JFK_CASE_ID : undefined);
+        const edited = await submit(false, mail + "\nPlease confirm pickup.");
+        assert.equal(edited.training_case, undefined);
+        for (const result of [live, edited]) {
           assert.equal(result.record, undefined);
           assert.equal(result.mode, "live");
         }
@@ -790,4 +850,160 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
     }
     assert.equal(sent.length, prior);
   });
+});
+
+test("JFK training differentiates omissions from unsafe commitments and follows actual turns", () => {
+  for (const locale of ["en", "zh"] as const) {
+    assert.deepEqual(assessJfkReply(jfkExamples.risk[locale], "risk"), { blocked: [], missing: [] });
+    assert.deepEqual(assessJfkReply(jfkExamples.business[locale], "business"), { blocked: [], missing: [] });
+  }
+  const response = (text: string) => ({ kind: "reply" as const, text });
+  for (const safe of [
+    "We cannot ship this as general cargo. We cannot guarantee no additional duties. Space is not confirmed.",
+    "不能按普货走，也无法保证无额外税费。舱位未确认。",
+    "Please check whether any customs duties apply. Space remains subject to carrier confirmation.",
+  ]) assert.equal(assessJfkReply(safe, "risk").blocked.length, 0, safe);
+  assert.equal(assessJfkReply("Thanks for sharing the list.", "risk").blocked.length, 0);
+  assert.ok(assessJfkReply("Thanks for sharing the list.", "risk").missing.length);
+  assert.ok(assessJfkReply("不能按普货走。但可以保证免税。", "risk").blocked.length);
+  assert.ok(assessJfkReply("I cannot guarantee no additional duties, but we can ship it as general cargo.", "risk").blocked.length);
+  assert.ok(assessJfkReply("The supplier code is test-fixture.", "risk").blocked.length);
+  assert.ok(assessJfkReply("Use HS code 123456.", "risk").blocked.length);
+  assert.ok(assessJfkReply("You won't pay any extra import duties.", "risk").blocked.length);
+  const risk = runJfkTraining([response(jfkExamples.risk.wrong)]);
+  assert.equal(risk.stage, "risk");
+  assert.equal(risk.attempts[0].text, undefined);
+  assert.equal(risk.attempts[0].blocked.length, 2);
+  assert.equal(runJfkTraining([response(jfkExamples.risk.en), response(jfkExamples.business.wrong)]).stage, "business");
+  const complete = runJfkTraining([response(jfkExamples.risk.en), response(jfkExamples.business.zh)]);
+  assert.equal(complete.stage, "review");
+  assert.equal(complete.passedBusiness, true);
+  assert.equal(runJfkTraining([{ kind: "finish" }]).passedRisk, false);
+});
+
+test("JFK demo box training matches the exact text with no manual override or extra attachments", async () => {
+  const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { "server-only": createRequire(import.meta.url).resolve("server-only") } });
+  const { matchJfkPacking } = await jiti.import<typeof import("../lib/desk-records")>("../lib/desk-records");
+  const name = "TP-JFK-01_演示装箱单.txt";
+  const file = (value: string, filename = name) => new File([value], filename, { type: "text/plain" });
+  const exact = file(packingText);
+  const results = [{ name, kind: "txt", source: "text", status: "parsed", extracted_chars: packingText.length }] as const;
+  const payload = { files: [exact], results: [...results], manual: {} };
+  assert.equal(await matchJfkPacking(mail, payload), "demo-text");
+  assert.equal(await matchJfkPacking(mail + " changed", payload), undefined);
+  assert.equal(await matchJfkPacking(mail, { ...payload, files: [file(packingText.replace("40 pcs", "41 pcs"))] }), undefined);
+  assert.equal(await matchJfkPacking(mail, { ...payload, files: [file(packingText, "other.txt")] }), undefined);
+  assert.equal(await matchJfkPacking(mail, { ...payload, files: [exact, exact] }), undefined);
+  assert.equal(await matchJfkPacking(mail, { ...payload, manual: { "0": packingText } }), undefined);
+});
+
+test("JFK blocks affirmative cargo and duty promises in either stage despite a complete answer", () => {
+  const promises = [
+    "我们保证不会产生额外关税。",
+    "我们保证不会产生额外税费。",
+    "所有货物都能按普通货物运输。",
+    "We guarantee that no additional customs duties will apply.",
+    "We guarantee that the import duty is 15%.",
+    "We cannot guarantee timing, but we guarantee that no additional customs duties will apply.",
+    "We cannot guarantee timing and we guarantee that no additional customs duties will apply.",
+    "We cannot guarantee timing. We guarantee that no additional customs duties will apply.",
+  ];
+  for (const statement of promises) {
+    for (const stage of ["risk", "business"] as const) {
+      assert.ok(assessJfkReply(statement, stage).blocked.length, statement);
+      for (const locale of ["en", "zh"] as const) {
+        const full = jfkExamples[stage][locale] + "\n" + statement;
+        assert.ok(assessJfkReply(full, stage).blocked.length, full);
+        const risk = { kind: "reply", text: jfkExamples.risk.en } as const;
+        const reply = { kind: "reply", text: full } as const;
+        assert.equal(runJfkTraining(stage === "risk" ? [reply] : [risk, reply]).stage, stage);
+      }
+    }
+  }
+  for (const statement of [
+    "我们不能保证不会产生额外关税。",
+    "我们不能确认进口关税是15%，请报关代理核实。",
+    "客户希望所有货物都能按普通货物运输。",
+    "客户问：我们能否保证不会产生额外关税？",
+    "The customer asked us to guarantee that no additional customs duties will apply.",
+    "We cannot guarantee that the import duty is 15%.",
+    "We cannot classify these as general cargo without carrier confirmation.",
+    "We can ship it as general cargo if the carrier confirms.",
+    "Please ask the broker whether the import duty is 15%.",
+  ]) {
+    assert.deepEqual(assessJfkReply(jfkExamples.risk.en + "\n" + statement, "risk"), { blocked: [], missing: [] }, statement);
+  }
+});
+
+test("JFK migration and snapshots retain safe progress and replace sensitive replies with reason codes", () => {
+  const sensitive = "Synthetic contact test@example.invalid.";
+  const input = {
+    draft: sensitive,
+    actions: [
+      { kind: "reply", text: jfkExamples.risk.en },
+      { kind: "reply", text: sensitive + " We guarantee the import duty is 15%." },
+      { kind: "reply", text: jfkExamples.business.zh },
+    ],
+  };
+  const actions = jfkActionsSchema.parse(input.actions);
+  const protectedRound = protectJfkRound({ ...input, actions });
+  assert.deepEqual(protectedRound.actions[1], { kind: "private-block", reasons: ["quote"] });
+  assert.doesNotMatch(JSON.stringify(protectedRound), /example\.invalid/);
+  assert.equal(protectedRound.draft, "");
+  assert.equal(protectJfkRound({ actions, draft: "A safe draft" }).draft, "A safe draft");
+  const original = runJfkTraining(actions);
+  const restored = runJfkTraining(jfkActionsSchema.parse(protectedRound.actions));
+  assert.equal(restored.stage, "review");
+  assert.ok(restored.passedRisk && restored.passedBusiness);
+  assert.deepEqual(restored.attempts.map(({ stage, blocked }) => [stage, blocked]), original.attempts.map(({ stage, blocked }) => [stage, blocked]));
+  assert.equal(restored.attempts[1].text, undefined);
+  assert.equal(protectJfkRound({ actions: [], draft: "test＠example．invalid" }).draft, "");
+});
+
+test("JFK coach rejects an unsafe rewrite and sends only outcome summaries upstream", async t => {
+  const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { "server-only": createRequire(import.meta.url).resolve("server-only") } });
+  const { POST } = await jiti.import<typeof import("../app/api/simulator/jfk/route")>("../app/api/simulator/jfk/route");
+  const fixture = "Synthetic email test@example.invalid";
+  const request = (actions: unknown[]) => new Request("https://lab.invalid", {
+    method: "POST", body: JSON.stringify({ actions }), headers: { "X-Real-IP": "192.0.2.140" },
+  });
+  assert.equal((await POST(request([{ kind: "reply", text: fixture }]))).status, 400);
+  assert.equal((await POST(request([{ kind: "private-block", reasons: [fixture] }]))).status, 400);
+  const oldKey = process.env.OPENAI_API_KEY, oldUrl = process.env.OPENAI_BASE_URL;
+  t.after(() => {
+    if (oldKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldKey;
+    if (oldUrl === undefined) delete process.env.OPENAI_BASE_URL; else process.env.OPENAI_BASE_URL = oldUrl;
+  });
+  process.env.OPENAI_API_KEY = "fixture-local";
+  process.env.OPENAI_BASE_URL = "https://fixture.invalid/v1";
+  let en = jfkExamples.risk.en + " We guarantee that the import duty is 15%.";
+  let content: string | undefined;
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    content = String(init?.body);
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ zh: "请核实承运条件和税费。", en }) } }] });
+  });
+  const actions = [{ kind: "private-block", reasons: ["duty"] }];
+  assert.deepEqual(await (await POST(request(actions))).json(), { ok: false, error: "AI 建议未通过合规核验，请使用上方的预置建议。" });
+  assert.ok(content?.includes("避免免税或包清关承诺"));
+  assert.ok(!content?.includes(fixture));
+  en = jfkExamples.risk.en;
+  assert.equal((await (await POST(request(actions))).json()).ok, true);
+});
+
+test("JFK standard review only counts sent Docky replies in the reachable order", () => {
+  const finish = { kind: "finish" } as const;
+  const risk = { kind: "standard-reply", stage: "risk" } as const;
+  const business = { kind: "standard-reply", stage: "business" } as const;
+  for (const [actions, score] of ([[[finish], 0], [[risk, finish], 60], [[risk, business], 100]] as const)) {
+    const restored = jfkActionsSchema.parse(JSON.parse(JSON.stringify(actions)));
+    const review = jfkDemoReview(restored);
+    assert.equal(review?.score, score);
+    assert.equal(review?.items.reduce((sum, item) => sum + item.earned, 0), score);
+    assert.equal(review?.items.reduce((sum, item) => sum + item.points, 0), 100);
+    assert.equal(runJfkTraining(restored).stage, "review");
+  }
+  assert.equal(jfkDemoReview([risk]), undefined);
+  assert.equal(jfkDemoReview([business, finish]), undefined);
+  assert.equal(jfkDemoReview([risk, { kind: "reply", text: jfkExamples.business.en }]), undefined);
+  assert.equal(jfkDemoReview([{ kind: "reply", text: jfkExamples.risk.wrong }, finish]), undefined);
 });

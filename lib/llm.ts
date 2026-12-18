@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 import { InquiryAnalysisSchema, InquiryDetailsSchema, TransportModeSchema, type InquiryAnalysis, type InquiryInput } from "@/shared/schema";
 import { records } from "./desk-records";
+import { applyJfkModelFields, type JfkModelRecord } from "./jfk-model-records";
 import { deskDiagnosis } from "./rules/desk-diagnosis";
 import { allowAiRequest, callAiJson, hasInternalLeak } from "@/lib/ai-client";
 import { adoptPrecheck, type Precheck } from "./rules/compliance-precheck";
@@ -18,7 +19,6 @@ import {
 import { airBrief, airRoute, draftInquiryReply, packingMismatchQuestion, replyPriorities } from "@/lib/rules/inquiry-reply";
 import { checkRisk } from "@/lib/rules/risk-check";
 import { extractHsCodes, findDraftHsMentions, hasDeclarationContext, isComputerProduct, mainHs6 } from "@/lib/rules/hs-commodity";
-import { matchesCommodityTranslation } from "./rules/commodity-translation";
 import { simulatorIntent } from "@/lib/simulator-intent";
 
 export const isLlmConfigured = () => Boolean(process.env.OPENAI_API_KEY?.trim());
@@ -421,12 +421,17 @@ const explicitAirportTerminal = /\b[A-Z]{3}(?:[A-Z2-9]{2})?\b|\b(?:Pudong|Hongqi
 
 export async function analyzeInquiry(
   input: InquiryInput,
-  { request, tone = "standard", customCards = [], precheck, record }: { record?: keyof typeof records; request?: Request; tone?: ReplyTone; customCards?: RagKnowledgeCard[]; precheck?: Precheck } = {},
+  { request, tone = "standard", customCards = [], precheck, record, modelRecord, safeModelEvidence }: {
+    record?: keyof typeof records; modelRecord?: JfkModelRecord; request?: Request; tone?: ReplyTone;
+    customCards?: RagKnowledgeCard[]; precheck?: Precheck; safeModelEvidence?: string;
+  } = {},
 ) {
   if (record && (!precheck || !request || tone !== "standard")) record = undefined;
   const hasModel = Boolean(request?.headers.get("x-user-llm-key")?.trim()) || isLlmConfigured();
-  const limited = record && request && hasModel && !allowAiRequest(request);
-  const local = InquiryAnalysisSchema.parse({ ...analyzeLocally(input), ...(record && !limited && records[record]) });
+  const base = analyzeLocally(input);
+  const verifiedModel = record && modelRecord ? applyJfkModelFields(base, record, modelRecord) : undefined;
+  const limited = !verifiedModel && record && request && hasModel && !allowAiRequest(request);
+  const local = InquiryAnalysisSchema.parse(verifiedModel ?? { ...base, ...(record && !limited && records[record]) });
   const diagnosis: AiInsights | null = precheck ? {
     ...deskDiagnosis(local, precheck), profile_label: "初询 · 规则评分", strategy_tip: precheck.next, customer_questions: [],
   } : null;
@@ -445,13 +450,14 @@ export async function analyzeInquiry(
     },
     ...(reason && { draft_fallback_reason: reason, draft_fallback_reasons: { en: reason, zh: reason } }),
   });
+  if (verifiedModel && modelRecord) return { ...fallback(), record, model_record: modelRecord.receipt };
   if (limited) return fallback("请求过于频繁，请稍后再试。");
   if (record) return { ...fallback(), record };
   if (!hasModel) return fallback();
 
   const text = shipmentText(input);
-  const modelText = precheck ? precheck.modelEvidence
-    .replace(/\b(?:\d[ -]?){12,19}\b/g, "[redacted account]").replace(/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/gi, "[redacted email]") : text;
+  const modelText = safeModelEvidence ?? (precheck ? precheck.modelEvidence
+    .replace(/\b(?:\d[ -]?){12,19}\b/g, "[redacted account]").replace(/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/gi, "[redacted email]") : text);
   const localCommodity = local.commodity?.value;
   const commodityForTranslation = localCommodity && localCommodity.length <= 600 && /[A-Za-z]/.test(localCommodity)
     && localCommodity.split(" / ").every(name => modelText.includes(name)) ? localCommodity : undefined;
@@ -459,7 +465,7 @@ export async function analyzeInquiry(
   const localMismatch = packingMismatchQuestion(local);
   const conditionEn = "Any rate, schedule, and space are subject to confirmation.";
   const conditionZh = "价格、班期和舱位均以进一步确认为准。";
-  const ragContext = retrieveKnowledgeContext([input.subject, text].filter(Boolean).join("\n"), customCards);
+  const ragContext = retrieveKnowledgeContext(safeModelEvidence ?? [input.subject, text].filter(Boolean).join("\n"), customCards);
   const result = await callAiJson({
     request: request ?? new Request("http://localhost"),
     system: [
@@ -564,8 +570,7 @@ export async function analyzeInquiry(
   const analysis = InquiryAnalysisSchema.parse(completeInquiry(input, fields));
   const translation = commodityTranslationSchema.safeParse(raw.commodity_translation).data;
   const commodityTranslation = translation && translation.source === analysis.commodity?.value
-    && analysis.commodity.evidence_text.includes(translation.source)
-    && matchesCommodityTranslation(translation.source, translation.zh) ? translation : undefined;
+    && /[A-Za-z]/.test(translation.source) && translation.zh !== translation.source ? translation : undefined;
   for (const item of analysis.cargo_items ?? []) {
     const duplicateLine = analysis.cargo_items?.some(other => other !== item && other.line_id === item.line_id);
     const matches = parsedDetails.cargo_items?.filter(row => row.line_id === item.line_id &&

@@ -435,6 +435,28 @@ test("reports attachment text omitted by the combined input limit", async () => 
   assert.equal(analysis.pieces, null);
 });
 
+test("desk keeps previews but excludes incomplete files until a manual correction", async () => {
+  const long = txt(cargo + "\n" + "x".repeat(12_000));
+  const submit = async (files: File[], manual?: string) => {
+    const form = new FormData();
+    form.set("text", "Please quote air freight to JFK.");
+    form.set("compliance", "true");
+    for (const file of files) form.append("files", file);
+    if (manual) form.set("manual_texts", JSON.stringify({ 0: manual }));
+    const response = await POST(new Request(endpoint, { method: "POST", body: form }));
+    assert.equal(response.status, 200);
+    return await response.json() as AnalysisResult;
+  };
+  const incomplete = await submit([long, pdf([cargo, null])]);
+  assert.deepEqual(incomplete.attachment_results?.map(item => item.status), ["partial", "partial"]);
+  for (const item of incomplete.attachment_results!) assert.match(item.extracted_preview!, /10 cartons/);
+  assert.deepEqual(incomplete.compliance_texts, ["", ""]);
+  assert.equal(incomplete.analysis.pieces, null);
+  const fixed = await submit([long], "3 cartons, 12 kg gross.");
+  assert.equal(fixed.attachment_results?.[0].source, "manual");
+  assert.equal(fixed.analysis.pieces?.value, 3);
+});
+
 test("uses the server vision tuple for text-only BYOK and sends a canonical image data URL", async (t) => {
   process.env.OPENAI_VISION_MODEL = "synthetic-vision-model";
   process.env.OPENAI_VISION_API_KEY = "synthetic-vision-key";

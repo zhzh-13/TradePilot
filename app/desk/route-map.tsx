@@ -1,4 +1,4 @@
-import { Route } from "lucide-react";
+import { Plane, Route } from "lucide-react";
 import styles from "./workspace.module.css";
 
 // Approximate terminal locations in longitude, latitude. The basemap spans 92°E–302°E, 70°N–0°.
@@ -19,8 +19,8 @@ function point(code: string) {
   return { code, x: ((lng < 0 ? lng + 360 : lng) - 92) * 2.4, y: (70 - lat) * 2.4 };
 }
 
-export function RouteMap({ origin, destinations = [], pending }: {
-  origin?: string; destinations?: string[]; pending?: boolean;
+export function RouteMap({ origin, destinations = [], pending, air }: {
+  origin?: string; destinations?: string[]; pending?: boolean; air?: boolean;
 }) {
   const ports = [...new Set(destinations)];
   const codes = [...new Set([...(origin ? [origin] : []), ...ports])];
@@ -33,8 +33,16 @@ export function RouteMap({ origin, destinations = [], pending }: {
     <figcaption><Route size={15} aria-hidden="true" /><strong>航线示意</strong><span>{caption || "待解析起讫点"}</span></figcaption>
     <svg viewBox="0 0 504 168" role="img" aria-label={`太平洋航线示意 · ${caption || "待解析"}`}>
       <image href="/assets/pacific.svg" width="504" height="168" />
-      {start && points.filter(p => p !== start).map(p => <path key={p.code}
-        d={`M ${start.x} ${start.y} Q ${(start.x + p.x) / 2} ${Math.min(start.y, p.y) - 56} ${p.x} ${p.y}`} />)}
+      {start && points.filter(p => p !== start).map(p => {
+        const x = (start.x + p.x) / 2;
+        const y = Math.min(start.y, p.y) - 56;
+        return <g key={p.code}>
+          <path d={`M ${start.x} ${start.y} Q ${x} ${y} ${p.x} ${p.y}`} />
+          {air && points.length === 2 && <g transform={`translate(${x} ${(start.y + 2 * y + p.y) / 4}) rotate(${45 + Math.atan2(p.y - start.y, p.x - start.x) * 180 / Math.PI})`}>
+            <Plane x={-15} y={-15} size={30} aria-hidden="true" />
+          </g>}
+        </g>;
+      })}
       {points.map((p, i) => {
         const nearby = points.slice(0, i).filter(q => Math.abs(q.x - p.x) < 50 && Math.abs(q.y - p.y) < 22).length;
         return <g key={p.code} transform={`translate(${p.x} ${p.y})`}>

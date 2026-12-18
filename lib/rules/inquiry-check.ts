@@ -696,6 +696,10 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const packed = packageSummary(mail.replace(attachmentPageLabel, ""), documents);
   const totals = packed?.weight_reconciliation.rows;
   const reconciliation = packed?.weight_reconciliation;
+  // A single line in an itemized packing table may be only the first extracted package.
+  const loneRow = air && packed?.packages.length === 1 && !reconciliation?.attachment?.pieces
+    && (!reconciliation?.mail || reconciliation.mail.evidence_text === totals?.evidence_text)
+    && (packed.packages[0].package_no || /dimensions\s*\/\s*gross weight/i.test(mail));
   const declared = reconciliation?.conflict ? reconciliation.mail ?? reconciliation.attachment : undefined;
   const declarationText = reconciliation?.mail?.evidence_text ?? "";
   const originalPounds = declarationText.match(/([\d,.]+)\s*lbs?\b/i);
@@ -719,7 +723,7 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const checkTotals = !!conflict || hasPackageMeasure(packingSource);
   const containerWeight = conflict || transport_mode?.value !== "ocean" ? null : container;
   const independentWeight = weightEvidence ?? (reconciliation?.conflict ? reportedWeight(mail, containerWeight) : null);
-  const gross_weight = independentWeight
+  const gross_weight = loneRow ? null : independentWeight
     ?? (totals ? evidence({ amount: totals.gross_weight_kg!, unit: "kg" as const }, totals.evidence_text)
       : checkTotals || packing.groups.length ? reportedWeight(packingSource, containerWeight, evidenceSource) : result.gross_weight);
   const declaredVolume = reconciliation?.conflict
@@ -735,7 +739,7 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
   const independentCount = dimension_groups && preferredPackageCount(packingSource,
     shipmentPackageCounts(packingSource).filter(({ index }) => packing.groups.every(({ start, field }) =>
       index < start || index >= start + field.evidence_text.length)));
-  const pieces = declared?.pieces ? evidence(declared.pieces, declared.evidence_text) : totals ? evidence(totals.pieces!, totals.evidence_text) : independentCount ? evidence(toCount(independentCount[1]), independentCount[0])
+  const pieces = loneRow ? null : declared?.pieces ? evidence(declared.pieces, declared.evidence_text) : totals ? evidence(totals.pieces!, totals.evidence_text) : independentCount ? evidence(toCount(independentCount[1]), independentCount[0])
     : groupedPieces ? evidence(groupedPieces, groupEvidence) : result.pieces ?? packing.inferredPieces;
   const dimensions = packed || dimension_groups || packing.needsConfirmation ? null : packing.single ?? result.dimensions;
   const detailVolume = dimension_groups
@@ -749,10 +753,10 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
     || declaredCbm && Math.abs(calculatedCbm - declaredCbm) / Math.max(calculatedCbm, declaredCbm) > 0.03);
   const measuredVolume = groupedVolume ?? (dimensions && pieces
     ? evidence(pieces.value * cubicCentimeters(dimensions.value), evidenceSpan(evidenceSource, [pieces.evidence_text, dimensions.evidence_text])) : null);
-  const volume = declaredVolume ?? (measuredVolume && Number.isFinite(measuredVolume.value)
+  const volume = loneRow ? null : declaredVolume ?? (measuredVolume && Number.isFinite(measuredVolume.value)
     ? evidence({ amount: Number((measuredVolume.value / 1_000_000).toPrecision(12)), unit: "cbm" as const }, measuredVolume.evidence_text)
     : null);
-  const chargeable_weight_kg = air && reconciliation?.conflict ? reportedChargeableWeight(packingSource)
+  const chargeable_weight_kg = loneRow ? null : air && reconciliation?.conflict ? reportedChargeableWeight(packingSource)
     ?? airChargeableWeight(packingSource, evidenceSource, independentWeight, pieces, null, declaredVolume, null)
     : air && packed && totals ? evidence(Math.ceil(Math.max(totals.gross_weight_kg!, totals.volume_cbm! * 1e6 / 6000) * 100) / 100, totals.evidence_text)
     : air && !sizeMismatch && (!checkTotals || gross_weight)
@@ -872,7 +876,10 @@ export function completeInquiry(input: InquiryInput, result: InquiryAnalysis): I
     code: "stackability_conflict", message: "原文的可堆叠与不可堆叠描述相互冲突，请核对实际装载限制。",
     evidence_text: stackConflict,
   });
-  if (packingMismatch) warnings.push({
+  if (loneRow) warnings.push({
+    code: "packing_confirmation", message: "仅提取到一件包装明细，整票件数、重量和体积待核。", evidence_text: totals!.evidence_text,
+  });
+  else if (packingMismatch) warnings.push({
     code: "packing_confirmation", message: "所报总毛重与总体积的比例很低，请核实件数和整票实测重量、体积及单位。",
     evidence_text: packingMismatch,
   });

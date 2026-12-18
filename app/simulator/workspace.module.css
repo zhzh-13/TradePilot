@@ -1,3 +1,4 @@
+.caseOptions { display: flex; flex-wrap: wrap; gap: 6px; }
 .moduleBar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 14px; }
 .moduleIntro, .lookup {
   display: flex;

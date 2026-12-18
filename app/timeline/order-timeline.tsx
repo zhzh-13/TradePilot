@@ -10,7 +10,7 @@ import { MascotBadge } from "@/components/mascot-badge";
 import { ReviewCardForm } from "@/components/review-card";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { confirmOrderNode, milestoneParts, sceneTags } from "@/lib/fulfillment";
-import { AirTimeline, type AirDraftState } from "./air-timeline";
+import { AirTimeline } from "./air-timeline";
 import { EvidenceFiles, EvidencePicker } from "./evidence-files";
 import { oceanEvidenceScope, saveWithEvidence } from "@/lib/timeline-evidence";
 import { addOrder, listOrders, useLocalAssets } from "@/lib/local-store";
@@ -100,12 +100,8 @@ type Action = "progress" | "review";
 type Progress = { en: string; zh: string };
 type AiResult = { ok: false; error: string } | { ok: true; progress: Progress } | { ok: true; review: TimelineReview };
 
-const emptyProgress: Progress = { en: "", zh: "" };
-
-function OrderDrafts({ order, existing, example, complete, progress, setProgress }: {
-  order: DemoOrder; existing?: KnowledgeCard; example?: KnowledgeCard; complete: boolean;
-  progress: Progress; setProgress: (value: Progress) => void;
-}) {
+function OrderDrafts({ order, existing, example, complete }: { order: DemoOrder; existing?: KnowledgeCard; example?: KnowledgeCard; complete: boolean }) {
+  const [progress, setProgress] = useState<Progress>({ en: "", zh: "" });
   const [review, setReview] = useState<TimelineReview>();
   const [busy, setBusy] = useState<Action>();
   const [notice, setNotice] = useState<{ action: Action; text: string }>();
@@ -200,15 +196,12 @@ function OrderDrafts({ order, existing, example, complete, progress, setProgress
 export function OrderTimeline({ initialOrder, demoOrder, airDemo, demoReview }: { initialOrder?: string; demoOrder: DemoOrder; airDemo: DemoOrder; demoReview: KnowledgeCard }) {
   const { orders, knowledgeCards } = useLocalAssets();
   const [orderId, setOrderId] = useState(initialOrder ?? "");
-  const [oceanDrafts, setOceanDrafts] = useState<Record<string, Progress>>({});
-  const [airDrafts, setAirDrafts] = useState<Record<string, AirDraftState>>({});
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState<{ orderId: string; key: string; label: string; part?: MilestonePart } | null>(null);
   const [proof, setProof] = useState<File | null>(null);
   const [savingProof, setSavingProof] = useState(false);
   const pendingProof = useRef(false);
   const order = orderId ? orders.find((item) => item.id === orderId) : orders.at(-1);
-  const draftKey = order ? JSON.stringify([order.id, order.confirmed_at]) : "";
   const otherOrders = orders.filter(({ id }) => id !== demoOrder.id && id !== airDemo.id);
   const selectedOtherId = otherOrders.find(({ id }) => id === order?.id)?.id ?? "";
   const missingOrder = orderId && !order;
@@ -297,8 +290,7 @@ export function OrderTimeline({ initialOrder, demoOrder, airDemo, demoReview }: 
         </Link>
       </div>
       {error && !confirming && <p className="error-text" role="alert">{error}</p>}
-      {order && mode === "air" ? <AirTimeline key={draftKey} order={order} demo={airDemo} draftState={airDrafts[draftKey]}
-        onDraftChange={value => setAirDrafts(previous => ({ ...previous, [draftKey]: value }))}
+      {order && mode === "air" ? <AirTimeline key={order.id} order={order} demo={airDemo}
         review={knowledgeCards.find(({ id }) => id === `review-${order.id}`)} /> : <div className={styles.dispatch}>
         <section className={`panel ${styles.manifest}`} aria-label="运输计划">
           <div className={styles.photo} data-mode={mode}>
@@ -382,8 +374,7 @@ export function OrderTimeline({ initialOrder, demoOrder, airDemo, demoReview }: 
           </ol>
         </section>
         <div className={styles.review}>
-          {order ? <OrderDrafts key={draftKey} order={order} progress={oceanDrafts[draftKey] ?? emptyProgress}
-            setProgress={value => setOceanDrafts(previous => ({ ...previous, [draftKey]: value }))} complete={nodes.length > 0 && confirmedCount === nodes.length} existing={knowledgeCards.find(({ id }) => id === `review-${order.id}`)}
+          {order ? <OrderDrafts key={order.id} order={order} complete={nodes.length > 0 && confirmedCount === nodes.length} existing={knowledgeCards.find(({ id }) => id === `review-${order.id}`)}
             example={order.id === demoOrder.id ? demoReview : undefined} /> : <section className="panel">
             <div className="panel-heading"><h2><ClipboardCheck size={18} aria-hidden="true" /> 单票复盘</h2></div>
             <div className={styles.reviewBody} data-tour-target="timeline-review"><p className="muted">成交后可记录履约复盘。</p></div>

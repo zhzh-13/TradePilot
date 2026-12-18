@@ -5,15 +5,18 @@ import { sceneTags } from "@/lib/fulfillment";
 import { negotiationIdentity } from "@/lib/rules/incotermsHandoff";
 import { SimulatorModules } from "./module-tabs";
 import { WorkspaceFooter, WorkspaceHeading } from "@/components/workspace-heading";
+import { JFK_CASE_ID } from "@/lib/jfk-training";
 
 export const metadata = { title: "出海实战沙盘", icons: { icon: "/assets/tradepilot.png" } };
 
-export default async function SimulatorPage({ searchParams }: { searchParams: Promise<{ mode?: string | string[] }> }) {
-  const { mode } = await searchParams;
+export default async function SimulatorPage({ searchParams }: { searchParams: Promise<{ mode?: string | string[]; case?: string | string[] }> }) {
+  const { mode, case: caseId } = await searchParams;
+  const launchJfk = caseId === JFK_CASE_ID;
   const initial = runSimulator([]);
   return <>
     <WorkspaceHeading english="Simulator" title="出海实战沙盘" showTour={false} />
-    <SimulatorModules initialMode={mode === "incoterms" || mode === "negotiation" ? mode : undefined}
+    <SimulatorModules key={launchJfk ? JFK_CASE_ID : "default"} launchJfk={launchJfk}
+      initialMode={launchJfk ? "negotiation" : mode === "incoterms" || mode === "negotiation" ? mode : undefined}
       subtitle={`${scenario.title} · 盐田 → 洛杉矶 · 1 × 40HQ`} date={scenario.as_of}
       negotiation={{
         source: { ...negotiationIdentity(scenario), initialFields: initial.state.known_fields },

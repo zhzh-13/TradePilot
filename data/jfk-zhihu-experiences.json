@@ -1,0 +1,54 @@
+[
+  {
+    "id": "reply",
+    "scene": "第一封回信",
+    "title": "还没拿到运价，先回什么？",
+    "author": "外贸啊寻",
+    "topic": "外贸询盘回复示例",
+    "summary": "作者用不同的询盘场景说明如何回复客户。需要更多时间核价时，可以先确认收到、说明正在处理，让客户知道接下来会收到什么反馈。",
+    "application": "本票为 EXW 南通提货、纽约 JFK 到港。客户想比较直飞和中转，还要 KJ、D0 分报。先把这些需求复述清楚，再约定能兑现的反馈时间。",
+    "zh": "感谢您的询盘。我们会分别向 KJ 和 D0 询价，比较直飞及中转班期，同时核查从南通提货和经香港起飞的备选方案。今天会先向您反馈进展。",
+    "en": "Thank you for your inquiry. We’ll request separate quotes from KJ and D0, compare direct and connecting flights, and check pickup in Nantong and an alternative departure from Hong Kong. We’ll update you today.",
+    "note": "只有能当天跟进时，才保留最后一句。",
+    "url": "https://www.zhihu.com/en/answer/2268535142"
+  },
+  {
+    "id": "weight",
+    "scene": "计费重",
+    "title": "两件货共 312 kg，按多少公斤询价？",
+    "author": "国际物流牛马叔",
+    "topic": "国际空运基础与多件货计费",
+    "summary": "同一票多件货适用相同运价时，可以分别合计毛重和体积重，再比较两者。逐件取较大值后相加，可能会得到不同结果。",
+    "application": "按本票演示口径计算，(127 × 55 × 115 ＋ 201 × 64 × 69) ÷ 6000 ≈ 281.82 kg。总毛重为 147 ＋ 165 ＝ 312 kg。本票暂按 312 kg 询价。",
+    "zh": "按您提供的尺寸和毛重，我们暂按 312 kg 询价。最终计费重量以航司复磅、复尺和进位规则为准。",
+    "en": "Based on the dimensions and gross weight provided, we’ll request rates for 312 kg. The final chargeable weight is subject to the airline’s measurements, reweighing and rounding rules.",
+    "note": "除数 6000 为本票估算假设，实际以承运人计费口径为准。",
+    "url": "https://www.zhihu.com/en/article/1920847554293260485"
+  },
+  {
+    "id": "motor",
+    "scene": "A5 · 直流电机",
+    "title": "写着电机，就能当普货走吗？",
+    "author": "刘发明",
+    "topic": "空运鉴定与磁性核验",
+    "summary": "作者把多类电机列为需要留意磁性的例子。材料和生产工艺会影响实际情况，单凭商品名称无法判断是否符合收运条件。",
+    "application": "箱单 A5 是 4 台直流电机，未列明是否含永磁体。先补型号、技术规格及最终包装情况，再向承运人核实是否需检测或补件。",
+    "zh": "请提供这 4 台直流电机的型号、规格书和最终包装照片，并确认是否含永磁体，以便我们向航司核实收运要求。",
+    "en": "Please send the model numbers, data sheets and photos of the final packaging for the four DC motors. Could you confirm whether they contain permanent magnets so we can check acceptance with the airline?",
+    "note": "不凭品名断言必须磁检，也不提前承诺按普货运输。",
+    "url": "https://www.zhihu.com/en/article/81948490"
+  },
+  {
+    "id": "remote",
+    "scene": "A6 · 无线遥控器",
+    "title": "客户只说“带电池”，接下来问什么？",
+    "author": "ANTONG",
+    "topic": "带电产品出口与电池包装方式",
+    "summary": "作者讨论锂电池运输时，区分了电池单独包装、与设备放在同一包装内、已安装在设备内等情形。只问有没有电池，往往还缺少装法信息。",
+    "application": "箱单 A6 列了 6 个无线遥控器，没有说明是否随附电池。原草稿笼统询问“包装方式”，采纳后把三种情况写明，让客户一次说明白。",
+    "zh": "这 6 个遥控器是否随附电池？如有，请说明电池类型、规格，以及电池是装在遥控器内、同箱另放，还是单独装箱。",
+    "en": "Will the six remote controllers ship with batteries? If so, please specify the battery type and rating, and whether they are installed in the remotes, packed alongside them or shipped in a separate box.",
+    "note": "不要预设含锂电池。射频授权是另一项独立核验。",
+    "url": "https://www.zhihu.com/en/article/25292570666"
+  }
+]

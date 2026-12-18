@@ -14,10 +14,10 @@ export const cardGroups = {
 };
 
 export const topicGroups = {
-  询盘与条款: ["ambiguous_date", "imperial_units", "incoterm", "terminals"],
+  询盘与条款: ["ambiguous_date", "imperial_units", "incoterm", "terminals", "first_reply"],
   商务与报价: ["own_advantage", "external_partner", "external_sourcing", "cost_approval", "external-rate-intake"],
   海运与履约: ["ocean-cutoff-vgm-si-cy", "la-lb-free-dd", "fcl-lcl-break-even", "hbl-mbl-release", "pierpass-tmf-chassis-split", "gri-pss-gate-in-rule"],
-  空运操作: ["air_chargeable_weight", "battery_magnetism"],
+  空运操作: ["air_chargeable_weight", "battery_magnetism", "jfk_motor", "jfk_remote"],
   美线合规: ["fcc", "isf", "section-301-hts", "ams-manifest-24h", "us-customs-exam-cet-vacis"],
   邮件与收款风险: ["free_mail_impersonation", "reply_to_mismatch", "suspicious_link", "payment_change_pressure"],
 };

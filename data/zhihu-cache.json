@@ -180,5 +180,26 @@
     "adoptable_snippet": "Could you confirm when the cargo will be ready and whether the loaded container can gate in before the GRI or PSS takes effect? If the carrier uses full gate-in to determine the rate, we'll confirm the applicable cutoff and charges with them.",
     "adoptable_snippet_zh": "请确认货好时间，并告知重柜能否在综合费率上调（GRI）或旺季附加费（PSS）生效前进场。如果船公司按重柜进场时间确定运价，我们会向其确认适用的截止时间和费用。",
     "pitfall_tip": "订舱确认和开船日期都可能与承运人实际收货日不同，跨生效日要核适用条款和进场回执。"
+  },
+  {
+    "anchor_id": "first_reply",
+    "senior_summary": "首封先复述已给货况与目的地，再集中确认缺失信息。EXW 应核对提货装卸、出口报关及目的地交付范围。",
+    "adoptable_snippet": "Could you confirm who will handle loading at pickup and export clearance, and whether you need airport delivery or final-mile delivery?",
+    "adoptable_snippet_zh": "请确认提货装卸和出口报关分别由谁负责，以及您需要送到机场还是派送到门。",
+    "pitfall_tip": "已提供的件重尺和目的机场无需重复追问。"
+  },
+  {
+    "anchor_id": "jfk_motor",
+    "senior_summary": "按 A5 电机的实际型号和构造确认磁性，向承运方核实是否需要磁性检测及相关文件。",
+    "adoptable_snippet": "Could you confirm the A5 motor models and whether they contain permanent magnets? We will check with the airline whether magnetic testing is required.",
+    "adoptable_snippet_zh": "请确认 A5 电机的型号及是否含永磁部件。我们会向航司核实是否需要磁性检测。",
+    "pitfall_tip": "根据型号和航司要求核验磁性及所需文件。"
+  },
+  {
+    "anchor_id": "jfk_remote",
+    "senior_summary": "按 A6 遥控器的实际型号分别核实电池配置及射频功能。电池由承运侧核对收运条件，射频授权由美国进口方核验。",
+    "adoptable_snippet": "Could you confirm the A6 controller models, battery type and packing arrangement, and whether they transmit radio signals? Please have the importer check the applicable FCC authorization.",
+    "adoptable_snippet_zh": "请确认 A6 遥控器的型号、电池类型及包装方式，并说明是否具备射频发射功能。请美国进口方核对适用的 FCC 授权。",
+    "pitfall_tip": "运输电池资料和进口射频授权分开核验。"
   }
 ]

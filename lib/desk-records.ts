@@ -1,23 +1,33 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import records from "@/data/desk-jfk-records.json";
+import { packingText } from "@/app/desk/demo-packing";
 import type { AttachmentResult } from "./attachment-extract";
+import { jfkOriginalMailSha256 as mailHash, jfkOriginalPdfSha256 as packingHash } from "./jfk-experience-evidence";
 
 // Local rule output from 0fad0ef, restricted to transport requests, packages and goods.
 // The mail is also the T01 fixture in tests/desk-jfk-multi-item.test.ts.
-const mailHash = "0ad27b3b307eb2fea79be55b3cf126b87104f62fba24a3f5ba3d48bb25149cb8";
-const packingHash = "30b6f7c547eabc74cc3f2597c55c41fd8acaf63aedb82deef2783945e146b1b6";
+export { mailHash, packingHash };
 const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 
-export async function deskRecord(text: string, tone: string | undefined,
-  upload?: { files: File[]; results: AttachmentResult[]; manual: Record<string, string> }) {
-  if ((tone ?? "standard") !== "standard"
-    || sha256(text.replace(/\r\n?/g, "\n").replace(/\n+$/, "")) !== mailHash) return;
+export const matchesJfkMail = (text: string) => sha256(text.replace(/\r\n?/g, "\n").replace(/\n+$/, "")) === mailHash;
+export const matchesJfkPdf = (bytes: Uint8Array) => sha256(bytes) === packingHash;
+type Upload = { files: File[]; results: AttachmentResult[]; manual: Record<string, string> };
+
+export async function matchJfkPacking(text: string, { files, results, manual }: Upload) {
+  if (files.length !== 1 || results[0]?.status !== "parsed" || Object.keys(manual).length || !matchesJfkMail(text)) return;
+  const [file] = files;
+  if (results[0].source === "pdf" && file.size === 68467 && file.name === records.packing.cargo_items[0].evidence.source) {
+    if (matchesJfkPdf(new Uint8Array(await file.arrayBuffer()))) return "pdf" as const;
+  }
+  if (results[0].source === "text" && file.name === "TP-JFK-01_演示装箱单.txt"
+    && file.size === Buffer.byteLength(packingText) && await file.text() === packingText) return "demo-text" as const;
+}
+
+export async function deskRecord(text: string, tone: string | undefined, upload?: Upload) {
+  if ((tone ?? "standard") !== "standard" || !matchesJfkMail(text)) return;
   if (!upload) return "mail" as const;
-  const { files, results, manual } = upload;
-  if (files.length !== 1 || Object.keys(manual).length || results[0]?.source !== "pdf" || results[0].status !== "parsed"
-    || files[0].name !== records.packing.cargo_items[0].evidence.source || files[0].size !== 68467) return;
-  if (sha256(new Uint8Array(await files[0].arrayBuffer())) === packingHash) return "packing" as const;
+  if ((await matchJfkPacking(text, upload)) === "pdf") return "packing" as const;
 }
 
 export { records };

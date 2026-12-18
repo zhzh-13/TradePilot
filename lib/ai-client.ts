@@ -8,6 +8,8 @@ import { z } from "zod";
 
 const DEFAULT_BASE_URL = "https://api.deepseek.com/v1";
 const responseSchema = z.object({
+  id: z.string().optional(),
+  model: z.string().optional(),
   choices: z.array(z.object({
     finish_reason: z.string().nullish(),
     message: z.object({ content: z.string() }),
@@ -136,7 +138,7 @@ export function hasInternalLeak(text: string, forbiddenTerms: readonly string[] 
 }
 
 export async function callAiJson({
-  request, system, user, maxTokens = 1400, timeoutMs = 15_000, forbiddenTerms, internalOutput = false, discardLeakingField,
+  request, system, user, maxTokens = 1400, timeoutMs = 15_000, forbiddenTerms, internalOutput = false, discardLeakingField, includeReceipt,
 }: {
   request: Request;
   system: string;
@@ -145,6 +147,7 @@ export async function callAiJson({
   timeoutMs?: number;
   forbiddenTerms?: readonly string[];
   internalOutput?: boolean;
+  includeReceipt?: boolean;
   discardLeakingField?: string | { array: string; field: string }
     | { fields: readonly string[]; cleanText: (text: string) => string };
 }) {
@@ -221,7 +224,11 @@ export async function callAiJson({
     }
     const normalized = JSON.stringify(data);
     if ((!internalOutput && hasInternalLeak(normalized, forbiddenTerms)) || normalized.includes(key)) return fail("AI 返回内容包含内部字段。");
-    return { ok: true as const, ...details(), data, discardedFields };
+    const providerReceipt = includeReceipt ? {
+      id: parsed.data.id && !parsed.data.id.includes(key) ? parsed.data.id : undefined,
+      model: parsed.data.model && !parsed.data.model.includes(key) ? parsed.data.model : undefined,
+    } : undefined;
+    return { ok: true as const, ...details(), data, discardedFields, ...(providerReceipt && { providerReceipt }) };
   } catch (error) {
     if (error instanceof PrivateAddressError) return fail(publicUrlError);
     if (error instanceof SyntaxError) return fail("AI 服务未返回 JSON。");

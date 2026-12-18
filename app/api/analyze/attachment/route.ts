@@ -1,4 +1,6 @@
-import { deskRecord } from "@/lib/desk-records";
+import { matchJfkPacking, matchesJfkMail } from "@/lib/desk-records";
+import { jfkModelEvidence, mailExcerpts, pdfExcerpts, readJfkModelPair, verifiedExcerpts } from "@/lib/jfk-model-records";
+import { JFK_CASE_ID } from "@/lib/jfk-training";
 import { z } from "zod";
 import { extractAttachments, attachmentLimits, AttachmentValidationError } from "@/lib/attachment-extract";
 import { parseCustomKnowledgeCards } from "@/lib/knowledge-rag";
@@ -50,10 +52,9 @@ export async function POST(request: Request) {
   try {
     const extracted = await extractAttachments(files, request, manualTexts);
     const compliance = form.get("compliance") === "true";
-    const complianceTexts = extracted.map(({ text: value }) => value);
     let assembled = text.trim();
     const attachment_results = extracted.map(({ text: value, result }) => {
-      if (!value) return result;
+      if (!value || (compliance && result.status !== "parsed")) return result;
       const heading = `${assembled ? "\n\n" : ""}--- Attachment: ${result.name} ---\n`;
       const available = MAX_INPUT - assembled.length - heading.length;
       if (value.length <= available) {
@@ -61,9 +62,11 @@ export async function POST(request: Request) {
         return result;
       }
       const lastFullLine = available > 0 ? value.lastIndexOf("\n", available) : -1;
-      if (lastFullLine > 0) assembled += heading + value.slice(0, lastFullLine);
+      if (!compliance && lastFullLine > 0) assembled += heading + value.slice(0, lastFullLine);
       return { ...result, status: "partial" as const, note: "正文与提取文字合计超过 20,000 字符。请缩短正文或附件后重新解析。" };
     });
+    // Partial extracts are available for review, not as verified cargo evidence.
+    const complianceTexts = extracted.map(({ text: value }, index) => attachment_results[index].status === "parsed" ? value : "");
     if (!assembled) {
       const analysis = analyzeLocally({ body: "" });
       return respond({ mode: "demo", analysis, risk: { level: "low", findings: [] },
@@ -87,13 +90,24 @@ export async function POST(request: Request) {
       try { customCards = parseCustomKnowledgeCards(JSON.parse(customCardsRaw)); } catch {}
     }
     const precheck = compliance ? buildPrecheck({
-      text, attachments: extracted.map(({ text: value, result }, index) => ({ id: String(index), name: result.name, text: value })),
+      text, attachments: extracted.flatMap(({ result }, index) => complianceTexts[index]
+        ? [{ id: String(index), name: result.name, text: complianceTexts[index] }] : []),
     }) : undefined;
     const scopedBody = precheck?.separate.length ? precheck.sources.map((source, index) => index
       ? "--- Attachment: " + source.label + " ---\n" + source.text : source.text).join("\n\n").slice(0, MAX_INPUT) : null;
-    const record = precheck && !scopedBody && form.get("use_model") !== "true"
-      ? await deskRecord(text, tone, { files, results: attachment_results, manual: manualTexts }) : undefined;
-    return respond({ ...await analyzeInquiry(scopedBody ? { ...input, body: scopedBody } : input, { request, tone, customCards, precheck, record }), attachment_results,
+    const jfkPacking = precheck && !scopedBody
+      ? await matchJfkPacking(text, { files, results: attachment_results, manual: manualTexts }) : undefined;
+    const record = jfkPacking === "pdf" && tone === "standard" && form.get("use_model") !== "true" ? "packing" : undefined;
+    const jfk = compliance && matchesJfkMail(text);
+    const modelRecord = record ? (await readJfkModelPair())?.packing : undefined;
+    const safeMail = jfk && !record ? verifiedExcerpts(text, mailExcerpts) : undefined;
+    const safePacking = jfkPacking && !record ? verifiedExcerpts(complianceTexts[0], pdfExcerpts) : undefined;
+    return respond({ ...await analyzeInquiry(scopedBody ? { ...input, body: scopedBody } : input, {
+      request, tone, customCards, precheck, record, modelRecord,
+      safeModelEvidence: jfk && !record ? jfkModelEvidence(safeMail ?? [], safePacking || undefined) : undefined,
+    }), attachment_results,
+      ...(jfkPacking && { training_case: JFK_CASE_ID }),
+      ...(jfk && { jfk_mail: true }),
       ...(compliance && { compliance_texts: complianceTexts }) });
   } catch (error) {
     if (error instanceof AttachmentValidationError) return respond({ error: error.message }, 400);

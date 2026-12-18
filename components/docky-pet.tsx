@@ -13,7 +13,7 @@ import { redactDockyText, type DockyRoute } from "@/lib/docky-privacy";
 import { useLocalAssets } from "@/lib/local-store";
 import {
   computeTourDockOffset, dockyOpenEvent, dockyTourEvent, fitDockOffset, readDockyContext, readSimulatorDocky,
-  simulatorDockyKey, simulatorFillEvent, type DockyTourStep, type DockyTourUpdate, type SimulatorDockyUpdate,
+  simulatorCaseEvent, simulatorDockyKey, simulatorFillEvent, type DockyTourStep, type DockyTourUpdate, type SimulatorDockyUpdate,
 } from "./docky-context";
 import styles from "./docky-pet.module.css";
 
@@ -58,6 +58,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
   const guideButton = useRef<HTMLButtonElement>(null);
   const simulatorTrigger = useRef<HTMLElement>(null);
   const [simulatorEntry, setSimulatorEntry] = useState<HTMLElement | null>(null);
+  const [jfkActive, setJfkActive] = useState(false);
   const expandButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const saved = useRef<Point>(origin);
@@ -120,6 +121,10 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
 
   useLayoutEffect(() => {
     setSimulatorEntry(inSimulator ? document.getElementById("simulator-docky-entry") : null);
+    const update = () => setJfkActive(inSimulator && !!document.querySelector("[data-jfk-training]:not([hidden])"));
+    update();
+    window.addEventListener(simulatorCaseEvent, update);
+    return () => window.removeEventListener(simulatorCaseEvent, update);
   }, [inSimulator]);
 
   useEffect(() => {
@@ -274,7 +279,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
       observer.disconnect();
       window.removeEventListener("resize", fit);
     };
-  }, [route, collapsed, touring, floating]);
+  }, [route, collapsed, touring, floating, jfkActive]);
 
   useEffect(() => {
     setTurns([]);
@@ -290,9 +295,18 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
 
   useEffect(() => {
     if (!bubble) return;
-    const timer = window.setTimeout(() => setBubble(""), 6000);
-    return () => window.clearTimeout(timer);
-  }, [bubble, bounce]);
+    const dismiss = () => setBubble("");
+    const timer = window.setTimeout(dismiss, 6000);
+    if (route === "desk") {
+      window.addEventListener("scroll", dismiss, true);
+      window.addEventListener("pointerdown", dismiss);
+    }
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("pointerdown", dismiss);
+    };
+  }, [bubble, bounce, route]);
 
   useEffect(() => {
     if (!bounce || paused || tourLocked.current) return;
@@ -435,7 +449,7 @@ export function DockyPet({ has3dModel }: { has3dModel: boolean }) {
     }
   }
 
-  if (!route) return null;
+  if (!route || (inSimulator && jfkActive)) return null;
   const compact = (route === "desk" || route === "hub") && !touring && !open;
   if (collapsed && !touring && !inSimulator) {
     return <aside className={styles.dock} ref={dock} aria-label="Docky 副驾驶" data-compact={compact || undefined} data-collapsed="true">

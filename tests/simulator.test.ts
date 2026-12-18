@@ -341,8 +341,8 @@ test("Chinese adoption inserts before the last closing and preserves each signat
   assert.equal(insertChineseSnippet(body, "   "), body);
 });
 
-test("all 26 Zhihu anchors include a customer-facing phrase in both languages", () => {
-  assert.equal(zhihuCache.length, 26);
+test("all Zhihu anchors include a customer-facing phrase in both languages", () => {
+  assert.equal(zhihuCache.length, 29);
   for (const { anchor_id, adoptable_snippet, adoptable_snippet_zh } of zhihuCache) {
     assert.match(adoptable_snippet, /[a-z]/i, anchor_id);
     assert.match(adoptable_snippet_zh, /\p{Script=Han}/u, anchor_id);
@@ -590,7 +590,7 @@ test("topic search combines aliases, questions and case-insensitive keywords", (
 
 test("knowledge assets include the M3 cards and cover all anchors and A2 review cards", () => {
   assert.equal(cards.length, 54);
-  assert.equal(zhihuAnchors.length, 26);
+  assert.equal(zhihuAnchors.length, 29);
   assert.equal(zhihuCache.length, zhihuAnchors.length);
   assert.ok(scenario.scorecard.card_ids.every((id) => cards.some((card) => card.id === id)));
 });

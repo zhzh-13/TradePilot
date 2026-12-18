@@ -78,6 +78,14 @@
 .dimensions > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 3px; border-bottom: 1px solid #a1c7bc; padding: 2px 0; }
 .dimensions dt { color: var(--muted); font-size: 12px; }
 .dimensions dd { font-weight: 650; font-size: 12px; }
+.scoreDetails .dimensions { grid-auto-rows: 1fr; gap: 6px; margin-top: 5px; }
+.scoreDetails .dimensions > div {
+  display: grid; align-content: start; gap: 2px; min-width: 0; padding: 6px 8px;
+  border: 1px solid #d7e5f2; border-radius: 6px; background: #f4f8fc;
+}
+.scoreDetails .dimensions dt { color: var(--navy); }
+.scoreDetails .dimensions dd { font-size: 14px; font-weight: 750; }
+.scoreDetails .dimensions small { line-height: 1.45; overflow-wrap: anywhere; }
 .diagnosis .profile, .diagnosis .badgeRow span { white-space: normal; font-size: 12px; }
 .reader .editor { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 8px 16px 0; overflow: auto; }
 .reader .foot { margin: 0 -16px; position: sticky; bottom: 0; background: #f6fafe; }

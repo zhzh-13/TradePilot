@@ -18,10 +18,9 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
   mode: "demo" | "live"; edited: boolean;
 }) {
   const { readiness, findings, facts } = check;
-  const policyButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
-  const origin = useRef<{ button: HTMLButtonElement; top: number; page: number } | null>(null);
+  const origin = useRef<{ button: HTMLButtonElement; page: number } | null>(null);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [showAll, setShowAll] = useState(false);
   const ranked = [...findings].sort((left, right) => Number(right.priority === "high") - Number(left.priority === "high"));
@@ -44,34 +43,25 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
   useLayoutEffect(() => {
     const panel = list.current?.parentElement;
     const saved = origin.current;
-    if (!panel || panel.hidden) {
-      origin.current = null;
-      return;
-    }
     if (viewingReferences) {
-      panel.scrollTop = 0;
-      if (panel.getBoundingClientRect().top < 0) panel.parentElement?.scrollIntoView();
+      panel?.scrollIntoView();
       back.current?.focus({ preventScroll: true });
     } else if (saved) {
-      panel.scrollTop = saved.top;
       window.scrollTo(0, saved.page);
       saved.button.focus({ preventScroll: true });
       origin.current = null;
-    } else {
-      panel.scrollTop = 0;
-      policyButton.current?.focus({ preventScroll: true });
     }
   }, [viewingReferences]);
 
   function openReferences(button: HTMLButtonElement, id: string) {
-    const panel = list.current?.parentElement;
-    origin.current = { button, top: panel?.scrollTop ?? 0, page: window.scrollY };
+    origin.current = { button, page: window.scrollY };
     setSelection(id);
   }
 
   return <>
     <div className={layout.policyBar} hidden={viewingReferences}>
-      <Button ref={policyButton} variant="secondary" size="sm" onClick={event => openReferences(event.currentTarget, allReferences)}>
+      <h2>合规预审</h2>
+      <Button variant="secondary" size="sm" onClick={event => openReferences(event.currentTarget, allReferences)}>
         <BookOpen size={15} aria-hidden="true" />政策与案例{ticketReferences.length > 0 && " · " + ticketReferences.length}
       </Button>
     </div>
@@ -147,25 +137,33 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
           {showAll ? "收起其余风险" : `展开其余 ${ranked.length - shown.length} 项风险（共 ${ranked.length} 项）`}
         </Button>}
       </Card>
-      <Card className={styles.card}>
+      {!findings.length && <p className={styles.noFindings}>
+        <strong>未识别到专项风险不代表通过。</strong>请按文件清单核实货物和申报资料。
+      </p>}
+      <Card className={`${styles.card} ${styles.documents}`} id="desk-documents">
         <div className={styles.heading}><h2>文件清单与补问</h2><Button size="sm" disabled={!onAdopt || !check.questions.length} onClick={onAdopt}>采纳缺项到双语草稿</Button></div>
         <p className="muted">核验记录限本浏览器本票。更换证据后重新核验。</p>
         {edited && <p role="status">证据已更新，请复核已编辑或采纳的草稿。</p>}
         <div className={styles.table}><table>
-          <thead><tr><th>文件及条件</th><th>当前状态与依据</th></tr></thead>
+          <thead><tr><th scope="col">文件及条件</th><th scope="col">核验原因与状态</th><th scope="col">核验依据</th></tr></thead>
           <tbody>{check.docs.map(doc => <tr key={doc.id}>
             <td><strong>{doc.name}</strong><br />{doc.category} · {doc.provider}<br />{doc.condition}</td>
             <td>
-              <label>核验原因<input aria-label={doc.name + "核验原因"} value={reasons[doc.id] ?? ""} maxLength={200}
-                onChange={event => setReasons(current => ({ ...current, [doc.id]: event.target.value }))} /></label>
-              <select aria-label={doc.name + "状态"} value={doc.status}
-                onChange={event => {
-                  const status = event.target.value as ReviewRecord["status"];
-                  onReview(doc.id, { status, reason: reasons[doc.id]?.trim() || "业务员手动更新状态", at: new Date().toISOString() });
-                }}>
-                {fileStates.map(status => <option key={status} disabled={status === "人工已核" && !reasons[doc.id]?.trim()}>{status}</option>)}
-              </select>
+              <div className={styles.review}>
+                <input aria-label={doc.name + "核验原因"} placeholder="填写核验原因" value={reasons[doc.id] ?? ""} maxLength={200}
+                  onChange={event => setReasons(current => ({ ...current, [doc.id]: event.target.value }))} />
+                <select aria-label={doc.name + "状态"} value={doc.status}
+                  onChange={event => {
+                    const status = event.target.value as ReviewRecord["status"];
+                    onReview(doc.id, { status, reason: reasons[doc.id]?.trim() || "业务员手动更新状态", at: new Date().toISOString() });
+                  }}>
+                  {fileStates.map(status => <option key={status} disabled={status === "人工已核" && !reasons[doc.id]?.trim()}>{status}</option>)}
+                </select>
+              </div>
               {doc.review && <small>{doc.review.reason} · {new Date(doc.review.at).toLocaleString("zh-CN")}</small>}
+            </td>
+            <td>
+              {!doc.source_refs.length && !doc.evidence_quote.length && <small className="muted">待补证</small>}
               {doc.source_refs.length > 0 && <small>{doc.source_refs.join("、")}</small>}
               {doc.evidence_quote.map((item, index) => <small key={index}>{item.label} · {item.quote}</small>)}
             </td>

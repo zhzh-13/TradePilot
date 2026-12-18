@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, BookOpen, ChevronDown, ChevronRight, CircleAlert, Copy, Eraser, FileSearch, Inbox, LayoutDashboard, Paperclip, ScanLine, Send, ShieldCheck, Ship } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, BookOpen, ChevronDown, ChevronRight, CircleAlert, Copy, Eraser, FileSearch, Inbox, PackageSearch, Paperclip, Route, ScanLine, Send, ShieldCheck, Ship } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Badge, Button, Card, Dialog, Tabs, Textarea } from "@/components/ui";
 import { MascotBadge } from "@/components/mascot-badge";
 import { ReviewCards } from "@/components/review-card";
@@ -22,9 +22,14 @@ import type { ZhihuAnchor } from "@/lib/seed-data";
 import type { InquiryAnalysis, InquirySample, RouteProduct, ZhihuRef } from "@/shared/schema";
 import { RouteLine, StrategyCard } from "./strategy-cards";
 import { TopicIndex } from "./topic-index";
+import { ShipmentSummary, pickupLabel, routingLabel } from "./shipment-summary";
+import { topicTitle } from "@/lib/knowledge-index";
 import { RouteMap } from "./route-map";
 import { CompliancePanel } from "./compliance-panel";
 import type { PublicCompliance } from "@/lib/compliance-kb";
+import { JFK_CASE_ID, jfkTrainingHref } from "@/lib/jfk-training";
+import { jfkExperienceByTopic, removePackingExperienceReplies } from "@/lib/jfk-experiences";
+import { matchesJfkExperienceMail, matchesJfkExperiencePacking } from "@/lib/jfk-experience-evidence";
 import { adoptPrecheck, buildPrecheck, currentInput, findingFingerprint, type Precheck, type ReviewRecord, type Stage } from "@/lib/rules/compliance-precheck";
 import { analyzeLocally } from "@/lib/rules/inquiry-check";
 import { checkRisk } from "@/lib/rules/risk-check";
@@ -102,14 +107,14 @@ const warningAnchors: Partial<Record<keyof typeof warningNames, string>> = {
   stackability_conflict: "imperial_units", packing_confirmation: "imperial_units", packing_mismatch: "imperial_units", past_schedule: "ocean-cutoff-vgm-si-cy",
 };
 const toneLabels: Record<ReplyTone, string> = { standard: "专业标准", proactive: "积极促单", strict: "严谨风控" };
-type AttachmentStatus = "selected" | AttachmentResult["status"];
+type AttachmentStatus = "selected" | "failed" | "reading" | AttachmentResult["status"];
 type AttachmentItem = {
-  id: string; file: File; result?: AttachmentResult; complianceText?: string; manualText: string; manualOnly?: boolean; restored?: boolean;
+  id: string; file: File; result?: AttachmentResult; complianceText?: string; manualText: string; manualOnly?: boolean; restored?: boolean; failed?: boolean;
 };
 const attachmentAccept = ".pdf," + imageAccept + ",.txt,.eml";
 const oversizedImageNote = "此图片超过 5 MB，当前浏览器未能压缩。请转为较小的 JPG 或 PNG 后重传，或直接手动补录。";
 const attachmentStatusLabels: Record<AttachmentStatus, string> = {
-  selected: "待解析", parsed: "已解析", partial: "部分解析", needs_manual_text: "待补读", rejected: "未通过",
+  selected: "待解析", reading: "解析中", failed: "解析失败", parsed: "已解析", partial: "部分解析", needs_manual_text: "待补读", rejected: "解析失败",
 };
 const scoreLabels = { completeness: "货况完整度", timing: "时效可行性", intent: "客户意向", compliance: "合规准备度" };
 
@@ -124,24 +129,26 @@ function DraftLanguageBadge({ source, reason }: { source?: DraftSource; reason?:
   return <Badge tone="neutral">本地规则</Badge>;
 }
 
-function Diagnosis({ result, followUp }: { result: AnalysisResult; followUp?: string }) {
+function Diagnosis({ result, followUp, detailed = false }: { result: AnalysisResult; followUp?: string; detailed?: boolean }) {
   const { ai_insights: insights, analysis } = result;
   const missing = analysis.missing_fields;
-  return <section className={layout.diagnosis} aria-label="询盘成单诊断卡">
+  return <section id={detailed ? "desk-diagnosis" : undefined} className={detailed ? layout.diagnosisDetail : layout.diagnosis}
+    aria-label={detailed ? "业务明细成单诊断" : "询盘成单诊断卡"}>
     <div className={styles.diagnosisHeading}>
-      <h2>成单诊断</h2>
-      {result.record && <Badge tone="info">复用已解析记录 · {result.record === "mail" ? "邮件" : "邮件与装箱单"} · 本地规则</Badge>}
-      {insights ? <p>{insights.score >= 80 && <MascotBadge pose="cheer" />} <strong>{insights.score}</strong> / 100 · {insights.profile_label}</p>
+      <h2 data-tour-target={detailed ? undefined : "desk-analysis"}><PackageSearch size={18} />成单诊断</h2>
+      {insights ? <p className={detailed ? layout.scoreRing : undefined} style={detailed ? { "--score": insights.score + "%" } as CSSProperties : undefined}>
+        {!detailed && insights.score >= 80 && <MascotBadge pose="cheer" />} <strong>{insights.score}</strong> / 100</p>
         : <Badge tone="info">本地规则 · 未评分</Badge>}
     </div>
-    <p>{followUp ?? insights?.strategy_tip ?? (missing.length
+    <p className={insights && !followUp ? layout.tip : undefined}>{followUp ?? insights?.strategy_tip ?? (missing.length
       ? "先向客户核实待确认项，再核对运价和舱位。"
       : "核对货况、运价有效期和舱位后再回复客户。")}</p>
     {missing.length > 0 && <div className={styles.badgeRow}>
       <strong>待确认</strong>{missing.map(field => <Badge key={field} tone="info">{field}</Badge>)}
     </div>}
-    {insights ? <details>
+    {insights ? <details className={!detailed ? styles.scoreDetails : undefined} open={detailed || undefined}>
       <summary>评分明细</summary>
+      <strong>{insights.profile_label}</strong>
       <dl className={styles.dimensions}>
         {(Object.keys(scoreLabels) as (keyof typeof scoreLabels)[]).map((key) => <div key={key}>
           <dt>{scoreLabels[key]}</dt><dd>{insights.dimensions[key]} / 25</dd>
@@ -153,6 +160,7 @@ function Diagnosis({ result, followUp }: { result: AnalysisResult; followUp?: st
       : result.mode === "demo" && result.draft_source === "local"
         ? "证据已更新，请重新解析以计算评分。"
         : "请重新解析以更新评分。"}</small>}
+    <a className="inline-action" href="#desk-review">歧义与风险 {result.risk.findings.length + analysis.warnings.length} 项 <ChevronRight size={14} /></a>
     {!!insights?.customer_questions.length && <details>
       <summary>回信待确认问题（{insights.customer_questions.length}）</summary>
       {followUp && <p>{insights.strategy_tip}</p>}
@@ -174,16 +182,14 @@ function InquiryReview({ result, onOpen }: { result: AnalysisResult; onOpen: (id
       anchor: warningAnchors[item.code] ?? item.code, level: undefined,
     })),
   ];
-  return <>
-    <Diagnosis result={result} followUp={mail[0]?.verification_action} />
-    <section className={layout.risks} data-has-items={items.length > 0} aria-label="歧义与风险">
-      <div className={styles.diagnosisHeading}>
-        <h2>歧义与风险 {items.length > 0 && <small>{items.length} 项待核对</small>}</h2>
+  return <details open id="desk-review" className={layout.risks} data-has-items={items.length > 0} aria-label="歧义与风险">
+      <summary className={styles.diagnosisHeading}>
+        <h2><CircleAlert size={18} />歧义与风险 {items.length > 0 && <small>{items.length} 项待核对</small>}<ChevronDown size={15} /></h2>
         <Badge className={layout.mailSafety} tone={risk.level === "high" ? "danger" : risk.level === "medium" ? "warning" : "info"}>
           {risk.level === "high" && <MascotBadge pose="alert" />}
           邮件安全 · {{ high: "高风险", medium: "待人工核验", low: "低风险" }[risk.level]}
         </Badge>
-      </div>
+      </summary>
       {!items.length && <p className="muted">本次未发现邮件风险或业务歧义。</p>}
       {items.map(item => <article key={item.code} data-risk={item.level}>
         <details open={item.level === "high"}>
@@ -204,8 +210,7 @@ function InquiryReview({ result, onOpen }: { result: AnalysisResult; onOpen: (id
         </details>
         <button className="inline-action" onClick={() => onOpen(item.anchor)}>查相关经验<ChevronRight size={14} /></button>
       </article>)}
-    </section>
-  </>;
+    </details>;
 }
 
 function emailText(sample?: InquirySample) {
@@ -237,8 +242,7 @@ function ShipmentDetails({ analysis }: { analysis: InquiryAnalysis }) {
   const { alternate_pols, pol, pod, requested_carriers, pickup_options, routing_options, packages, weight_reconciliation: totals } = analysis;
   if (!packages && !requested_carriers && !pickup_options && !alternate_pols && !routing_options) return null;
   const airports = alternate_pols?.map(p => p.value).join(" / ");
-  const pickup = /Nantong|南通/i.test(analysis.pickup_location?.value ?? "") ? "南通提货" : analysis.pickup_location?.value;
-  const routes = routing_options?.map(option => option.value);
+  const pickup = pickupLabel(analysis);
   return <section className={`${styles.part} space-y-1 text-[13px] [&_summary]:cursor-pointer`}>
     {analysis.transport_mode?.value === "air" && <strong>
       {analysis.incoterm?.value} {pickup && "· " + pickup + " → "}{pol?.value === "SZX" ? "深圳宝安 SZX → " : pol && pol.value + " → "}
@@ -246,9 +250,8 @@ function ShipmentDetails({ analysis }: { analysis: InquiryAnalysis }) {
       {(!pol || airports) && "（" + [!pol && "默认起飞机场待确认", airports && airports + " 为备选"].filter(Boolean).join("，") + "）"}
     </strong>}
     {analysis.warnings.filter(w => ["pickup_transfer", "destination_conflict", "importer_address"].includes(w.code)).map(w => <p key={w.code}>{w.message}</p>)}
-    <FlightBadges requested_carriers={requested_carriers} />
-    {routes && <p>{routes.includes("direct") && routes.includes("indirect") ? "直飞与中转分别询价" :
-      routes.includes("direct") ? "直飞询价" : routes.includes("indirect") ? "中转询价" : "询价"}{routes.includes("flight_schedules") && "并附班期"}</p>}
+    <FlightBadges alternate_pols={alternate_pols} requested_carriers={requested_carriers} />
+    {routing_options && <p>{routingLabel(analysis)}</p>}
     {pickup_options && <p>{pickup_options.map(p => p.label).join(" / ")}{pickup_options.some(p => p.kind === "standard") && "（常规提货不做普货鉴定）"}</p>}
     {packages && totals && <details>
       <summary>{totals.rows.pieces} 件外包装 · {totals.rows.gross_weight_kg} kg 毛重 · {totals.rows.volume_cbm} m³</summary>
@@ -268,10 +271,10 @@ function CargoDetails({ analysis, check, open }: { analysis: InquiryAnalysis; ch
   if (!items?.length) return null;
   const categories = [...new Set(items.map(item => item.category))];
   const ai = items.filter(item => item.classification_source === "ai").length;
-  return <section id="desk-cargo" className={`${styles.part} max-[820px]:scroll-mt-[60px] space-y-2 text-[13px] [&_summary]:cursor-pointer`}>
+  return <section id="desk-cargo" className={`${styles.part} space-y-2 text-[13px] [&_summary]:cursor-pointer`}>
     <div className={styles.diagnosisHeading}>
       <h3>货物明细 · {categories.length} 类 {items.length} 行</h3>
-      <small className="muted">{ai > 0 && ai + " 行 AI 分类 · "}{ai < items.length ? "本地提取 / 分类待核" : "待复核"}</small>
+      <small className="muted"><Badge tone="info">AI 提取与分类</Badge> {ai < items.length ? "本地规则 · 分类待核" : "待复核"}</small>
     </div>
     {categories.map(category => <details open key={category} className="rounded-md bg-[#f3f8fd] px-3 py-2">
       <summary><strong>{category}</strong></summary>
@@ -283,7 +286,7 @@ function CargoDetails({ analysis, check, open }: { analysis: InquiryAnalysis; ch
           <summary>{item.line_id} · {item.raw_name} · <span className="whitespace-nowrap">{item.quantity} {item.unit}</span>
             <br /><small className={findings.length ? "text-[var(--warning)]" : "muted"}>{findings.some(f => f.priority === "high") ? "重点待核" : findings.length || category === "其他待确认" ? "待确认" : "常规核对（未见专项线索）"}</small>
           </summary>
-          <p>{item.subcategory} · {item.classification_source === "ai" ? "AI 分类" : "本地提取 / 分类待核"}</p>
+          <p>{item.subcategory} · {item.classification_source === "ai" ? "AI 分类" : "本地规则 · 分类待核"}</p>
           <p>{item.evidence.source}{item.evidence.page && " · 第 " + item.evidence.page + " 页"}</p>
           <mark>{item.evidence.quote}</mark>
           {findings.map(f => <div key={findingFingerprint(check.inquiryId, f)} className="space-y-1 pt-2">
@@ -301,19 +304,23 @@ function CargoDetails({ analysis, check, open }: { analysis: InquiryAnalysis; ch
   </section>;
 }
 
-export function DeskWorkspace({ inquiries, products, anchors, complianceEntries }: {
+const jfkDemoInquiry = "local-jfk-demo";
+
+export function DeskWorkspace({ inquiries, products, anchors, complianceEntries, offline }: {
   inquiries: InquirySample[];
   products: RouteProduct[];
   anchors: ZhihuAnchor[];
   complianceEntries: PublicCompliance[];
+  offline?: { text: string; mail: AnalysisResult; packing: AnalysisResult };
 }) {
   const [sampleId, setSampleId] = useState(inquiries[0]?.id ?? "");
-  const [text, setText] = useState(emailText(inquiries[0]));
+  const [text, setText] = useState(offline?.text ?? emailText(inquiries[0]));
   const [tone, setTone] = useState<ReplyTone>("standard");
-  const [parsedResult, setResult] = useState<AnalysisResult | null>(null);
-  const [draft, setDraft] = useState<ReplyDraft | null>(null);
+  const [parsedResult, setResult] = useState<AnalysisResult | null>(offline?.mail ?? null);
+  const [draft, setDraft] = useState<ReplyDraft | null>(offline?.mail.draft ?? null);
   const [modelDraftAvailable, setModelDraftAvailable] = useState(false);
   const draftHeading = useRef<HTMLHeadingElement>(null);
+  const replyBody = useRef<HTMLDivElement>(null);
   const [copyStatus, setCopyStatus] = useState("");
   const chineseDraft = useRef<HTMLTextAreaElement>(null);
   const englishDraft = useRef<HTMLTextAreaElement>(null);
@@ -329,24 +336,27 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   const parsedInput = useRef<typeof input.current | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState("");
-  const [reference, setReference] = useState("overview");
   const [showOriginal, setShowOriginal] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [language, setLanguage] = useState<"en" | "zh">("en");
-  const [anchorId, setAnchorId] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [language, setLanguage] = useState<"en" | "zh">("zh");
+  const [inlineAnchorId, setInlineAnchorId] = useState("");
+  const [topicSelection, setTopicSelection] = useState<{ id: string; ref?: ZhihuRef } | null>(null);
+  const topicPost = useRef<HTMLDivElement>(null);
+  const topicIndex = useRef<HTMLDetailsElement>(null);
   const [restored, setRestored] = useState(false);
   const [inquiryId, setInquiryId] = useState("");
   const [approvals, setApprovals] = useState<FirstShipmentApproval[]>([]);
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [experienceEvidence, setExperienceEvidence] = useState<{ text: string; attachment?: AttachmentItem }>();
   const [preparingAttachments, setPreparingAttachments] = useState(false);
   const [draggingAttachments, setDraggingAttachments] = useState(false);
   const attachmentInput = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<RouteProduct | null>(null);
   const [orderError, setOrderError] = useState("");
   const workspace = useRef<HTMLDivElement>(null);
-  const knowledge = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (location.hash === "#topics") setReference("topics");
+    if (offline) return;
     const saved = readDeskSession();
     if (saved) {
       setSampleId(saved.sampleId);
@@ -362,27 +372,34 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       setApprovals(saved.approvals ?? []);
     }
     setRestored(true);
-  }, []);
-  const { externalRoutes, knowledgeCards, orders } = useLocalAssets();
+  }, [offline]);
+  const assets = useLocalAssets();
+  const { externalRoutes, knowledgeCards, orders } = offline ? { externalRoutes: [], knowledgeCards: [], orders: [] } : assets;
   const order = orders.find((item) => item.inquiry_id === inquiryId);
   const sample = inquiries.find((item) => item.id === sampleId);
   const untouched = !draft || (draft.en === parsedResult?.draft.en && draft.zh === parsedResult?.draft.zh);
   const activeInput = input.current;
   const evidenceChanged = !!parsedResult && (parsedInput.current?.evidenceVersion ?? 0) !== activeInput.evidenceVersion;
-  const evidenceAttachments = useMemo(() => attachments.map(item => ({
-    id: item.id, name: item.file.name, text: item.manualText.trim() || item.complianceText || "",
-  })), [attachments]);
+  const evidenceAttachments = useMemo(() => attachments.flatMap(item =>
+    item.result?.status === "parsed" && item.complianceText
+      ? [{ id: item.id, name: item.file.name, text: item.complianceText }] : []), [attachments]);
+  const needsReading = attachments.some(item => item.result?.status !== "parsed" || item.failed);
+  const trainingEligible = parsedResult?.training_case === JFK_CASE_ID && attachments.length === 1
+    && !needsReading && !evidenceChanged && !analyzing && !preparingAttachments;
   const needsCheck = !!parsedResult || precheckStarted;
   const precheck = useMemo(() => needsCheck ? buildPrecheck({
     ...activeInput, text, stage, reviews,
     attachments: evidenceAttachments,
   }) : null, [needsCheck, activeInput, text, stage, reviews, evidenceAttachments]);
   const result = useMemo(() => {
-    if (!parsedResult || !evidenceChanged || !precheck) return parsedResult;
+    if (!parsedResult || !evidenceChanged || !precheck) {
+      return parsedResult?.training_case && (needsReading || attachments.length !== 1)
+        ? { ...parsedResult, training_case: undefined } : parsedResult;
+    }
     const previous = parsedResult.analysis;
     const updated = {
-      ...parsedResult, record: undefined, ai_insights: null, compliance_texts: evidenceAttachments.map(item => item.text),
-      attachment_results: attachments.map(item => item.result).filter(item => !!item),
+      ...parsedResult, record: undefined, model_record: undefined, training_case: undefined, ai_insights: null, compliance_texts: evidenceAttachments.map(item => item.text),
+      attachment_results: attachments.flatMap(item => item.result?.status === "parsed" && item.complianceText ? [item.result] : []),
     };
     if (parsedResult.record || previous.cargo_items?.length || precheck.cargo_items.length || attachments.some(item => item.restored)) {
       const body = precheck.sources.map((item, i) => i ? "--- Attachment: " + item.label + " ---\n" + item.text : item.text).join("\n");
@@ -395,24 +412,14 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       ...previous, ...review, commodity: review.commodity ?? (previous.commodity && text.includes(previous.commodity.evidence_text) ? previous.commodity : null),
       warnings: [...review.warnings, ...otherWarnings],
     } };
-  }, [parsedResult, evidenceChanged, precheck, text, attachments, evidenceAttachments]);
+  }, [parsedResult, evidenceChanged, precheck, text, attachments, evidenceAttachments, needsReading]);
   useEffect(() => {
     if (restored) writeDeskSession({ sampleId, text, result, draft, inquiryId, approvals, tone });
   }, [restored, sampleId, text, result, draft, inquiryId, approvals, tone]);
   const analysis = result?.analysis;
-  const panels = [
-    ...(analysis ? [
-      { value: "overview", label: "询盘概览", short: "概览", icon: LayoutDashboard },
-      { value: "fields", label: "字段与证据", short: "字段", icon: FileSearch },
-    ] : []),
-    { value: "compliance", label: "合规预审", short: "合规", icon: ShieldCheck },
-    { value: "routes", label: "航线资源", short: "航线", icon: Ship },
-    { value: "topics", label: "前辈怎么说", short: "经验", icon: BookOpen },
-  ];
-  const panel = panels.some(item => item.value === reference) ? reference : "routes";
-  function panelProps(name: string) {
-    return { role: "tabpanel", id: "desk-panel-" + name, "aria-labelledby": "desk-tab-" + name, hidden: panel !== name };
-  }
+  const recordTitle = result?.model_record
+    ? "复用已核验模型记录 · " + result.model_record.model + " · " + result.model_record.receivedAt
+    : "复用已解析记录，已重新执行本地规则与合规预审";
   const routeNeedsConfirmation = analysis?.warnings.some(({ code }) => code === "transport_conflict" || code === "destination_conflict" || code === "origin_options");
   const missingContainer = analysis?.missing_fields.includes("箱型与箱量");
   const ready = analysis && !analysis.missing_fields.includes("明确的货好日") ? analysis.cargo_ready_date?.value : undefined;
@@ -421,14 +428,52 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     优势直配模式: "own_advantage", 外部合作资源命中模式: "external_partner",
     外部供应商整合模式: "external_sourcing", 成本价维护评估与特批模式: "cost_approval",
   })[mode]);
+  const air = analysis?.transport_mode?.value === "air";
+  const verifiedJfk = !!(parsedResult?.jfk_mail || parsedResult?.record || parsedResult?.training_case);
+  const jfkMailOnly = verifiedJfk && !evidenceAttachments.length && !analysis?.cargo_items?.length;
+  const currentPacking = attachments.length === 1 && !needsReading && !evidenceChanged ? attachments[0] : undefined;
+  useEffect(() => {
+    if (offline || !analysis) return;
+    let active = true;
+    async function verify() {
+      if (!await matchesJfkExperienceMail(text)) return;
+      const attachment = currentPacking && await matchesJfkExperiencePacking(currentPacking) ? currentPacking : undefined;
+      if (active) setExperienceEvidence({ text, attachment });
+    }
+    void verify().catch(() => {});
+    return () => { active = false; };
+  }, [offline, analysis, text, currentPacking]);
+  const matchingExperienceMail = experienceEvidence?.text === text;
+  const packingExperience = offline ? trainingEligible : matchingExperienceMail && !!currentPacking
+    && experienceEvidence?.attachment === currentPacking;
+  const mailExperience = offline ? jfkMailOnly : matchingExperienceMail && !evidenceAttachments.length && !analysis?.cargo_items?.length;
+  const availableAnchors = packingExperience ? anchors : anchors.filter(({ id }) => id !== "jfk_motor" && id !== "jfk_remote");
+  const ticketTopics = air ? [
+    ["air_chargeable_weight", "计费重"], ["first_reply", "第一封回信"],
+    ...(packingExperience ? [["jfk_motor", "A5 直流电机"], ["jfk_remote", "A6 无线遥控器"]] : []),
+  ] : [];
   const suggested = [...new Set([
+    ...ticketTopics.map(([id]) => id),
     ...(analysis?.warnings.map(({ code }) => warningAnchors[code] ?? code) ?? []),
     ...(result?.risk.findings.map(({ code }) => code) ?? []),
     ...(analysis?.missing_fields.flatMap((field) => anchors.find(({ aliases }) => aliases.includes(field))?.id ?? []) ?? []),
     ...(analysis?.incoterm ? ["incoterm"] : []),
     ...strategyAnchors,
-  ])].flatMap((id) => anchors.find((anchor) => anchor.id === id) ?? []);
-  const activeAnchor = anchors.find(({ id }) => id === anchorId);
+  ])].flatMap((id) => availableAnchors.find((anchor) => anchor.id === id) ?? []);
+  const activeAnchor = availableAnchors.find(({ id }) => id === topicSelection?.id);
+  const inlineAnchor = availableAnchors.find(({ id }) => id === inlineAnchorId);
+  const compactQuestions = [...new Set([
+    ...suggested.filter(anchor => ["air_chargeable_weight", "incoterm", ...strategyAnchors].includes(anchor.id)),
+    ...suggested,
+  ])].slice(0, 3);
+  const detailTopics = ticketTopics.length
+    ? [...ticketTopics.slice(2), ...ticketTopics.slice(0, 2)]
+    : suggested.slice(0, 4).map(anchor => [anchor.id, anchor.aliases[0]]);
+  useEffect(() => {
+    if (!topicSelection || !topicPost.current) return;
+    topicPost.current.scrollIntoView({ block: "start" });
+    topicPost.current.focus({ preventScroll: true });
+  }, [topicSelection]);
   const confirmedAir = !routeNeedsConfirmation && analysis?.transport_mode?.value === "air";
   const oceanBackup = confirmedAir && /\bocean option\b/i.test(text)
     ? evaluateRouteStrategy({ transport_mode: "ocean", pol: "CNYTN", pod: "USLAX", cargo_ready_date: ready }).flatMap(routeOptions)
@@ -436,7 +481,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   const alternateAir = confirmedAir && /\bHKG as an alternative\b/i.test(text)
     ? deskStrategies({ ...analysis, pol: { value: "HKG", evidence_text: "HKG" } }, text, externalRoutes).flatMap(routeOptions) : [];
 
-  function reviseInput(newInquiry = false, clearReviews = true) {
+  function reviseInput(newInquiry = false, clearReviews = true, pendingOnly = false) {
     input.current = {
       inquiryId: newInquiry || !input.current.inquiryId ? crypto.randomUUID() : input.current.inquiryId,
       inputVersion: input.current.inputVersion + 1,
@@ -451,9 +496,9 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       setReviews({});
       draftVersion.current++;
       setCopyStatus("");
-      if (parsedResult?.record && untouched) setDraft(null);
+      if (untouched) setDraft(null);
     }
-    if (draft && !newInquiry) setReviewDraft(true);
+    if (draft && !newInquiry && !pendingOnly) setReviewDraft(true);
   }
 
   function changeText(next: string, id = "", clearAttachments = false) {
@@ -469,28 +514,56 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       setResult(null);
       setInquiryId("");
       if (newInquiry || untouched) setDraft(null);
+    } else if (text !== next) {
+      if (verifiedJfk) setResult(current => current && { ...current, jfk_mail: undefined, record: undefined, model_record: undefined, training_case: undefined });
+      if (verifiedJfk || packingExperience) setDraft(current => current && removePackingExperienceReplies(current));
     }
     setApprovals([]);
     if (clearAttachments) setAttachments([]);
     setCopyStatus("");
     setError("");
-    setAnchorId("");
+    setTopicSelection(null);
+    setInlineAnchorId("");
+    setEditing(false);
+    setLanguage("zh");
     setExpanded(false);
-    setReference("overview");
+  }
+
+  async function selectSample(id: string) {
+    if (id !== jfkDemoInquiry) {
+      changeText(emailText(inquiries.find(item => item.id === id)), id, true);
+      return;
+    }
+    changeText("", id, true);
+    const started = input.current;
+    try {
+      const response = await fetch("/api/desk/jfk-demo", { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      const mail = await response.text();
+      if (currentInput(started, input.current)) {
+        setTone("standard");
+        changeText(mail, id, true);
+      }
+    } catch {
+      if (currentInput(started, input.current)) {
+        changeText("", "", true);
+        setError("本机 JFK 路演询盘未配置或原件校验失败。可手动粘贴原邮件。");
+      }
+    }
   }
 
   async function addAttachments(files: File[]) {
     if (preparingAttachments || !files.length) return;
     if (attachments.length + files.length > 3) { setError("单次最多选择 3 个附件。"); return; }
     const started = input.current;
+    draftVersion.current++;
     setPreparingAttachments(true);
     setError("");
     try {
       const prepared: AttachmentItem[] = [];
       for (const file of files) {
         const preparedImage = await prepareAttachmentImage(file);
-        const complianceText = /\.(txt|eml)$/i.test(file.name) && file.size <= 2 * 1024 * 1024 ? (await file.text()).slice(0, 12000) : undefined;
-        prepared.push({ ...preparedImage, complianceText, id: crypto.randomUUID(), manualText: "" });
+        prepared.push({ ...preparedImage, id: crypto.randomUUID(), manualText: "" });
       }
       const next = [...attachments, ...prepared];
       if (next.reduce((sum, { file, manualOnly }) => sum + (manualOnly ? 0 : file.size), 0) > 10 * 1024 * 1024) {
@@ -498,27 +571,54 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
         return;
       }
       if (!currentInput(started, input.current)) return;
-      reviseInput();
+      reviseInput(false, false, true);
       setAttachments(next);
+    } catch {
+      if (currentInput(started, input.current)) setError("附件准备失败，请重试。");
     } finally {
       setPreparingAttachments(false);
     }
   }
 
   function updateAttachment(id: string, patch: Partial<AttachmentItem>) {
-    reviseInput();
-    setAttachments((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
+    const verified = attachments.some(item => item.id === id && item.result?.status === "parsed");
+    reviseInput(false, verified, !verified);
+    if (packingExperience && currentPacking?.id === id) {
+      setInlineAnchorId("");
+      setTopicSelection(null);
+      setDraft(current => current && removePackingExperienceReplies(current));
+    }
+    setError("");
+    setAttachments(current => current.map(item => item.id === id
+      ? { ...item, ...patch, failed: false, result: undefined, complianceText: undefined } : item));
+  }
+
+  async function addDemoPacking() {
+    const started = input.current;
+    try {
+      const { packingText } = await import("./demo-packing");
+      if (currentInput(started, input.current)) {
+        await addAttachments([new File([packingText], "TP-JFK-01_演示装箱单.txt", { type: "text/plain" })]);
+      }
+    } catch {
+      if (currentInput(started, input.current)) setError("演示箱单加载失败，可上传原始 PDF。");
+    }
   }
 
   async function analyze(event?: React.FormEvent<HTMLFormElement>, useModel = false) {
     event?.preventDefault();
-    if (pending.current || preparingAttachments || (!text.trim() && !attachments.length)) return;
+    if (offline || pending.current || preparingAttachments || (!text.trim() && !attachments.length)) return;
     if (!input.current.inquiryId) input.current = { ...input.current, inquiryId: crypto.randomUUID() };
     const started = input.current;
     const controller = new AbortController();
     pending.current = controller;
     const version = ++draftVersion.current;
     const active = () => !controller.signal.aborted && currentInput(started, input.current);
+    const failed = (message: string) => {
+      if (!active()) return;
+      setError(message);
+      if (attachments.length && !useModel) setAttachments(current => current.map(item => ({ ...item, failed: true })));
+    };
     setAnalyzing(true);
     setError("");
     try {
@@ -548,7 +648,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       if (!active()) return;
       if (!response.ok) {
         const problem = hasAttachments ? await response.json().catch(() => null) : null;
-        if (active()) setError(problem?.error || "解析未完成，请重试。");
+        failed(problem?.error || "解析未完成，请重试。");
         return;
       }
       const data: AnalysisResult = await response.json();
@@ -558,32 +658,57 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
         setError(data.draft_fallback_reason ?? "未配置 AI 服务。请检查 API 设置。");
         return;
       }
+      if (hasAttachments && data.attachment_results?.length !== attachments.length) {
+        failed("未收到完整的附件结果，请重试。");
+        return;
+      }
       if (data.attachment_results) {
+        // A session-restored document has only extracted text. Carry forward the verified identity only for the same evidence.
+        if (!evidenceChanged && parsedResult?.training_case === JFK_CASE_ID && attachments.length === 1
+          && attachments[0].restored && !attachments[0].manualText && data.attachment_results[0]?.status === "parsed"
+          && attachments[0].complianceText && attachments[0].complianceText === data.compliance_texts?.[0]) {
+          data.training_case = JFK_CASE_ID;
+        }
         data.attachment_results = data.attachment_results.map((result, index) =>
           attachments[index]?.restored ? { ...result, name: attachments[index].file.name } : result);
         setAttachments(attachments.map((item, index) => ({
-          ...item, result: data.attachment_results?.[index], complianceText: data.compliance_texts?.[index] ?? item.complianceText,
+          ...item, failed: false, result: data.attachment_results?.[index], complianceText: data.compliance_texts?.[index],
         })));
+        if (!data.attachment_results.some(item => item.status === "parsed") && (parsedResult || !text.trim())) {
+          setError(parsedResult ? "附件未核，保留原有解析结果与草稿。" : "请补录附件内容或重试。");
+          return;
+        }
+        if (evidenceChanged || needsReading) setReviews({});
       }
       setInquiryId((current) => current || started.inquiryId);
       parsedInput.current = started;
-      setAnchorId("");
+      setTopicSelection(null);
+      setInlineAnchorId("");
       setResult(data);
       setSelection(null);
-      setReference("overview");
       setShowOriginal(false);
+      setEditing(false);
       setExpanded(false);
       setPrecheckStarted(true);
       const canReplaceDraft = draftVersion.current === version && untouched;
-      setModelDraftAvailable(useModel && !canReplaceDraft);
+      setModelDraftAvailable(!canReplaceDraft && (useModel || needsReading || evidenceChanged));
+      if (!canReplaceDraft && needsReading) setReviewDraft(true);
       if (canReplaceDraft) {
         setDraft(data.draft);
         setReviewDraft(false);
       }
       setCopyStatus("");
-      if (workspace.current && workspace.current.getBoundingClientRect().top < 0) workspace.current.scrollIntoView({ block: "start" });
+      requestAnimationFrame(() => {
+        const board = workspace.current;
+        if (inquiryEditor.current) inquiryEditor.current.scrollTop = 0;
+        const inbox = board?.firstElementChild?.getBoundingClientRect();
+        if (board && (board.getBoundingClientRect().top < 0 || (inbox?.bottom ?? 0) > innerHeight ||
+          (draftHeading.current?.parentElement?.getBoundingClientRect().bottom ?? 0) > innerHeight)) {
+          board.scrollIntoView({ block: "start" });
+        }
+      });
     } catch {
-      if (active()) setError("解析未完成，请重试。");
+      failed("解析未完成，请重试。");
     } finally {
       if (pending.current === controller) {
         pending.current = null;
@@ -592,14 +717,20 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     }
   }
 
-  async function mergeZhihu(ref: ZhihuRef, signal: AbortSignal) {
-    if (!analysis || !draft || !activeAnchor) throw new Error("请先解析询盘并保留双语草稿。");
+  async function mergeZhihu(ref: ZhihuRef, signal: AbortSignal, application?: string) {
+    const anchor = availableAnchors.find(item => item.id === ref.anchor);
+    if (!analysis || !draft || !anchor) throw new Error("请先解析询盘并保留双语草稿。");
     if (Math.max(draft.en.trim().length, draft.zh.trim().length) > 6000) throw new Error("请将每份草稿缩短至 6,000 字符后重试。");
+    const checkDraft = (text: string) => customerCopyIssue(text, strategies, externalRoutes, inquiryId, ready, approvals);
+    const issue = checkDraft(draft.en) || checkDraft(draft.zh);
+    if (issue) throw new Error(issue + " 原草稿已保留。");
     const version = draftVersion.current;
+    const started = input.current;
     const inquirySummary = JSON.stringify({
       ...Object.fromEntries((Object.keys(fieldNames) as (keyof typeof fieldNames)[]).flatMap((key) => {
         const field = analysis[key];
-        return field && key !== "customer" ? [[fieldNames[key], field.value]] : [];
+        return field && key !== "customer" && key !== "pickup_location" && key !== "destination_location"
+          ? [[fieldNames[key], field.value]] : [];
       })),
       待确认: analysis.missing_fields,
       回信待确认问题: result?.ai_insights?.customer_questions,
@@ -607,8 +738,9 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     const response = await fetch("/api/ai/assist", {
       method: "POST", signal, headers: { "Content-Type": "application/json", ...getUserAiHeaders() },
       body: JSON.stringify({
-        action: "zhihu_merge", inquirySummary, anchorTitle: activeAnchor.aliases[0],
-        zhihuSummary: ref.summary.slice(0, 3000), currentDraftEn: draft.en, currentDraftZh: draft.zh,
+        action: "zhihu_merge", inquirySummary, anchorTitle: anchor.aliases[0],
+        zhihuSummary: (application ? ref.summary + "\n本票应用：" + application : ref.summary).slice(0, 3000),
+        currentDraftEn: draft.en, currentDraftZh: draft.zh,
       }),
     });
     const data = await response.json();
@@ -618,11 +750,17 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
       }
       throw new Error(data.error ?? "AI 融稿失败，原草稿已保留。");
     }
-    if (signal.aborted || version !== draftVersion.current) throw new Error("草稿已更新，请重新融稿。");
+    if (signal.aborted || version !== draftVersion.current || !currentInput(started, input.current)) {
+      throw new Error("询盘或草稿已更新，请重新融稿。");
+    }
+    if (typeof data.mergedEn !== "string" || !data.mergedEn.trim() || typeof data.mergedZh !== "string"
+        || !data.mergedZh.trim() || typeof data.tip !== "string" || checkDraft(data.mergedEn) || checkDraft(data.mergedZh)) {
+      throw new Error("AI 融稿未通过内容校验，原草稿已保留。");
+    }
     draftVersion.current++;
     setDraft({ en: data.mergedEn, zh: data.mergedZh });
     setCopyStatus("");
-    return data.tip as string;
+    return data.tip;
   }
 
   async function copyReply(lang: "en" | "zh") {
@@ -647,7 +785,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   function guardManualCopy(event: React.ClipboardEvent<HTMLTextAreaElement>) {
     const { selectionStart, selectionEnd, value } = event.currentTarget;
     if (selectionStart === selectionEnd) return;
-    const check = (text: string) => customerCopyIssue(text, strategies, externalRoutes, inquiryId, ready, approvals);
+    const check = (part: string) => customerCopyIssue(part, strategies, externalRoutes, inquiryId, ready, approvals);
     const selection = value.slice(selectionStart, selectionEnd);
     const issue = check(value) || (selection !== value ? check(selection) : "");
     if (issue) { event.preventDefault(); setCopyStatus(issue); }
@@ -663,6 +801,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   }
 
   function viewDraft() {
+    setEditing(true);
     setExpanded(true);
     requestAnimationFrame(() => {
       draftHeading.current?.focus({ preventScroll: true });
@@ -685,41 +824,136 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     }
   }
 
-  function showPanel(name: string) {
-    setReference(name);
-    const section = knowledge.current;
-    if (section && section.getBoundingClientRect().top < 0) section.scrollIntoView({ block: "start" });
+  function openKnowledge(id: string, ref?: ZhihuRef) {
+    const anchor = availableAnchors.find(item => item.id === id);
+    if (anchor) setTopicSelection({ id: anchor.id, ref });
   }
 
-  function openKnowledge(id: string) {
-    showPanel("topics");
-    setAnchorId(id);
+  function openCheck(key: string | null = null, documents = false) {
+    setSelection(key);
+    requestAnimationFrame(() => document.getElementById(documents ? "desk-documents" : "desk-compliance")?.scrollIntoView());
   }
+
+  function selectOfflineStage(stage: "mail" | "packing") {
+    if (!offline || parsedResult?.record === stage) return;
+    const next = offline[stage];
+    setResult(next);
+    setAttachments(restoreDeskAttachments(next.compliance_texts, next.attachment_results));
+    if (untouched) setDraft(next.draft);
+    else if (stage === "mail") setDraft(current => current && removePackingExperienceReplies(current));
+    setReviewDraft(!untouched);
+    setModelDraftAvailable(!untouched);
+    setInlineAnchorId("");
+    setTopicSelection(null);
+    setReviews({});
+    setSelection(null);
+    setCopyStatus("");
+  }
+
+  function experience(anchor: ZhihuAnchor, inReply = false) {
+    const article = (mailExperience || packingExperience) ? jfkExperienceByTopic[anchor.id] : undefined;
+    const selectedReference = !article && !inReply ? topicSelection?.ref : undefined;
+    return <div className={inReply ? layout.inlineExperience : layout.detailExperience}
+      ref={inReply ? undefined : topicPost} tabIndex={inReply ? undefined : -1}
+      aria-label={inReply ? undefined : article?.title ?? topicTitle(anchor)}>
+      <ZhihuResults key={inquiryId + anchor.id + (article ? "-jfk" : "") + (selectedReference ? selectedReference.url + selectedReference.author : "")}
+        anchor={anchor} analysis={analysis} offline={!!offline} article={article} selectedReference={selectedReference}
+        onViewInTopics={inReply ? ref => openKnowledge(anchor.id, !offline && article ? undefined : ref) : undefined}
+        onBack={inReply ? undefined : () => {
+          setTopicSelection(null);
+          if (topicIndex.current) topicIndex.current.open = true;
+          requestAnimationFrame(() => {
+            topicIndex.current?.scrollIntoView({ block: "start" });
+            topicIndex.current?.querySelector("summary")?.focus({ preventScroll: true });
+          });
+        }}
+        canAdopt={!!draft && !analyzing && !needsReading && !evidenceChanged}
+        canMerge={!!draft?.en.trim() && !!draft.zh.trim() && !analyzing && !preparingAttachments && !needsReading && !evidenceChanged}
+        draft={draft} onMerge={offline ? undefined : (ref, signal) => mergeZhihu(ref, signal, article?.application)}
+        onAdopt={(en, zh) => {
+          adoptStrategy(en, resolveZhihuSnippetZh(anchor, zh));
+          setCopyStatus("已加入当前双语草稿");
+          return "已加入当前双语草稿";
+        }} />
+    </div>;
+  }
+
+  const routes = (
+    <div className={layout.routes} id="desk-routes">
+      <div className={layout.routeHeading}>
+        <h2 data-tour-target={!analysis ? "desk-routes" : undefined}><Ship size={18} />{analysis ? "航线资源" : "示例航线"}</h2>
+        <Link href="/hub" className="inline-action">查看资源库 <ArrowRight size={13} /></Link>
+      </div>
+      <RouteMap origin={analysis ? analysis.pol?.value : products[0]?.pol}
+        destinations={analysis ? analysis.pod?.value : products.slice(0, 2).map(product => product.pod)} pending={routeNeedsConfirmation} />
+      {!analysis && <ul className={layout.samples}>{products.slice(0, 2).map((product, i) => <RouteLine key={product.id} product={product} main={!i} />)}</ul>}
+      {analysis && !routeNeedsConfirmation && !missingContainer && !strategies.length && <p className="section-body muted">确认运输方式和起讫地后可查询航线。</p>}
+      {routeNeedsConfirmation && <p className="section-body muted">请先核对运输方式、起运地和目的地。</p>}
+      {missingContainer && <p className="section-body muted">请先确认箱型与箱量。</p>}
+      {order && <div className="section-body"><Link href={`/timeline?order=${order.id}`} className="inline-action">查看已成交订单 {order.id} <ArrowRight size={14} /></Link></div>}
+      {strategies.map((strategy) => {
+        const product = strategy.mode === "成本价维护评估与特批模式" ? strategy.evaluated_product : undefined;
+        const approval = product && approvals.find((item) => matchingApproval(item, inquiryId, product, ready));
+        return <StrategyCard key={`${inquiryId}-${strategy.mode}-${strategy.pod}-${product?.id ?? ""}`} {...{ strategy, inquiryId, ready, approval }}
+          onDraft={adoptStrategy} onViewDraft={viewDraft} onSelect={!offline && !order ? (route) => { setOrderError(""); setSelected(route); } : undefined}
+          onApproval={(record) => setApprovals((current) => [...current.filter((item) => item.product_id !== record.product_id), record])} />;
+      })}
+      {alternateAir.length > 0 && <section className={styles.lane}><h3 className={styles.laneTitle}>HKG 备选</h3><ul className={styles.routeList}>{alternateAir.map((product) => <RouteLine key={product.id} product={product} />)}</ul></section>}
+      {oceanBackup.length > 0 && <section className={styles.lane}><h3 className={styles.laneTitle}>海运备选 · 待核箱型</h3><ul className={styles.routeList}>{oceanBackup.map((product) => <RouteLine key={product.id} product={product} />)}</ul></section>}
+    </div>
+  );
+
+  const routeSummary = routeNeedsConfirmation ? "请先核对起讫地和运输方式" : missingContainer ? "请先确认箱型与箱量"
+    : strategies.length > 1 ? `${new Set(strategies.map(s => s.pod)).size} 个目的地 · ${new Set(strategies.map(s => s.mode)).size} 种策略`
+    : strategies[0]?.mode === "外部供应商整合模式" ? "暂无本地报价 · 脱敏外采" : strategies[0]?.mode ?? "起讫地与运输方式待确认";
 
   return (
-    <div className={`${styles.grid} ${layout.board}`} ref={workspace}>
+    <div className={`${styles.grid} ${layout.board}`} id="desk-top" data-parsed={!!analysis}>
+      <div className={layout.summaryGrid} ref={workspace}>
       <Card className={layout.inbox} data-folded={!!result && !showOriginal}>
         <div className="panel-heading" data-tour-target="desk-inquiry">
           <h2><Inbox size={17} />询盘原文</h2>
           {result && <Button className={layout.fold} size="sm" variant="ghost" aria-expanded={showOriginal}
             onClick={() => setShowOriginal(!showOriginal)}>{showOriginal ? "收起原文" : "查看原文"}<ChevronDown size={15} /></Button>}
-          <label className={styles.samplePicker}>
+          {!offline && <label className={styles.samplePicker}>
             <span>测试询盘</span>
             <select aria-label="测试询盘" value={sampleId} disabled={preparingAttachments}
-              onChange={(event) => { const id = event.target.value; changeText(emailText(inquiries.find((item) => item.id === id)), id, true); }}>
+              onChange={(event) => void selectSample(event.target.value)}>
               <option value="">手动输入</option>
+              <option value={jfkDemoInquiry}>JFK 路演询盘（本机原件）</option>
               {inquiries.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
             </select>
-          </label>
+          </label>}
         </div>
-        <form className={styles.editor} onSubmit={analyze}>
-          <div className={styles.inquiryActions}>
-            <Badge tone={sample ? "accent" : "info"} title={sample?.source_note}>{sample?.source_label ?? "实时输入"}</Badge>
-            <Button variant="ghost" size="sm" disabled={(!text && !attachments.length) || analyzing || preparingAttachments}
-              onClick={() => { changeText("", "", true); inquiryEditor.current?.focus(); }}><Eraser size={14} />清空粘贴我的询盘</Button>
+        {offline ? <div className={layout.offlineInput}>
+          <Badge tone="info">脱敏预置记录 · 本地规则</Badge>
+          <Textarea id="inquiry-text" aria-label="只读询盘原文" lang="en" value={text} readOnly />
+          {parsedResult?.record === "packing" && <details><summary>查看预置箱单</summary>
+            <pre>{parsedResult.compliance_texts?.[0]}</pre>
+          </details>}
+          <div className={layout.stageButtons}>
+            <Button size="sm" variant={parsedResult?.record === "mail" ? "primary" : "secondary"} aria-pressed={parsedResult?.record === "mail"} onClick={() => selectOfflineStage("mail")}>1. 仅邮件</Button>
+            <Button size="sm" variant={parsedResult?.record === "packing" ? "primary" : "secondary"} aria-pressed={parsedResult?.record === "packing"} onClick={() => selectOfflineStage("packing")}>2. 补箱单</Button>
           </div>
-          <Textarea id="inquiry-text" aria-label="英文邮件" ref={inquiryEditor} lang="en" rows={18} maxLength={20_000} value={text}
+        </div> : <form className={styles.editor} onSubmit={analyze}>
+          <div className={styles.inquiryActions}>
+            {result ? <Badge tone="info" title={result.record ? recordTitle : undefined}>
+              {result.model_record ? "大模型解析" : result.record ? "复用已解析记录 · 本地规则" : result.mode === "live" ? "实时 AI" : "本地规则"}
+            </Badge>
+              : <Badge tone={sample ? "accent" : "info"} title={sample?.source_note}>{sample?.source_label ?? "实时输入"}</Badge>}
+            <Button variant="ghost" size="sm" disabled={(!text && !attachments.length) || analyzing || preparingAttachments}
+              onClick={() => { changeText("", "", true); inquiryEditor.current?.focus(); }}><Eraser size={14} />清空重填</Button>
+          </div>
+          <Textarea id="inquiry-text" aria-label="英文邮件" ref={inquiryEditor} lang="en" rows={6} maxLength={20_000} value={text}
             placeholder="Paste an inquiry email…" onChange={(event) => changeText(event.target.value)}
+            onPaste={event => {
+              const { value, selectionStart, selectionEnd, maxLength } = event.currentTarget;
+              if (!value || selectionStart !== 0 || selectionEnd !== value.length || !(parsedResult || draft || analyzing)) return;
+              const next = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n").slice(0, maxLength);
+              if (!next.trim() || next.trim() === value.trim()) return;
+              event.preventDefault();
+              changeText(next, "", true);
+            }}
             spellCheck={false} />
           <div className={`${styles.attachments} ${draggingAttachments ? styles.attachmentsDragging : ""}`}
             onDragOver={(event) => { event.preventDefault(); setDraggingAttachments(true); }}
@@ -730,20 +964,32 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
             <div className={layout.drop}>
               <Button type="button" variant="secondary" size="sm" disabled={preparingAttachments || attachments.length >= 3}
                 onClick={() => attachmentInput.current?.click()}><Paperclip size={14} aria-hidden="true" />添加附件</Button>
-              <details><summary>拖入附件 · 最多 3 个，共 10 MB</summary><small className="muted">支持拖入微信或手机相册保存的常见图片、PDF（文字型离线直读，扫描件配置视觉模型后可自动识图，未配置时显示「待补读」可手工补录）、TXT 和 EML。文本每份 2 MB，其他附件上传前每份限 5 MB，大图会尝试压缩。</small></details>
+              <details><summary>拖入附件 · 最多 3 个 / 10 MB</summary><small className="muted">支持拖入微信或手机相册保存的常见图片、PDF（文字型离线直读，扫描件配置视觉模型后可自动识图，未配置时显示「待补读」可手工补录）、TXT 和 EML。文本每份 2 MB，其他附件上传前每份限 5 MB，大图会尝试压缩。</small></details>
             </div>
+            {result?.record === "mail" && !attachments.length && <Button variant="secondary" size="sm"
+              disabled={preparingAttachments || analyzing} onClick={addDemoPacking}>补入演示箱单</Button>}
             {preparingAttachments && <p role="status" className="muted">正在准备图片附件…</p>}
-            {attachments.map(({ id, file, result: attachment, manualText, manualOnly, restored: fromSession }) => {
-              const status = attachment?.status ?? (manualOnly ? "needs_manual_text" : "selected");
+            {attachments.map(({ id, file, result: attachment, manualText, manualOnly, failed, restored: fromSession }) => {
+              const status: AttachmentStatus = analyzing ? "reading" : failed ? "failed" : attachment?.status ?? (manualOnly ? "needs_manual_text" : "selected");
               return <article className={styles.attachmentItem} key={id}>
               <div className={styles.attachmentLine}>
                 <strong title={file.name}>{file.name}</strong>
                 {status === "needs_manual_text" && <MascotBadge pose="alert" />}
-                <Badge tone={status === "parsed" ? "accent" : status === "rejected" ? "danger" : "warning"}>{attachmentStatusLabels[status]}</Badge>
+                <Badge tone={status === "parsed" ? "accent" : status === "rejected" || status === "failed" ? "danger" : "warning"}>{attachmentStatusLabels[status]}</Badge>
                 {fromSession && <Badge tone="info">已恢复文本</Badge>}
                 {(manualText.trim() || attachment?.source === "manual") && <Badge tone="neutral">人工粘贴</Badge>}
                 <Button type="button" variant="ghost" size="sm" disabled={preparingAttachments} aria-label={`移除附件 ${file.name}`}
-                  onClick={() => { reviseInput(); setAttachments((current) => current.filter((item) => item.id !== id)); }}>移除</Button>
+                  onClick={() => {
+                    const verified = attachment?.status === "parsed";
+                    reviseInput(false, verified, !verified);
+                    if (verified && (parsedResult?.training_case === JFK_CASE_ID || packingExperience)) {
+                      setInlineAnchorId("");
+                      setTopicSelection(null);
+                      setDraft(current => current && removePackingExperienceReplies(current));
+                    }
+                    setError("");
+                    setAttachments(current => current.filter(item => item.id !== id));
+                  }}>移除</Button>
               </div>
               <details>
                 <summary>查看提取摘要</summary>
@@ -760,6 +1006,9 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
               </article>;
             })}
           </div>
+          {needsReading && result && !analyzing && <p className={layout.unverified} role="status">
+            {evidenceAttachments.length ? "仅按已核资料，其他附件未核" : "仍按邮件，附件未核"}
+          </p>}
           {error && <p className="error-text" role="alert">{error}</p>}
           <div className={layout.submit}>
             <label htmlFor="reply-tone">回复语气</label>
@@ -771,52 +1020,123 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
               {analyzing ? "解析中…" : result || (attachments.length > 0 && precheckStarted) ? "重新解析" : "解析询盘"}
             </Button>
           </div>
-          {result?.record && <Button type="button" variant="secondary" size="sm" disabled={analyzing || preparingAttachments}
+          {(result?.record || trainingEligible) && !needsReading && <Button type="button" variant="secondary" size="sm" disabled={analyzing || preparingAttachments}
             onClick={() => void analyze(undefined, true)}>用当前模型和知识卡重新解析</Button>}
-        </form>
+        </form>}
       </Card>
-      <section className={`panel ${layout.results}`} id="topics" ref={knowledge} aria-label="询盘处理">
-        <div className={layout.navigation} data-tour-target="desk-analysis">
-          <Tabs idPrefix="desk" label="业务参考" value={panel} onChange={name => { setSelection(null); showPanel(name); }} items={panels.map(({ value, label, short, icon: Icon }) => ({
-            value, label: <span data-tour-target={value === "routes" ? "desk-routes" : value === "compliance" ? "desk-compliance" : undefined}>
-              <Icon size={16} aria-hidden="true" /><span className={layout.full}>{label}</span>
-              <span aria-hidden="true" className={layout.short}>{short}</span>
-            </span>,
-          }))} />
+      {result && analysis && precheck ? <section className={layout.overview} key={inquiryId} aria-label="询盘处理">
+        <ShipmentSummary analysis={analysis} check={precheck} pending={routeNeedsConfirmation} jfkMailOnly={jfkMailOnly}
+          entries={complianceEntries} onCheck={documents => openCheck(null, documents)}
+          onWeight={() => setInlineAnchorId(inlineAnchorId === "air_chargeable_weight" ? "" : "air_chargeable_weight")}>
+        <div className={layout.jumps}>
+        <a className={layout.jump} href="#desk-routes" data-tour-target="desk-routes">
+          <Route size={18} /><strong>航线资源</strong><span>{routeSummary}</span><ChevronRight size={16} />
+        </a>
+        <a className={layout.jump} href="#topics" onClick={() => setTopicSelection(null)}>
+          <BookOpen size={18} /><strong>前辈怎么说</strong><span>{air ? "空运计费重" : suggested.length ? topicTitle(suggested[0]) : "查看话题索引"}</span><ChevronRight size={16} />
+        </a>
         </div>
-        {result && analysis && <div className={layout.overview} key={inquiryId} {...panelProps("overview")}>
-          <div className={`${layout.lane} ${confirmedAir && analysis.pol && analysis.pod ? "[&_figure]:block!" : ""}`}>
-            <div>
-              <p>{[analysis.transport_mode && displayValue(analysis.transport_mode.value, "transport_mode"),
-                analysis.container && displayValue(analysis.container.value, "container"),
-                analysis.incoterm?.value].filter(Boolean).join(" · ") || "运输需求待确认"}</p>
-              <h2>{analysis.pol?.value ?? "起运地待确认"} <ArrowRight size={20} /> {analysis.pod?.value.join(" / ") ?? "目的地待确认"}</h2>
-              <button className="inline-action" onClick={() => showPanel("fields")}>查看字段与证据 <ChevronRight size={14} /></button>
+        </ShipmentSummary>
+      </section> : <section className={layout.initial} aria-label="业务参考">
+        {routes}
+        <div className={layout.hint} data-tour-target="desk-analysis"><span data-tour-target="desk-compliance">合规预审</span>
+          <ShieldCheck size={19} />解析后自动显示货物明细与成单诊断
+          <a className="inline-action" href="#topics">前辈怎么说 <ChevronRight size={15} /></a>
+        </div>
+      </section>}
+      <aside className={layout.rail}>
+      {result && <Diagnosis result={result} followUp={result.risk.findings[0]?.verification_action} />}
+      <Card className={styles.draft}>
+        <div className={`panel-heading ${styles.draftHeading}`} data-tour-target="desk-reply">
+          <h2 ref={draftHeading} tabIndex={-1}><Send size={17} />双语回复草稿</h2>
+          {draft && precheck && reviewDraft && <Badge tone="warning">证据已更新，请复核草稿</Badge>}
+          {expanded && result && !untouched && <Badge tone="neutral">当前草稿已编辑</Badge>}
+          {expanded && result && untouched && (() => {
+            const enSource = result.draft_sources?.en ?? result.draft_source;
+            const zhSource = result.draft_sources?.zh ?? result.draft_source;
+            if (enSource === "ai" && zhSource === "ai") return <Badge tone="accent">AI 生成草稿</Badge>;
+            if (enSource === "ai" || zhSource === "ai") {
+              return <Badge tone="warning" title={result.draft_fallback_reasons?.en ?? result.draft_fallback_reasons?.zh}>部分规则兜底</Badge>;
+            }
+            if (enSource === "rule_fallback" || result.draft_source === "rule_fallback") {
+              return <Badge tone="warning" title={result.draft_fallback_reason}>规则模板兜底（校验回退）</Badge>;
+            }
+            return <Badge tone="neutral">本地规则草稿</Badge>;
+          })()}
+          {modelDraftAvailable && result && !untouched && <Button variant="secondary" disabled={analyzing} onClick={() => {
+            draftVersion.current++;
+            setDraft(result.draft);
+            setModelDraftAvailable(false);
+            setReviewDraft(false);
+            setCopyStatus("");
+          }}>替换为本次生成的草稿</Button>}
+          {!draft && <p className="muted">解析询盘后生成回复。</p>}
+        </div>
+        {draft && <>
+          <section className={layout.replyTopics} aria-label="知乎经验">
+            <div><strong className={layout.zhihuHeading}><span className={layout.zhihuMark} aria-hidden="true">知乎</span>知乎经验{ticketTopics.length > 0 && " · " + ticketTopics.length + " 项"}</strong>
+              <a className="inline-action" href="#topics" aria-label="跳到前辈怎么说" onClick={() => setTopicSelection(null)}><ChevronRight size={17} /></a></div>
+            {ticketTopics.length ? <div className={layout.topicTags}>
+              {ticketTopics.map(([id, label]) => <button type="button" key={id} aria-expanded={inlineAnchorId === id}
+                onClick={() => setInlineAnchorId(inlineAnchorId === id ? "" : id)}>{label}</button>)}
+            </div> : <a className="inline-action" href="#topics">查看本票相关知乎经验</a>}
+            {inlineAnchor && experience(inlineAnchor, true)}
+          </section>
+          <div className={layout.replyContent}>
+            <Tabs label="预览语言" value={language} onChange={next => {
+              setLanguage(next);
+              if (replyBody.current) replyBody.current.scrollTop = 0;
+            }} items={[{ value: "zh", label: "中文" }, { value: "en", label: "EN" }]} />
+            <div className={layout.replyBody} id="desk-reply-body" ref={replyBody} data-expanded={expanded}
+              tabIndex={expanded && !editing ? 0 : undefined} aria-label="回信正文">
+              {editing ? <label className={layout.replyEditor} htmlFor={"reply-" + language}>
+                <span>{language === "en" ? "英文回复" : "中文回复"} {result && untouched && <DraftLanguageBadge
+                  source={result.draft_sources?.[language] ?? result.draft_source} reason={result.draft_fallback_reasons?.[language]} />}</span>
+                <Textarea key={language} id={"reply-" + language} lang={language} rows={8} value={draft[language]}
+                  ref={language === "en" ? englishDraft : chineseDraft} disabled={analyzing} onCopy={guardManualCopy}
+                  onChange={(event) => { draftVersion.current++; setDraft({ ...draft, [language]: event.target.value }); setCopyStatus(""); }} />
+              </label> : <p lang={language} onCopy={event => event.preventDefault()}>{draft[language]}</p>}
             </div>
-            <RouteMap origin={analysis.pol?.value} destinations={analysis.pod?.value} pending={routeNeedsConfirmation} />
+            <div className={layout.replyActions}>
+              <Button size="sm" variant="secondary" aria-expanded={expanded} aria-controls="desk-reply-body" onClick={() => {
+                setExpanded(!expanded);
+                if (expanded) {
+                  setEditing(false);
+                  if (replyBody.current) replyBody.current.scrollTop = 0;
+                }
+              }}>{expanded ? "收起正文" : "展开正文"}</Button>
+              <Button size="sm" variant="secondary" onClick={() => { setEditing(!editing); setExpanded(!editing); }}>
+                {editing ? "完成编辑" : "编辑草稿"}
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => copyReply(language)} disabled={analyzing || !draft[language].trim()}
+                aria-label={language === "en" ? "复制英文回复" : "复制中文回复"}>
+                <Copy size={14} />复制
+              </Button>
+              {trainingEligible && <Link className="button button-primary button-sm" href={jfkTrainingHref} prefetch={false}>以此案例去沙盘 ↗</Link>}
+            </div>
+            {copyStatus && <p className="muted" role="status">{copyStatus}</p>}
           </div>
-          <FlightBadges alternate_pols={analysis.alternate_pols} requested_carriers={analysis.requested_carriers} />
-          {!!analysis.cargo_items?.length && <div className="mt-2 flex flex-wrap items-center justify-between gap-1 rounded-md bg-[#f3f8fd] px-3 py-2 text-[13px]">
-            <span>新增 {analysis.cargo_items.length} 行商品 · 归入 {new Set(analysis.cargo_items.map(item => item.category)).size} 类
-              {analysis.packages && " · " + analysis.packages.length + " 件外包装" + (analysis.weight_reconciliation?.conflict ? "待核对" : analysis.weight_reconciliation?.mail?.pieces === analysis.packages.length ? "保持不变" : "")}</span>
-            <button className="inline-action" onClick={() => {
-              showPanel("fields");
-              requestAnimationFrame(() => document.getElementById("desk-cargo")?.scrollIntoView({ block: "start" }));
-            }}>查看货物明细 <ArrowRight size={14} /></button>
-          </div>}
-          {precheck && <button className={layout.readiness} onClick={() => showPanel("compliance")}>
-            <ShieldCheck size={17} />
-            <strong>报价前准备度 {precheck.readiness.score === null ? "待评估" : precheck.readiness.score + " 分"}</strong>
-            <span>{precheck.readiness.action}</span>
-            <span>合规风险 {precheck.findings.length} 项</span><ChevronRight size={15} />
-          </button>}
-          <InquiryReview result={result} onOpen={openKnowledge} />
+        </>}
+      </Card>
+      </aside>
+      </div>
+      <section className={layout.details} aria-label="业务明细">
+        {analysis && <div className={layout.detailBar}>
+          <h2>业务详情</h2>
+          <a href="#desk-fields">字段与证据</a>
+          {!!analysis.cargo_items?.length && <a href="#desk-cargo">货物明细</a>}
+          <a href="#desk-routes">航线资源</a>
+          <a href="#topics">前辈怎么说</a>
+          <button onClick={() => openCheck()}>合规预审</button>
+          <a href="#desk-top">返回概览 ↑</a>
         </div>}
-        {analysis && result && <div className={layout.fields} key={"fields-" + inquiryId} {...panelProps("fields")}>
-          <div className={styles.diagnosisHeading}><h2>字段与证据</h2>
+        {result && <Diagnosis result={result} followUp={result.risk.findings[0]?.verification_action} detailed />}
+        {result && <InquiryReview result={result} onOpen={openKnowledge} />}
+        {analysis && result && <div className={layout.fields} key={"fields-" + inquiryId} id="desk-fields">
+          <div className={styles.diagnosisHeading}><h2><FileSearch size={18} />字段与证据</h2>
             <Badge tone={result.mode === "demo" ? "warning" : "accent"}
-              title={result.record ? "复用已解析记录，已重新执行本地规则与合规预审" : result.mode === "demo" ? "未配置模型或触发离线兜底，当前由本地规则引擎解析" : "已调用大模型结合知识库解析，关键字段已过原文证据校验"}>
-              {result.record ? "复用已解析记录 · 本地规则" : result.mode === "demo" ? "本地规则解析" : "大模型+知识库解析"}
+              title={result.record ? recordTitle : result.mode === "demo" ? "未配置模型或触发离线兜底，当前由本地规则引擎解析" : "已调用大模型结合知识库解析，关键字段已过原文证据校验"}>
+              {result.model_record ? "大模型解析" : result.record ? "复用已解析记录 · 本地规则" : result.mode === "demo" ? "本地规则解析" : "大模型+知识库解析"}
             </Badge>
           </div>
           <ShipmentDetails analysis={analysis} />
@@ -843,62 +1163,22 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
               const translation = key === "commodity" && result.commodity_translation?.source === field.value
                 ? result.commodity_translation.zh : undefined;
               return <div key={key}><dt>{fieldNames[key]}</dt><dd>
-                <details><summary>{summaryText}{translation && "（译名待复核：" + translation + "）"}</summary><mark lang="en">{field.evidence_text}</mark></details>
-                {key === "commodity" && analysis.commodity_clarity?.status === "vague" && <Badge tone="warning">模糊品名</Badge>}
+                <details><summary>{summaryText}{translation && "（" + translation + "）"}</summary><mark lang="en">{field.evidence_text}</mark></details>
+                {key === "commodity" && analysis.commodity_clarity?.status === "vague" && <Badge tone="warning">AI 询盘辅助 · 模糊品名</Badge>}
                 {key === "commodity" && analysis.commodity_clarity?.status === "clarified_by_attachment" &&
                   <small className="muted">同 PO 箱单已细化，待确认</small>}
               </dd></div>;
             })}
           </dl>
-          {precheck && <CargoDetails analysis={analysis} check={precheck} open={key => {
-            setSelection(key);
-            showPanel("compliance");
-          }} />}
           {analysis.missing_fields.length > 0 && <section className={styles.part}>
             <h3>待确认字段</h3><div className={styles.badgeRow}>
               {analysis.missing_fields.map((field) => <Badge key={field}>{field}</Badge>)}
             </div>
           </section>}
         </div>}
-        <div className={layout.routes} {...panelProps("routes")}>
-          <div className={layout.routeHeading}>
-            <h2>{analysis ? "本票航线" : "示例航线"}</h2>
-            <Link href="/hub" className="inline-action">查看资源库 <ArrowRight size={13} /></Link>
-          </div>
-          <RouteMap origin={analysis ? analysis.pol?.value : products[0]?.pol}
-            destinations={analysis ? analysis.pod?.value : products.slice(0, 2).map(product => product.pod)} pending={routeNeedsConfirmation} />
-          {!analysis && <ul className={layout.samples}>{products.slice(0, 2).map((product, i) => <RouteLine key={product.id} product={product} main={!i} />)}</ul>}
-          {analysis && !routeNeedsConfirmation && !missingContainer && !strategies.length && <p className="section-body muted">确认运输方式和起讫地后可查询航线。</p>}
-          {routeNeedsConfirmation && <p className="section-body muted">请先核对运输方式、起运地和目的地。</p>}
-          {missingContainer && <p className="section-body muted">请先确认箱型与箱量。</p>}
-          {order && <div className="section-body"><Link href={`/timeline?order=${order.id}`} className="inline-action">查看已成交订单 {order.id} <ArrowRight size={14} /></Link></div>}
-          {strategies.map((strategy) => {
-            const product = strategy.mode === "成本价维护评估与特批模式" ? strategy.evaluated_product : undefined;
-            const approval = product && approvals.find((item) => matchingApproval(item, inquiryId, product, ready));
-            return <StrategyCard key={`${inquiryId}-${strategy.mode}-${strategy.pod}-${product?.id ?? ""}`} {...{ strategy, inquiryId, ready, approval }}
-              onDraft={adoptStrategy} onViewDraft={viewDraft} onSelect={!order ? (route) => { setOrderError(""); setSelected(route); } : undefined}
-              onApproval={(record) => setApprovals((current) => [...current.filter((item) => item.product_id !== record.product_id), record])} />;
-          })}
-          {alternateAir.length > 0 && <section className={styles.lane}><h3 className={styles.laneTitle}>HKG 备选</h3><ul className={styles.routeList}>{alternateAir.map((product) => <RouteLine key={product.id} product={product} />)}</ul></section>}
-          {oceanBackup.length > 0 && <section className={styles.lane}><h3 className={styles.laneTitle}>海运备选 · 待核箱型</h3><ul className={styles.routeList}>{oceanBackup.map((product) => <RouteLine key={product.id} product={product} />)}</ul></section>}
-        </div>
-        <div className={layout.topics} {...panelProps("topics")}>
-          <div className={styles.knowledge} hidden={!!activeAnchor}>
-            <TopicIndex key={inquiryId} anchors={anchors} suggested={suggested} analysis={analysis} onOpen={openKnowledge}>
-              <ReviewCards cards={routeNeedsConfirmation ? [] : matchingReviews(knowledgeCards, inquiryScenes(analysis))} />
-            </TopicIndex>
-          </div>
-          {activeAnchor && <div className={styles.experience}>
-            <ZhihuResults onBack={() => setAnchorId("")} key={activeAnchor.id} anchor={activeAnchor} canAdopt={!!draft && !analyzing}
-              draft={draft} onMerge={mergeZhihu} canMerge={!!draft?.en.trim() && !!draft.zh.trim() && !analyzing} onAdopt={(snippetEn, snippetZh) => {
-                adoptStrategy(snippetEn, resolveZhihuSnippetZh(activeAnchor, snippetZh));
-                return "已写入当前双语草稿。";
-              }} />
-          </div>}
-        </div>
-        <div className={layout.precheck} {...panelProps("compliance")}>
-          {!precheck && <p className="muted">解析询盘后，这里会自动显示报价准备度、合规风险和文件清单。</p>}
-          {precheck && <CompliancePanel key={"compliance-" + precheck.inquiryId} check={precheck} entries={complianceEntries} stage={stage}
+        {analysis && precheck && <CargoDetails analysis={analysis} check={precheck} open={openCheck} />}
+        {precheck && <div className={layout.precheck} id="desk-compliance">
+          <CompliancePanel key={"compliance-" + precheck.inquiryId} check={precheck} entries={complianceEntries} stage={stage}
             selection={selection} setSelection={setSelection}
             mode={parsedInput.current && currentInput(parsedInput.current, input.current) ? result?.mode ?? "demo" : "demo"}
             edited={reviewDraft} onStage={value => { reviseInput(false, false); setStage(value); }}
@@ -908,67 +1188,37 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
               setDraft(current => current && adoptPrecheck(current, precheck.questions));
               viewDraft();
               setCopyStatus("已采纳合规缺项到双语草稿。");
-            } : undefined} />}
+            } : undefined} />
+        </div>}
+        <div className={layout.references}>
+          {analysis && routes}
+          <section className={layout.topics} id="topics">
+            <h2><BookOpen size={20} aria-hidden="true" />前辈怎么说</h2>
+            <div className={layout.topicBanner}>
+              <span className={layout.zhihuMark} aria-hidden="true">知乎</span>
+              <span><strong>知乎相关经验</strong><small>也许对你有帮助</small></span>
+              <small>{offline || mailExperience || packingExperience ? "离线预整理" : "知乎检索 · 知识库整理"}</small>
+            </div>
+            {detailTopics.length > 0 && <div className={layout.topicTags}>
+              {detailTopics.map(([id, label]) => <button key={id} type="button"
+                aria-expanded={activeAnchor?.id === id} onClick={() => openKnowledge(id)}>{label}</button>)}
+            </div>}
+            {activeAnchor && experience(activeAnchor)}
+            {compactQuestions.length > 0 && <div className={layout.compactQuestions} aria-label="本票相关问题">
+              {compactQuestions.map(anchor => <button key={anchor.id} type="button"
+                aria-expanded={activeAnchor?.id === anchor.id} onClick={() => openKnowledge(anchor.id)}>
+                <span>{topicTitle(anchor)}</span><ChevronRight size={15} aria-hidden="true" />
+              </button>)}
+            </div>}
+            <details className={layout.moreTopics} key={inquiryId} ref={topicIndex}>
+              <summary>更多话题和关联知识卡</summary>
+              <TopicIndex key={inquiryId} anchors={availableAnchors} suggested={suggested} analysis={analysis} onOpen={openKnowledge}>
+                <ReviewCards cards={routeNeedsConfirmation ? [] : matchingReviews(knowledgeCards, inquiryScenes(analysis))} />
+              </TopicIndex>
+            </details>
+          </section>
         </div>
       </section>
-      <Card className={styles.draft}>
-        <div className={`panel-heading ${styles.draftHeading}`} data-tour-target="desk-reply">
-          <h2 ref={draftHeading} tabIndex={-1}><Send size={17} />双语回复草稿</h2>
-          {draft && precheck && reviewDraft && <Badge tone="warning">证据已更新，请复核草稿</Badge>}
-          {draft && !expanded && <>
-            <Tabs label="预览语言" value={language} onChange={setLanguage} items={[{ value: "en", label: "英文" }, { value: "zh", label: "中文" }]} />
-            <p className={styles.preview} lang={language} onCopy={event => event.preventDefault()}>{draft[language].slice(0, 160)}</p>
-          </>}
-          {expanded && result && !untouched && <Badge tone="neutral">当前草稿已编辑</Badge>}
-          {expanded && result && untouched && (() => {
-            const enSource = result.draft_sources?.en ?? result.draft_source;
-            const zhSource = result.draft_sources?.zh ?? result.draft_source;
-            if (enSource === "ai" && zhSource === "ai") return <Badge tone="accent">AI 生成草稿</Badge>;
-            if (enSource === "ai" || zhSource === "ai") {
-              return <Badge tone="warning" title={result.draft_fallback_reasons?.en ?? result.draft_fallback_reasons?.zh}>部分规则兜底</Badge>;
-            }
-            if (enSource === "rule_fallback" || result.draft_source === "rule_fallback") {
-              return <Badge tone="warning" title={result.draft_fallback_reason}>规则模板兜底（校验回退）</Badge>;
-            }
-            return <Badge tone="neutral">本地规则草稿</Badge>;
-          })()}
-          {modelDraftAvailable && result && !untouched && <Button variant="secondary" disabled={analyzing} onClick={() => {
-            draftVersion.current++;
-            setDraft(result.draft);
-            setModelDraftAvailable(false);
-            setReviewDraft(false);
-            setCopyStatus("");
-          }}>替换为本次生成的草稿</Button>}
-          {draft ? <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            {expanded ? "收起双语草稿" : "展开双语草稿"}<ChevronDown size={15} />
-          </Button> : <p className="muted">解析询盘后生成回复。</p>}
-        </div>
-        {expanded && draft && <div className={styles.draftColumns}>
-          <div className={styles.editor}>
-            <div className={styles.draftLangRow}>
-              <label htmlFor="reply-en">英文回复</label>
-              {result && untouched && <DraftLanguageBadge source={result.draft_sources?.en ?? result.draft_source} reason={result.draft_fallback_reasons?.en} />}
-            </div>
-            <Textarea id="reply-en" lang="en" rows={10} value={draft.en} ref={englishDraft} disabled={analyzing} onCopy={guardManualCopy}
-              onChange={(event) => { draftVersion.current++; setDraft({ ...draft, en: event.target.value }); setCopyStatus(""); }} />
-            <Button variant="secondary" size="sm" onClick={() => copyReply("en")} disabled={analyzing || !draft.en.trim()}>
-              <Copy size={14} />复制英文回复
-            </Button>
-          </div>
-          <div className={styles.editor}>
-            <div className={styles.draftLangRow}>
-              <label htmlFor="reply-zh">中文回复</label>
-              {result && untouched && <DraftLanguageBadge source={result.draft_sources?.zh ?? result.draft_source} reason={result.draft_fallback_reasons?.zh} />}
-            </div>
-            <Textarea id="reply-zh" lang="zh-CN" rows={10} value={draft.zh} ref={chineseDraft} disabled={analyzing} onCopy={guardManualCopy}
-              onChange={(event) => { draftVersion.current++; setDraft({ ...draft, zh: event.target.value }); setCopyStatus(""); }} />
-            <Button variant="secondary" size="sm" onClick={() => copyReply("zh")} disabled={analyzing || !draft.zh.trim()}>
-              <Copy size={14} />复制中文回复
-            </Button>
-          </div>
-          {copyStatus && <p className="muted col-span-full px-4 pb-3 text-center" role="status">{copyStatus}</p>}
-        </div>}
-      </Card>
       <Dialog open={!!selected} onClose={() => setSelected(null)} title="人工确认成交">
         {selected && <div className={styles.strategyBody}>
           <p>{selected.pol} → {selected.pod} · ETD {selected.etd} · {selected.carrier_service}</p>
