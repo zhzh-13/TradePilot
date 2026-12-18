@@ -3,6 +3,7 @@ import type { RunMode } from "./run-mode";
 import type { InquiryAnalysis, RiskCheck } from "../shared/schema";
 import type { FirstShipmentApproval } from "./desk-business";
 import type { AiInsights, CommodityTranslation, ReplyTone } from "./llm";
+import type { JFK_CASE_ID } from "./jfk-case";
 import type { AttachmentResult } from "./attachment-extract";
 
 export type DraftSource = "ai" | "rule_fallback" | "local";
@@ -10,6 +11,7 @@ export type ReplyDraft = ReturnType<typeof draftInquiryReply>;
 export type AnalysisResult = {
   mode: RunMode; analysis: InquiryAnalysis; risk: RiskCheck; draft: ReplyDraft;
   record?: "mail" | "packing";
+  training_case?: typeof JFK_CASE_ID;
   draft_source?: DraftSource;
   draft_sources?: { en: DraftSource; zh: DraftSource };
   draft_fallback_reason?: string;

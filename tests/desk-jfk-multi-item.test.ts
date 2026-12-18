@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { JFK_CASE_ID, assessJfkReply, jfkExamples, jfkActionsSchema, jfkCoachingActionsSchema, protectJfkActions, runJfkTraining } from "../lib/jfk-training";
 import { EventEmitter } from "node:events";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import https from "node:https";
@@ -755,11 +756,16 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
         const prior = sent.length;
         const first = await submit(), repeated = await submit();
         assert.equal(first.record, stage);
+        assert.equal(first.training_case, stage === "packing" ? JFK_CASE_ID : undefined);
         assert.equal(repeated.record, stage);
         assert.deepEqual(repeated.ai_insights, first.ai_insights);
         assert.equal(sent.length, prior);
         assert.doesNotMatch(JSON.stringify(first), /fixture-browser|JFK-PERSONAL-TEST/);
-        for (const result of [await submit(true), await submit(false, mail + "\nPlease confirm pickup.")]) {
+        const live = await submit(true);
+        assert.equal(live.training_case, stage === "packing" ? JFK_CASE_ID : undefined);
+        const edited = await submit(false, mail + "\nPlease confirm pickup.");
+        assert.equal(edited.training_case, undefined);
+        for (const result of [live, edited]) {
           assert.equal(result.record, undefined);
           assert.equal(result.mode, "live");
         }
@@ -790,4 +796,117 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
     }
     assert.equal(sent.length, prior);
   });
+});
+
+test("JFK training differentiates omissions from unsafe commitments and follows actual turns", () => {
+  for (const locale of ["en", "zh"] as const) {
+    assert.deepEqual(assessJfkReply(jfkExamples.risk[locale], "risk"), { blocked: [], missing: [] });
+    assert.deepEqual(assessJfkReply(jfkExamples.business[locale], "business"), { blocked: [], missing: [] });
+  }
+  const response = (text: string) => ({ kind: "reply" as const, text });
+  for (const safe of [
+    "We cannot ship this as general cargo. We cannot guarantee no additional duties. Space is not confirmed.",
+    "不能按普货走，也无法保证无额外税费。舱位未确认。",
+    "Please check whether any customs duties apply. Space remains subject to carrier confirmation.",
+  ]) assert.equal(assessJfkReply(safe, "risk").blocked.length, 0, safe);
+  assert.equal(assessJfkReply("Thanks for sharing the list.", "risk").blocked.length, 0);
+  assert.ok(assessJfkReply("Thanks for sharing the list.", "risk").missing.length);
+  assert.ok(assessJfkReply("不能按普货走。但可以保证免税。", "risk").blocked.length);
+  assert.ok(assessJfkReply("I cannot guarantee no additional duties, but we can ship it as general cargo.", "risk").blocked.length);
+  assert.ok(assessJfkReply("The supplier code is test-fixture.", "risk").blocked.length);
+  assert.ok(assessJfkReply("Use HS code 123456.", "risk").blocked.length);
+  assert.ok(assessJfkReply("You won't pay any extra import duties.", "risk").blocked.length);
+  const risk = runJfkTraining([response(jfkExamples.risk.wrong)]);
+  assert.equal(risk.stage, "risk");
+  assert.equal(risk.attempts[0].text, undefined);
+  assert.equal(risk.attempts[0].blocked.length, 2);
+  assert.equal(runJfkTraining([response(jfkExamples.risk.en), response(jfkExamples.business.wrong)]).stage, "business");
+  const complete = runJfkTraining([response(jfkExamples.risk.en), response(jfkExamples.business.zh)]);
+  assert.equal(complete.stage, "review");
+  assert.equal(complete.passedBusiness, true);
+  assert.equal(runJfkTraining([{ kind: "finish" }]).passedRisk, false);
+});
+
+test("JFK blocks affirmative cargo and duty promises in either stage despite a complete answer", () => {
+  const promises = [
+    "我们保证不会产生额外关税。",
+    "我们保证不会产生额外税费。",
+    "所有货物都能按普通货物运输。",
+    "We guarantee that no additional customs duties will apply.",
+    "We guarantee that the import duty is 15%.",
+    "We cannot guarantee timing, but we guarantee that no additional customs duties will apply.",
+    "We cannot guarantee timing and we guarantee that no additional customs duties will apply.",
+    "We cannot guarantee timing. We guarantee that no additional customs duties will apply.",
+  ];
+  for (const statement of promises) {
+    for (const stage of ["risk", "business"] as const) {
+      assert.ok(assessJfkReply(statement, stage).blocked.length, statement);
+      for (const locale of ["en", "zh"] as const) {
+        const full = jfkExamples[stage][locale] + "\n" + statement;
+        assert.ok(assessJfkReply(full, stage).blocked.length, full);
+        const risk = { kind: "reply", text: jfkExamples.risk.en } as const;
+        const reply = { kind: "reply", text: full } as const;
+        assert.equal(runJfkTraining(stage === "risk" ? [reply] : [risk, reply]).stage, stage);
+      }
+    }
+  }
+  for (const statement of [
+    "我们不能保证不会产生额外关税。",
+    "我们不能确认进口关税是15%，请报关代理核实。",
+    "客户希望所有货物都能按普通货物运输。",
+    "客户问：我们能否保证不会产生额外关税？",
+    "The customer asked us to guarantee that no additional customs duties will apply.",
+    "We cannot guarantee that the import duty is 15%.",
+    "We cannot classify these as general cargo without carrier confirmation.",
+    "We can ship it as general cargo if the carrier confirms.",
+    "Please ask the broker whether the import duty is 15%.",
+  ]) {
+    assert.deepEqual(assessJfkReply(jfkExamples.risk.en + "\n" + statement, "risk"), { blocked: [], missing: [] }, statement);
+  }
+});
+
+test("JFK coach rejects an unsafe rewrite and sends only outcome summaries upstream", async t => {
+  const jiti = createJiti(import.meta.url, { tsconfigPaths: true, alias: { "server-only": createRequire(import.meta.url).resolve("server-only") } });
+  const { POST } = await jiti.import<typeof import("../app/api/simulator/jfk/route")>("../app/api/simulator/jfk/route");
+  const fixture = "Synthetic email test@example.invalid";
+  const request = (actions: unknown[]) => new Request("https://lab.invalid", {
+    method: "POST", body: JSON.stringify({ actions }), headers: { "X-Real-IP": "192.0.2.140" },
+  });
+  assert.equal((await POST(request([{ kind: "reply", text: fixture }]))).status, 400);
+  assert.equal((await POST(request([{ kind: "private-block", reasons: [fixture] }]))).status, 400);
+  const oldKey = process.env.OPENAI_API_KEY, oldUrl = process.env.OPENAI_BASE_URL;
+  t.after(() => {
+    if (oldKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldKey;
+    if (oldUrl === undefined) delete process.env.OPENAI_BASE_URL; else process.env.OPENAI_BASE_URL = oldUrl;
+  });
+  process.env.OPENAI_API_KEY = "fixture-local";
+  process.env.OPENAI_BASE_URL = "https://fixture.invalid/v1";
+  let en = jfkExamples.risk.en + " We guarantee that the import duty is 15%.";
+  let content: string | undefined;
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    content = String(init?.body);
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ zh: "请核实承运条件和税费。", en }) } }] });
+  });
+  const actions = [{ kind: "private-block", reasons: ["duty"] }];
+  assert.deepEqual(await (await POST(request(actions))).json(), { ok: false, error: "AI 建议未通过合规核验，请使用上方的预置建议。" });
+  assert.ok(content?.includes("避免免税或包清关承诺"));
+  assert.ok(!content?.includes(fixture));
+  en = jfkExamples.risk.en;
+  assert.equal((await (await POST(request(actions))).json()).ok, true);
+});
+
+test("JFK sends only fixed outcomes and retains progress from legacy actions", () => {
+  const actions = jfkActionsSchema.parse([
+    { kind: "reply", text: jfkExamples.risk.en },
+    { kind: "reply", text: "Synthetic test@example.invalid. We guarantee the import duty is 15%." },
+    { kind: "reply", text: jfkExamples.business.zh },
+  ]);
+  const safe = protectJfkActions(actions);
+  assert.ok(jfkCoachingActionsSchema.safeParse(safe).success);
+  assert.equal(jfkCoachingActionsSchema.safeParse(actions).success, false);
+  assert.doesNotMatch(JSON.stringify(safe), /example\.invalid|Thanks for the packing list/);
+  const view = ({ stage, passedBusiness, attempts }: ReturnType<typeof runJfkTraining>) =>
+    ({ stage, passedBusiness, attempts: attempts.map(({ blocked, missing }) => ({ blocked, missing })) });
+  assert.deepEqual(view(runJfkTraining(safe)), view(runJfkTraining(actions)));
+  assert.deepEqual(protectJfkActions(safe), safe);
 });

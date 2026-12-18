@@ -24,6 +24,7 @@ import { RouteLine, StrategyCard } from "./strategy-cards";
 import { TopicIndex } from "./topic-index";
 import { RouteMap } from "./route-map";
 import { CompliancePanel } from "./compliance-panel";
+import { JFK_CASE_ID, jfkTrainingHref } from "@/lib/jfk-case";
 import type { PublicCompliance } from "@/lib/compliance-kb";
 import { adoptPrecheck, buildPrecheck, currentInput, findingFingerprint, type Precheck, type ReviewRecord, type Stage } from "@/lib/rules/compliance-precheck";
 import { analyzeLocally } from "@/lib/rules/inquiry-check";
@@ -372,6 +373,9 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
   const evidenceAttachments = useMemo(() => attachments.map(item => ({
     id: item.id, name: item.file.name, text: item.manualText.trim() || item.complianceText || "",
   })), [attachments]);
+  const trainingEligible = parsedResult?.training_case === JFK_CASE_ID && !evidenceChanged
+    && attachments.length === 1 && attachments[0].result?.status === "parsed" && !attachments[0].manualText
+    && !analyzing && !preparingAttachments;
   const needsCheck = !!parsedResult || precheckStarted;
   const precheck = useMemo(() => needsCheck ? buildPrecheck({
     ...activeInput, text, stage, reviews,
@@ -381,7 +385,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
     if (!parsedResult || !evidenceChanged || !precheck) return parsedResult;
     const previous = parsedResult.analysis;
     const updated = {
-      ...parsedResult, record: undefined, ai_insights: null, compliance_texts: evidenceAttachments.map(item => item.text),
+      ...parsedResult, record: undefined, training_case: undefined, ai_insights: null, compliance_texts: evidenceAttachments.map(item => item.text),
       attachment_results: attachments.map(item => item.result).filter(item => !!item),
     };
     if (parsedResult.record || previous.cargo_items?.length || precheck.cargo_items.length || attachments.some(item => item.restored)) {
@@ -559,6 +563,12 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
         return;
       }
       if (data.attachment_results) {
+        // The restored PDF contains only the previously verified extraction.
+        if (!evidenceChanged && parsedResult?.training_case === JFK_CASE_ID && attachments.length === 1
+          && attachments[0].restored && !attachments[0].manualText && data.attachment_results[0]?.status === "parsed"
+          && attachments[0].complianceText && attachments[0].complianceText === data.compliance_texts?.[0]) {
+          data.training_case = JFK_CASE_ID;
+        }
         data.attachment_results = data.attachment_results.map((result, index) =>
           attachments[index]?.restored ? { ...result, name: attachments[index].file.name } : result);
         setAttachments(attachments.map((item, index) => ({
@@ -810,6 +820,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries 
             <span>{precheck.readiness.action}</span>
             <span>合规风险 {precheck.findings.length} 项</span><ChevronRight size={15} />
           </button>}
+          {trainingEligible && <Link className="button button-primary button-sm" href={jfkTrainingHref}>以此案例去沙盘练习 ↗</Link>}
           <InquiryReview result={result} onOpen={openKnowledge} />
         </div>}
         {analysis && result && <div className={layout.fields} key={"fields-" + inquiryId} {...panelProps("fields")}>

@@ -9,6 +9,7 @@
   pointer-events: none;
 }
 
+:global(body):has(:global([data-jfk-training]:not([hidden]))) .dock { display: none; }
 .dock[data-tour="true"] { z-index: 70; }
 .dock[data-tour-unplaced] { visibility: hidden; }
 

@@ -1,4 +1,5 @@
-import { deskRecord } from "@/lib/desk-records";
+import { matchJfkPacking } from "@/lib/desk-records";
+import { JFK_CASE_ID } from "@/lib/jfk-case";
 import { z } from "zod";
 import { extractAttachments, attachmentLimits, AttachmentValidationError } from "@/lib/attachment-extract";
 import { parseCustomKnowledgeCards } from "@/lib/knowledge-rag";
@@ -91,9 +92,11 @@ export async function POST(request: Request) {
     }) : undefined;
     const scopedBody = precheck?.separate.length ? precheck.sources.map((source, index) => index
       ? "--- Attachment: " + source.label + " ---\n" + source.text : source.text).join("\n\n").slice(0, MAX_INPUT) : null;
-    const record = precheck && !scopedBody && form.get("use_model") !== "true"
-      ? await deskRecord(text, tone, { files, results: attachment_results, manual: manualTexts }) : undefined;
+    const jfkPacking = precheck && !scopedBody
+      && await matchJfkPacking(text, { files, results: attachment_results, manual: manualTexts });
+    const record = jfkPacking && (tone ?? "standard") === "standard" && form.get("use_model") !== "true" ? "packing" : undefined;
     return respond({ ...await analyzeInquiry(scopedBody ? { ...input, body: scopedBody } : input, { request, tone, customCards, precheck, record }), attachment_results,
+      ...(jfkPacking && { training_case: JFK_CASE_ID }),
       ...(compliance && { compliance_texts: complianceTexts }) });
   } catch (error) {
     if (error instanceof AttachmentValidationError) return respond({ error: error.message }, 400);
