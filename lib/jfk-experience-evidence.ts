@@ -1,4 +1,5 @@
 import type { AttachmentResult } from "./attachment-extract";
+import { matchesJfkDemoMail, normalizeJfkMail } from "./jfk-demo-mail";
 
 export const jfkOriginalMailSha256 = "0ad27b3b307eb2fea79be55b3cf126b87104f62fba24a3f5ba3d48bb25149cb8";
 export const jfkOriginalPdfSha256 = "30b6f7c547eabc74cc3f2597c55c41fd8acaf63aedb82deef2783945e146b1b6";
@@ -15,7 +16,8 @@ async function sha256(content: string | ArrayBuffer) {
 }
 
 export async function matchesJfkExperienceMail(text: string) {
-  const hash = await sha256(text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/\n+$/, ""));
+  if (matchesJfkDemoMail(text)) return true;
+  const hash = await sha256(normalizeJfkMail(text.replace(/^\uFEFF/, "")));
   return hash === jfkOriginalMailSha256 || hash === demoMailSha256;
 }
 
