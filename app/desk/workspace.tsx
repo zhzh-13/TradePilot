@@ -27,6 +27,7 @@ import { topicTitle } from "@/lib/knowledge-index";
 import { RouteMap } from "./route-map";
 import { CompliancePanel } from "./compliance-panel";
 import type { PublicCompliance } from "@/lib/compliance-kb";
+import { jfkDemoMail } from "@/lib/jfk-demo-mail";
 import { JFK_CASE_ID, jfkTrainingHref } from "@/lib/jfk-training";
 import { jfkExperienceByTopic, removePackingExperienceReplies } from "@/lib/jfk-experiences";
 import { matchesJfkExperienceMail, matchesJfkExperiencePacking } from "@/lib/jfk-experience-evidence";
@@ -313,8 +314,8 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
   complianceEntries: PublicCompliance[];
   offline?: { text: string; mail: AnalysisResult; packing: AnalysisResult };
 }) {
-  const [sampleId, setSampleId] = useState(inquiries[0]?.id ?? "");
-  const [text, setText] = useState(offline?.text ?? emailText(inquiries[0]));
+  const [sampleId, setSampleId] = useState("");
+  const [text, setText] = useState(offline?.text ?? "");
   const [tone, setTone] = useState<ReplyTone>("standard");
   const [parsedResult, setResult] = useState<AnalysisResult | null>(offline?.mail ?? null);
   const [draft, setDraft] = useState<ReplyDraft | null>(offline?.mail.draft ?? null);
@@ -437,12 +438,13 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
     let active = true;
     async function verify() {
       if (!await matchesJfkExperienceMail(text)) return;
-      const attachment = currentPacking && await matchesJfkExperiencePacking(currentPacking) ? currentPacking : undefined;
+      const attachment = currentPacking && await matchesJfkExperiencePacking({ ...currentPacking, verifiedOriginalPdf: trainingEligible })
+        ? currentPacking : undefined;
       if (active) setExperienceEvidence({ text, attachment });
     }
     void verify().catch(() => {});
     return () => { active = false; };
-  }, [offline, analysis, text, currentPacking]);
+  }, [offline, analysis, text, currentPacking, trainingEligible]);
   const matchingExperienceMail = experienceEvidence?.text === text;
   const packingExperience = offline ? trainingEligible : matchingExperienceMail && !!currentPacking
     && experienceEvidence?.attachment === currentPacking;
@@ -529,27 +531,9 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
     setExpanded(false);
   }
 
-  async function selectSample(id: string) {
-    if (id !== jfkDemoInquiry) {
-      changeText(emailText(inquiries.find(item => item.id === id)), id, true);
-      return;
-    }
-    changeText("", id, true);
-    const started = input.current;
-    try {
-      const response = await fetch("/api/desk/jfk-demo", { cache: "no-store" });
-      if (!response.ok) throw new Error();
-      const mail = await response.text();
-      if (currentInput(started, input.current)) {
-        setTone("standard");
-        changeText(mail, id, true);
-      }
-    } catch {
-      if (currentInput(started, input.current)) {
-        changeText("", "", true);
-        setError("本机 JFK 路演询盘未配置或原件校验失败。可手动粘贴原邮件。");
-      }
-    }
+  function selectSample(id: string) {
+    if (id === jfkDemoInquiry) setTone("standard");
+    changeText(id === jfkDemoInquiry ? jfkDemoMail : emailText(inquiries.find(item => item.id === id)), id, true);
   }
 
   async function addAttachments(files: File[]) {
@@ -918,9 +902,9 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
           {!offline && <label className={styles.samplePicker}>
             <span>测试询盘</span>
             <select aria-label="测试询盘" value={sampleId} disabled={preparingAttachments}
-              onChange={(event) => void selectSample(event.target.value)}>
+              onChange={(event) => selectSample(event.target.value)}>
               <option value="">手动输入</option>
-              <option value={jfkDemoInquiry}>JFK 路演询盘（本机原件）</option>
+              <option value={jfkDemoInquiry}>JFK 路演询盘（脱敏演示）</option>
               {inquiries.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
             </select>
           </label>}
