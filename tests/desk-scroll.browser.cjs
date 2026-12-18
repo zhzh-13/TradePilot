@@ -41,7 +41,12 @@ test("the desk overview releases both side panels before business details", asyn
     });
     assert.deepEqual(failures, [], `${width}×${height}: ${failures.join(", ")}`);
     await details.locator('a[href="#desk-routes"]').click();
-    await page.locator("#topics input").first().click();
+    await details.locator('a[href="#topics"]').click();
+    const topics = page.locator("#topics");
+    const topicIndex = topics.getByText("更多话题和关联知识卡", { exact: true });
+    await topicIndex.click();
+    await topics.getByRole("searchbox", { name: "搜索话题" }).click();
+    await topicIndex.click();
     await details.locator('a[href="#desk-top"]').click();
     await page.waitForFunction(() => document.querySelector("#desk-top").getBoundingClientRect().top >= 0);
   }
