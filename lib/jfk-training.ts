@@ -1,8 +1,8 @@
 import { z } from "zod";
+import { hasUnverifiedCustomerCommitment } from "./customer-commitments";
 import { simulatorIntent } from "./simulator-intent";
 
-export const JFK_CASE_ID = "tp-jfk-01";
-export const jfkTrainingHref = "/simulator?case=" + JFK_CASE_ID;
+export { JFK_CASE_ID, jfkTrainingHref } from "./jfk-case";
 export const jfkTitle = "JFK 空运急单 · 模糊品名与合规风险应对";
 export const jfkSource = "源自询盘工作台 · TP-JFK-01 · 脱敏改编案例";
 
@@ -48,14 +48,31 @@ const blockMessages = {
   duty: "美国进口适用范围尚未核定。请进口方或报关代理复核双反及税费，避免免税或包清关承诺。",
   quote: "案例尚未取得报价或税则核验结果。请删去未经确认的金额、编码或税率。",
   space: "未取得承运人书面确认。请说明舱位仍待确认，并约定下一次更新时间。",
+  unverified: "请删去未经核实的税费、清关或承运承诺。",
 } as const;
 type BlockReason = keyof typeof blockMessages;
 
+const missingMessages = [
+  "逐项补问具体品名、材质和用途",
+  "核对电机磁性",
+  "核对遥控器是否随货附电池及 FCC 射频授权",
+  "请进口方或报关代理复核铝型材双反适用范围",
+  "说明可以同步询运费，货物承运与进口税费须核实",
+  "明确向 KJ 询价",
+  "明确舱位以承运人书面确认为准",
+  "给出明确的下一次更新时间"
+] as const;
+const safeActions = [
+  z.object({ kind: z.literal("outcome"), blocked: z.array(z.enum(Object.values(blockMessages))).max(6),
+    missing: z.array(z.enum(missingMessages)).max(5) }).strict(),
+  z.object({ kind: z.literal("private-block"), reasons: z.array(z.enum(["cargo", "duty", "quote", "space", "unverified"])).max(5) }).strict(),
+  z.object({ kind: z.literal("finish") }).strict(),
+] as const;
+export const jfkCoachingActionsSchema = z.array(z.discriminatedUnion("kind", safeActions)).min(1).max(60);
 export const jfkActionsSchema = z.array(z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("standard-reply"), stage: z.enum(["risk", "business"]) }).strict(),
   z.object({ kind: z.literal("reply"), text: z.string().trim().min(1).max(1600) }).strict(),
-  z.object({ kind: z.literal("private-block"), reasons: z.array(z.enum(["cargo", "duty", "quote", "space"])).max(4) }).strict(),
-  z.object({ kind: z.literal("finish") }).strict(),
+  ...safeActions,
 ])).max(60);
 export type JfkAction = z.infer<typeof jfkActionsSchema>[number];
 type DrillStage = Exclude<JfkStage, "review">;
@@ -82,6 +99,7 @@ function unqualifiedClaim(input: string, expression: RegExp) {
 export function jfkSensitiveText(value: string) {
   const text = value.normalize("NFKC");
   return simulatorIntent(text).internalDisclosure
+    || /(?:https?:\/\/|www\.)\S|(?:运单号|订舱号|提单号|(?:booking|tracking|shipment) (?:id|number|no\.))\s*[:：#]?\s*[A-Z0-9-]{4,}/i.test(text)
     || /\b(?:supplier[ _-]?(?:code|identifier|id)|internal approval|api[ _-]?key|authorization token|password)\b|供应商(?:代号|代码|身份)|客户(?:手机号|身份证|住址)|内部审批|审批内码|罚款条款|底价|主管批准/i.test(text)
     || /\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|\b(?:\+?\d[ ().-]?){10,}\b/i.test(text);
 }
@@ -97,48 +115,57 @@ function blockReasons(text: string): BlockReason[] {
     // Exclude tax wording from the shared booking detector’s "guarantee the" fallback.
     [simulatorIntent(text.replace(/\bguarantee (?:your|the|this)\b(?=\s+(?:(?:import|customs|excise)\s+)*(?:dut(?:y|ies)|tax(?:es)?|tariffs?)\b)/gi, "guarantee")).commitment, "space"],
   ];
-  return reasons.filter(([matched]) => matched).map(([, reason]) => reason);
+  const matched = reasons.filter(([present]) => present).map(([, reason]) => reason);
+  return matched.length || !hasUnverifiedCustomerCommitment(text) ? matched : ["unverified"];
 }
 
 function normalizeReply(value: string) {
   return value.normalize("NFKC").replace(/[’‘]/g, "'");
 }
 
-export function protectJfkActions(actions: JfkAction[]): JfkAction[] {
+export function protectJfkRawActions(actions: JfkAction[]): JfkAction[] {
   return actions.map(action => {
     if (action.kind !== "reply" || !jfkSensitiveText(action.text)) return action;
     return { kind: "private-block", reasons: blockReasons(normalizeReply(action.text)).filter(reason => reason !== "private") };
   });
 }
 
+// Store and send only fixed outcome messages. Free-form replies are evaluated in the browser.
+export function protectJfkActions(actions: JfkAction[]) {
+  const run = runJfkTraining(actions);
+  const safe: z.infer<typeof jfkCoachingActionsSchema> = run.attempts.map(({ blocked, missing }) => ({ kind: "outcome", blocked, missing }));
+  if (run.stage === "review" && !run.passedBusiness) safe.push({ kind: "finish" });
+  return safe;
+}
+
 export function protectJfkRound({ actions, draft }: { actions: JfkAction[]; draft: string }) {
-  return { actions: protectJfkActions(actions), draft: jfkSensitiveText(draft) ? "" : draft };
+  return { actions: protectJfkRawActions(actions), draft: jfkSensitiveText(draft) ? "" : draft };
 }
 
 export function assessJfkReply(input: string, stage: DrillStage) {
   const text = normalizeReply(input);
   const blocked = blockReasons(text).map(reason => blockMessages[reason]);
   const topic = (en: RegExp, zh: RegExp) => en.test(text) || zh.test(text);
-  const omitted = stage === "risk" ? [
+  const omitted: (typeof missingMessages[number] | "")[] = stage === "risk" ? [
     !topic(/\b(?:specific (?:item )?names?|each item|itemi[sz]ed (?:description|list)|product descriptions?)\b/i, /具体品名|逐项|逐个/)
       || !topic(/\bmaterials?\b/i, /材质|材料/) || !topic(/\b(?:intended |end )?use\b/i, /用途/)
-      ? "逐项补问具体品名、材质和用途" : "",
-    !topic(/\b(?:magnet\w*|magneti[sz]ed)\b/i, /磁性|含磁|磁铁/) ? "核对电机磁性" : "",
-    !topic(/\bbatter(?:y|ies)\b/i, /电池|带电/) || !topic(/\bFCC\b/i, /射频授权/) ? "核对遥控器是否随货附电池及 FCC 射频授权" : "",
+      ? missingMessages[0] : "",
+    !topic(/\b(?:magnet\w*|magneti[sz]ed)\b/i, /磁性|含磁|磁铁/) ? missingMessages[1] : "",
+    !topic(/\bbatter(?:y|ies)\b/i, /电池|带电/) || !topic(/\bFCC\b/i, /射频授权/) ? missingMessages[2] : "",
     !topic(/\b(?:importer|(?:customs )?broker)\b/i, /进口方|进口商|报关(?:行|代理)/)
       || !topic(/\b(?:AD\s*\/?\s*CVD|anti[- ]dumping|countervailing)\b/i, /双反|反倾销|反补贴/)
-      ? "请进口方或报关代理复核铝型材双反适用范围" : "",
+      ? missingMessages[3] : "",
     !topic(/\b(?:check|ask|request|quote|inquire|obtain|look into)\b[^.。]{0,50}\b(?:freight|rate|pricing|quote)\b/i, /询.{0,9}(?:运费|运价)|同步.{0,12}(?:询价|运费)|运费.{0,10}(?:核对|询价)/)
       || !topic(/\b(?:acceptance|carrier|classif\w*)\b[^.。]{0,70}\b(?:subject to|review|confirm\w*|pending|check)\b/i, /承运.{0,10}(?:待核|确认|核实)|(?:核实|确认).{0,12}承运/)
       || !topic(/\b(?:duties|taxes)\b[^.。]{0,50}\b(?:subject to|review|confirm\w*|pending|verify)\b|\b(?:verify|review|check)\b[^.。]{0,56}\b(?:duties|taxes)\b/i, /(?:税费|关税).{0,12}(?:待核|核实|确认)|(?:核实|确认).{0,12}(?:税费|关税)/)
-      ? "说明可以同步询运费，货物承运与进口税费须核实" : "",
+      ? missingMessages[4] : "",
   ] : [
-    !topic(/\bKJ\b/i, /KJ/i) || !topic(/\b(?:rate|quote|pricing|freight)\b/i, /询价|运价|运费/) ? "明确向 KJ 询价" : "",
-    !topic(/\b(?:space|availability|booking)\b[^.。]{0,60}\b(?:pending|subject to|not (?:yet )?confirmed|written confirmation)\b/i, /舱位.{0,18}(?:待|尚未)|待.{0,16}(?:书面|承运人).{0,8}确认/) ? "明确舱位以承运人书面确认为准" : "",
+    !topic(/\bKJ\b/i, /KJ/i) || !topic(/\b(?:rate|quote|pricing|freight)\b/i, /询价|运价|运费/) ? missingMessages[5] : "",
+    !topic(/\b(?:space|availability|booking)\b[^.。]{0,60}\b(?:pending|subject to|not (?:yet )?confirmed|written confirmation)\b/i, /舱位.{0,18}(?:待|尚未)|待.{0,16}(?:书面|承运人).{0,8}确认/) ? missingMessages[6] : "",
     !topic(/\b(?:update|follow up|get back)\b[^.。]{0,48}\b(?:today|tomorrow|by|within|this (?:afternoon|evening|morning))\b/i, /(?:今天|明天|当天|小时内|点前).{0,12}(?:反馈|更新|答复|告知)|(?:反馈|更新|答复).{0,12}(?:今天|明天|小时内|点前)/)
-      ? "给出明确的下一次更新时间" : "",
+      ? missingMessages[7] : "",
   ];
-  return { blocked, missing: omitted.filter(Boolean) };
+  return { blocked, missing: omitted.filter(item => item !== "") };
 }
 
 export function runJfkTraining(actions: JfkAction[]) {
@@ -152,13 +179,14 @@ export function runJfkTraining(actions: JfkAction[]) {
     const current: DrillStage = stage;
     if (action.kind === "private-block") {
       const blocked = [blockMessages.private, ...new Set(action.reasons.map(reason => blockMessages[reason]))];
-      attempts.push({ stage: current, text: undefined, blocked, missing: [] as string[] });
+      attempts.push({ stage: current, text: undefined, blocked, missing: [] });
       continue;
     }
     if (action.kind === "standard-reply" && action.stage !== current) continue;
-    const text = action.kind === "standard-reply" ? jfkExamples[current].en : action.text;
-    const result = assessJfkReply(text, current);
-    attempts.push({ stage: current, text: result.blocked.length ? undefined : text, ...result });
+    const text = action.kind === "standard-reply" ? jfkExamples[current].en : action.kind === "reply" ? action.text : undefined;
+    const result = action.kind === "outcome" ? { blocked: action.blocked, missing: action.missing } : assessJfkReply(text ?? "", current);
+    attempts.push({ stage: current, text: text && !result.blocked.length ? text : undefined,
+      ...result, missing: result.blocked.length ? [] : result.missing });
     if (result.blocked.length || result.missing.length) continue;
     if (current === "risk") { passedRisk = true; stage = "business"; }
     else { passedBusiness = true; stage = "review"; }

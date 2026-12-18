@@ -10,8 +10,8 @@ const missingFields = new Set<string>(dockyMissingFields);
 const dimensions = (size?: { length: number; width: number; height: number; unit: "cm" | "in" }) =>
   size && [size.length, size.width, size.height, size.unit];
 
-export const simulatorDockyKey = "tradepilot:simulator-hint";
 export const simulatorCaseEvent = "tradepilot:simulator-case";
+export const simulatorDockyKey = "tradepilot:simulator-hint";
 export const simulatorFillEvent = "tradepilot:simulator-fill";
 export const dockyOpenEvent = "tradepilot:docky-open";
 export const dockyTourEvent = "tradepilot:docky-tour";

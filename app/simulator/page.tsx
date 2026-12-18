@@ -3,9 +3,9 @@ import { buildSimulatorHint, buildSimulatorProgress } from "@/lib/simulator-guid
 import { cards } from "@/lib/seed-data";
 import { sceneTags } from "@/lib/fulfillment";
 import { negotiationIdentity } from "@/lib/rules/incotermsHandoff";
+import { JFK_CASE_ID } from "@/lib/jfk-case";
 import { SimulatorModules } from "./module-tabs";
 import { WorkspaceFooter, WorkspaceHeading } from "@/components/workspace-heading";
-import { JFK_CASE_ID } from "@/lib/jfk-training";
 
 export const metadata = { title: "出海实战沙盘", icons: { icon: "/assets/tradepilot.png" } };
 

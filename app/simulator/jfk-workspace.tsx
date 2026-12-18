@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, Textarea } from "@/components/ui";
 import { getUserAiHeaders } from "@/lib/client-ai";
 import { addKnowledgeCard, listKnowledgeCards } from "@/lib/local-store";
-import { JFK_CASE_ID, jfkExamples, jfkFollowUp, jfkOpening, jfkRisks, jfkSource, jfkSteps, jfkTitle, jfkActionsSchema, protectJfkActions, protectJfkRound, runJfkTraining, type JfkAction } from "@/lib/jfk-training";
+import { JFK_CASE_ID, jfkExamples, jfkFollowUp, jfkOpening, jfkRisks, jfkSource, jfkSteps, jfkTitle, jfkActionsSchema, protectJfkActions, protectJfkRawActions, protectJfkRound, runJfkTraining, type JfkAction } from "@/lib/jfk-training";
 import { jfkDemoReview, jfkDemoReviewSource, jfkReviewGroups, legacyFullReviewSummary } from "@/lib/jfk-demo-review";
 import styles from "./jfk-workspace.module.css";
 
@@ -116,7 +116,7 @@ export function JfkWorkspace({ presentation }: { presentation: boolean }) {
     setReplacement(null);
     setAiText(null);
     setNotice("");
-    const actions = protectJfkActions([...round.actions, action]);
+    const actions = protectJfkRawActions([...round.actions, action]);
     const next = runJfkTraining(actions).attempts.at(-1);
     save({ actions, draft: action.kind !== "finish" && !next?.blocked.length ? "" : round.draft });
     setCoachOpen(true);
