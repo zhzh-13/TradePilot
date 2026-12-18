@@ -755,10 +755,14 @@ test("Desk reuses both JFK records with browser settings and offers explicit mod
   const { POST: mailRoute } = await jiti.import<typeof import("../app/api/analyze/route")>("../app/api/analyze/route");
   const { POST: attachmentRoute } = await jiti.import<typeof import("../app/api/analyze/attachment/route")>("../app/api/analyze/attachment/route");
   const oldKey = process.env.OPENAI_API_KEY, oldUrl = process.env.OPENAI_BASE_URL;
+  const oldRecordPath = process.env.TRADEPILOT_JFK_MODEL_RECORDS;
   t.after(() => {
     if (oldKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldKey;
     if (oldUrl === undefined) delete process.env.OPENAI_BASE_URL; else process.env.OPENAI_BASE_URL = oldUrl;
+    if (oldRecordPath === undefined) delete process.env.TRADEPILOT_JFK_MODEL_RECORDS;
+    else process.env.TRADEPILOT_JFK_MODEL_RECORDS = oldRecordPath;
   });
+  delete process.env.TRADEPILOT_JFK_MODEL_RECORDS;
   process.env.OPENAI_API_KEY = "fixture-server";
   process.env.OPENAI_BASE_URL = "https://desk-server.invalid/v1";
 
