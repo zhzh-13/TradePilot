@@ -81,8 +81,8 @@ function AirDrafts({ order, air, review }: AirProps & { review?: KnowledgeCard }
   return <div className={styles.review}>
     <section className="panel">
       <div className="panel-heading"><h2>对客进度播报</h2></div>
-      <div className={styles.airBody} data-tour-target="timeline-progress">
-        <div><Button variant="secondary" size="sm" onClick={() => { setPrepared(true); setEdited(undefined); }}>生成双语播报</Button></div>
+      <div className={styles.airBody}>
+        <div><Button variant="secondary" size="sm" data-tour-target="timeline-air-progress" onClick={() => { setPrepared(true); setEdited(undefined); }}>生成双语播报</Button></div>
         {prepared && <>
           <label className={styles.formField}>中文播报草稿
             <Textarea rows={5} value={current.zh} onChange={(e) => setEdited({ ...current, zh: e.target.value })} />
@@ -94,7 +94,7 @@ function AirDrafts({ order, air, review }: AirProps & { review?: KnowledgeCard }
       </div>
     </section>
     <section className="panel">
-      <div className="panel-heading" data-tour-target="timeline-review"><h2><ClipboardCheck size={18} aria-hidden="true" /> 单票复盘</h2></div>
+      <div className="panel-heading" data-tour-target="timeline-air-review"><h2><ClipboardCheck size={18} aria-hidden="true" /> 单票复盘</h2></div>
       <div className={styles.reviewBody}>
         {facts.recorded.length ? <>
           <p>{facts.outcome}</p>
@@ -223,11 +223,11 @@ export function AirTimeline({ order, demo, review }: { order: DemoOrder; demo: D
           </details>}
         </div>
       </section>
-      <section className={`panel ${styles.execution}`} aria-label="空运五个履约节点" data-tour-target="timeline-execution">
+      <section className={`panel ${styles.execution}`} aria-label="空运五个履约节点">
         <div className={styles.executionHead}>
           <h2>空运履约节点</h2><p>{progress.stages.filter(({ complete }) => complete).length} / 5 已完成</p>
         </div>
-        <nav className={styles.airJump} aria-label="定位空运节点">
+        <nav className={styles.airJump} aria-label="定位空运节点" data-tour-target="timeline-air-nodes">
           {progress.stages.map((stage, index) => <button type="button" key={stage.key}
             aria-current={currentStage === stage ? "step" : undefined}
             aria-label={`定位${stage.label}，${stage.blocked ? "异常待处理" : stage.complete ? "已完成" : "待核"}`}

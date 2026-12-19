@@ -89,7 +89,7 @@ export function IncotermsWorkspace({ active, lookup = false }: { active: boolean
       </div>
       <div className={styles.body}>
         <div className={styles.controls}>
-          <div className={styles.terms} role="group" aria-label="贸易术语">
+          <div className={styles.terms} role="group" aria-label="贸易术语" data-tour-target="incoterms-terms">
             {COMMON_TERMS.map(code => <Button key={code} size="sm" variant="secondary" aria-pressed={term === code}
               onClick={() => chooseTerm(code)}>{code}</Button>)}
             <select aria-label="更多术语" value={more.includes(term) ? term : ""} onChange={e => chooseTerm(e.target.value as Term)}>
@@ -98,7 +98,7 @@ export function IncotermsWorkspace({ active, lookup = false }: { active: boolean
             </select>
           </div>
           <label className={styles.mobileTerm}>术语
-            <select aria-label="选择术语" value={term} onChange={e => chooseTerm(e.target.value as Term)}>
+            <select aria-label="选择术语" data-tour-target="incoterms-terms" value={term} onChange={e => chooseTerm(e.target.value as Term)}>
               {choices.map(code => <option key={code}>{code}</option>)}
             </select>
           </label>
@@ -123,7 +123,7 @@ export function IncotermsWorkspace({ active, lookup = false }: { active: boolean
           <p lang="en">{sample.body}</p><p className="muted">{sample.assumptions}</p>
         </details>}
         <div className={styles.focus} ref={graph} tabIndex={-1}>
-          <div className={styles.playback} aria-label="播放控件">
+          <div className={styles.playback} aria-label="播放控件" data-tour-target="incoterms-playback">
             <div className={styles.options}>
               <Button size="sm" variant="secondary" aria-label="上一步" disabled={!step} onClick={() => jump(step - 1)}>
                 <SkipBack size={14} aria-hidden="true" /></Button>

@@ -11,11 +11,12 @@ export type TourStep = { title: string; body: string; target: string; fallback?:
 type Position = { top: number; left: number };
 const poses: DockyPose[] = ["wave", "scan", "alert", "carry", "cheer"];
 
-export function findTourTarget({ target, fallback }: TourStep) {
+export function findTourTarget({ target, fallback }: Pick<TourStep, "target" | "fallback">) {
   for (const name of [target, fallback]) {
     if (!name) continue;
-    const element = document.querySelector<HTMLElement>(`[data-tour-target="${name}"]`);
-    if (element?.offsetWidth && element.offsetHeight) return element;
+    for (const element of document.querySelectorAll<HTMLElement>(`[data-tour-target="${name}"]`)) {
+      if (element.offsetWidth && element.offsetHeight && getComputedStyle(element).visibility === "visible") return element;
+    }
   }
 }
 
@@ -110,7 +111,7 @@ export function SpotlightTour({ title, steps, returnFocus, onClose, onFinish = o
     const { left, top, width, height } = cardRef.current.getBoundingClientRect();
     window.dispatchEvent(new CustomEvent<DockyTourUpdate>(dockyTourEvent, { detail: {
       active: true, step, total: steps.length, targetRect: spotlight?.rect ?? null,
-      cardRect: { left, top, width, height }, pose: poses[step],
+      cardRect: { left, top, width, height }, pose: poses[Math.min(step, poses.length - 1)],
     } }));
   }, [current, layout, spotlight, step, steps]);
 

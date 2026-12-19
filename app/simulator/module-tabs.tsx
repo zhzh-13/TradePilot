@@ -100,7 +100,7 @@ export function SimulatorModules({ initialMode, launchJfk, subtitle, date, negot
   }
 
   return <>
-    <div className={styles.moduleBar} data-tour-target="simulator-modules">
+    <div className={styles.moduleBar}>
       <Tabs items={modules} value={mode} onChange={select} label="沙盘模块" idPrefix="simulation-module" />
       {mode === "negotiation" && <div className={styles.caseOptions} role="group" aria-label="商务谈判案例">
         <Button size="sm" variant={caseMode === "ocean" ? "primary" : "secondary"} aria-pressed={caseMode === "ocean"} onClick={() => setCaseMode("ocean")}>海运谈判</Button>
@@ -135,7 +135,7 @@ export function SimulatorModules({ initialMode, launchJfk, subtitle, date, negot
           <p lang="en">{question}</p>
         </div>
         <div className={styles.moduleTools}>
-          {offer && !copyOnly && <Button size="sm" onClick={adopt}>采纳补问到谈判草稿</Button>}
+          {offer && !copyOnly && <Button size="sm" data-tour-target="incoterms-adopt" onClick={adopt}>采纳补问到谈判草稿</Button>}
           <Button size="sm" variant="secondary" onClick={async () => {
             try { await navigator.clipboard.writeText(question); setNotice("已复制补问。"); }
             catch { setNotice("复制不可用，请手动选取上方英文。"); }

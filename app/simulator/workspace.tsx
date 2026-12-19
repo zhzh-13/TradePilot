@@ -300,8 +300,8 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
 
     {!done && <aside className="panel" aria-label="操作与待核项">
       <div className="panel-heading"><h2><ClipboardList size={18} aria-hidden="true" /> 操作与待核项</h2></div>
-      <div className={styles.operations} data-tour-target="simulator-operations">
-        <Button variant="secondary" size="sm" onClick={() => window.dispatchEvent(new CustomEvent(dockyOpenEvent))}>
+      <div className={styles.operations}>
+        <Button variant="secondary" size="sm" data-tour-target="simulator-operations" onClick={() => window.dispatchEvent(new CustomEvent(dockyOpenEvent))}>
           <BookOpen size={15} aria-hidden="true" />打开 Docky · 看本关提示与参考邮件
         </Button>
         {help}
@@ -328,7 +328,7 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
     {review && <section className={`panel ${styles.fullWidth}`} aria-label="本轮复盘">
       <div className="panel-heading"><h2><BookOpen size={18} aria-hidden="true" /> 本轮复盘</h2></div>
       <div className={styles.reviewBody}>
-        <div className={styles.scoreSummary} data-tour-target="simulator-composer">
+        <div className={styles.scoreSummary}>
           {review.answered ? <div className={styles.ring} style={{ "--score": `${review.total}%` } as CSSProperties}
             role="meter" aria-label="本轮总分" aria-valuemin={0} aria-valuemax={100} aria-valuenow={review.total}>
             <span><b>{review.total}</b> / 100</span>
@@ -383,7 +383,7 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
           </article>)}
         </section>}
         <section>
-          <h3>逐句反馈</h3>
+          <h3 data-tour-target="simulator-feedback">逐句反馈</h3>
           {review.sentences.length === 0 && <p className="muted">可从澄清货好日和装箱信息开始下一轮。</p>}
           {review.sentences.map((sentence, index) => <article className={styles.reviewLine} key={index}>
             <blockquote>{sentence.number} · {sentence.line}</blockquote><p>{sentence.note}</p>
@@ -397,7 +397,7 @@ export function SimulatorWorkspace({ active = true, source, handoff, opening, st
         <section><h3>关联知识卡</h3><div className={styles.actions}>{review.cardIds.map(knowledgeLink)}</div></section>
         {help}
         <section>
-          <h3>保存本轮经验</h3>
+          <h3 data-tour-target="simulator-save">保存本轮经验</h3>
           {coaching && !cardExample && <Button size="sm" variant="secondary" onClick={fillReviewCard}>
             <FilePenLine size={15} aria-hidden="true" />用点评填写经验卡
           </Button>}

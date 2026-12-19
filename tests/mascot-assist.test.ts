@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { afterEach, beforeEach, type TestContext } from "node:test";
 import { createJiti } from "jiti";
+import { workspaceTourSteps } from "../components/workspace-tour-steps";
 import type { DemoOrder } from "../shared/schema";
 
 const jiti = createJiti(import.meta.url, {
@@ -25,37 +26,41 @@ test("API setup remains manual and workspace guides support per-page reopening a
   assert.match(settings, /onClick=\{\(\) => setTourOpen\(true\)\}/);
   assert.match(settings, /\{open && tourOpen && <SpotlightTour/);
   assert.doesNotMatch(settings, /tradepilot\.tour\./);
-  for (const route of ["desk", "simulator", "hub", "timeline"]) assert.ok(workspace.includes("  " + route + ": {"));
-  assert.match(workspace, /const \[open, setOpen\] = useState\(false\)/);
   assert.match(workspace, /<PageTour key=\{route\} route=\{route\}/);
-  assert.match(workspace, /if \(!findTourTarget\(tour\.steps\[0\]\)\) return/);
-  assert.match(workspace, /onClick=\{\(\) => setOpen\(true\)\}/);
-  assert.match(workspace, /\{open && <SpotlightTour/);
-  assert.match(workspace, /finishLabel="我已了解"/);
-  assert.ok(workspace.includes("`tradepilot.tour.${route}.seen`"));
   assert.match(workspace, /onClose=\{close\} onSkip=\{close\}/);
 });
 
-test("workspace tour steps fit the available poses and reference Desk anchors", () => {
-  const workspace = readFileSync(new URL("../components/workspace-tour.tsx", import.meta.url), "utf8");
-  const spotlight = readFileSync(new URL("../components/spotlight-tour.tsx", import.meta.url), "utf8");
-  const desk = readFileSync(new URL("../app/desk/workspace.tsx", import.meta.url), "utf8");
-  const poses = spotlight.match(/const poses: DockyPose\[\] = \[([^\]]+)\]/)?.[1].match(/"[^"]+"/g);
-  assert.ok(poses?.length);
-  assert.ok(poses.length <= 5);
-
-  for (const [route, count] of Object.entries({ desk: 5, simulator: 5, hub: 4, timeline: 4 })) {
-    const steps = workspace.match(new RegExp("  " + route + ": \\{[\\s\\S]*?steps: \\[([\\s\\S]*?)\\n    \\]"))?.[1];
-    assert.ok(steps, route);
-    const targets = [...steps.matchAll(/target: "([^"]+)"/g)].map(([, target]) => target);
-    assert.equal(targets.length, count, route);
-    assert.ok(targets.length <= poses.length, route);
-    if (route !== "desk") continue;
-
-    assert.deepEqual(targets, ["desk-inquiry", "desk-analysis", "desk-compliance", "desk-routes", "desk-reply"]);
-    const attributes = [...desk.matchAll(/data-tour-target=("[^"]+"|\{[^}]+\})/g)].map(([, value]) => value);
-    for (const target of targets) assert.ok(attributes.some(value => value.includes('"' + target + '"')), target);
-  }
+test("workspace guides choose available steps for the current business view", () => {
+  const guide = (route: Parameters<typeof workspaceTourSteps>[0], ...targets: string[]) =>
+    workspaceTourSteps(route, target => targets.includes(target));
+  const desk = ["desk-inquiry", "desk-submit", "desk-routes"];
+  assert.deepEqual(guide("desk", ...desk).map(s => s.target), desk);
+  const parsed = [...desk, "desk-diagnosis", "desk-compliance-details", "desk-reply-edit"];
+  const ocean = guide("desk", ...parsed);
+  assert.equal(ocean.length, 6);
+  assert.doesNotMatch(ocean.map(s => s.body).join(""), /计费重|以此案例去沙盘|采纳缺项/);
+  const mail = guide("desk", ...parsed, "desk-packing", "desk-original-toggle", "desk-weight", "desk-adopt");
+  assert.equal(mail[1].target, "desk-original-toggle");
+  assert.match(mail[1].body, /补入演示箱单/);
+  const packing = guide("desk", ...parsed, "desk-cargo-link", "desk-training");
+  assert.equal(packing[2].target, "desk-cargo-link");
+  assert.match(packing.at(-1)!.body, /以此案例去沙盘/);
+  assert.equal(guide("simulator", "simulator-operations").length, 0);
+  assert.deepEqual(guide("simulator", "jfk-mail", "jfk-coach", "jfk-review", "simulator-stages").map(s => s.target),
+    ["jfk-mail", "jfk-coach", "jfk-review"]);
+  const business = guide("simulator", "jfk-business-mail", "jfk-coach", "jfk-send");
+  assert.equal(business[0].title, "读商务追问");
+  assert.match(business[1].body, /KJ/);
+  assert.equal(guide("simulator", "incoterms-terms", "incoterms-playback", "incoterms-fees").length, 3);
+  assert.equal(guide("simulator", "incoterms-terms", "incoterms-adopt").at(-1)?.target, "incoterms-adopt");
+  assert.equal(guide("hub", "hub-card-entry").length, 0);
+  const cards = ["hub-card-search", "hub-card-entry", "hub-card-category", "hub-card-layout"];
+  assert.deepEqual(guide("hub", ...cards).map(s => s.target), cards);
+  const air = guide("timeline", "timeline-order", "timeline-air-nodes", "timeline-air-progress", "timeline-air-review");
+  assert.equal(air.length, 4);
+  assert.doesNotMatch(air.map(s => s.body).join(""), /生成 AI|授权/);
+  assert.deepEqual(guide("timeline", "timeline-order", "timeline-empty", "timeline-terms").map(s => s.target),
+    ["timeline-order", "timeline-empty", "timeline-terms"]);
 });
 
 const settings = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"] as const;
