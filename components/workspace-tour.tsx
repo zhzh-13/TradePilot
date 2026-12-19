@@ -7,26 +7,26 @@ import { MascotBadge } from "@/components/mascot-badge";
 import { Button } from "@/components/ui";
 import { findTourTarget, SpotlightTour, type TourStep } from "@/components/spotlight-tour";
 
-import { tourTitles, workspaceTourSteps, type TourRoute } from "./workspace-tour-steps";
+import { tourTitles, workspaceTourSeenKey, workspaceTourSteps, type TourRoute } from "./workspace-tour-steps";
 
-const legacySkipKey = "tradepilot.tour.skip_all";
-const dismissedInMemory = new Set<TourRoute>();
-const seenKey = (route: TourRoute) => `tradepilot.tour.${route}.seen`;
+const dismissedInMemory = new Set<string>();
 
 function hasDismissed(route: TourRoute) {
-  if (dismissedInMemory.has(route)) return true;
+  const key = workspaceTourSeenKey(route);
+  if (dismissedInMemory.has(key)) return true;
   try {
-    if (localStorage.getItem(seenKey(route)) === "1" || localStorage.getItem(legacySkipKey) === "1") return true;
+    if (localStorage.getItem(key) === "1") return true;
   } catch {}
-  try { return sessionStorage.getItem(seenKey(route)) === "1"; }
+  try { return sessionStorage.getItem(key) === "1"; }
   catch { return false; }
 }
 
 function dismiss(route: TourRoute) {
-  dismissedInMemory.add(route);
-  try { localStorage.setItem(seenKey(route), "1"); }
+  const key = workspaceTourSeenKey(route);
+  dismissedInMemory.add(key);
+  try { localStorage.setItem(key, "1"); }
   catch {
-    try { sessionStorage.setItem(seenKey(route), "1"); } catch {}
+    try { sessionStorage.setItem(key, "1"); } catch {}
   }
 }
 
