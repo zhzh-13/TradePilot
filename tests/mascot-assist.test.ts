@@ -14,7 +14,7 @@ const { computeTourDockOffset, fitDockOffset, readDockyContext } =
   await jiti.import<typeof import("../components/docky-context")>("../components/docky-context");
 const { safeDockySummary } = await jiti.import<typeof import("../lib/docky-privacy")>("../lib/docky-privacy");
 
-test("API setup and workspace tours open from their manual triggers", () => {
+test("API setup remains manual and workspace guides support per-page reopening and dismissal", () => {
   const settings = readFileSync(new URL("../components/api-settings.tsx", import.meta.url), "utf8");
   const workspace = readFileSync(new URL("../components/workspace-tour.tsx", import.meta.url), "utf8");
   const targets = [...settings.matchAll(/target: "([^"]+)"/g)].map(([, target]) => target);
@@ -27,11 +27,13 @@ test("API setup and workspace tours open from their manual triggers", () => {
   assert.doesNotMatch(settings, /tradepilot\.tour\./);
   for (const route of ["desk", "simulator", "hub", "timeline"]) assert.ok(workspace.includes("  " + route + ": {"));
   assert.match(workspace, /const \[open, setOpen\] = useState\(false\)/);
-  assert.match(workspace, /useEffect\(\(\) => setOpen\(false\), \[pathname\]\)/);
+  assert.match(workspace, /<PageTour key=\{route\} route=\{route\}/);
+  assert.match(workspace, /if \(!findTourTarget\(tour\.steps\[0\]\)\) return/);
   assert.match(workspace, /onClick=\{\(\) => setOpen\(true\)\}/);
   assert.match(workspace, /\{open && <SpotlightTour/);
   assert.match(workspace, /finishLabel="我已了解"/);
-  assert.doesNotMatch(workspace, /localStorage|readFlag|writeFlag|onSkip/);
+  assert.ok(workspace.includes("`tradepilot.tour.${route}.seen`"));
+  assert.match(workspace, /onClose=\{close\} onSkip=\{close\}/);
 });
 
 test("workspace tour steps fit the available poses and reference Desk anchors", () => {

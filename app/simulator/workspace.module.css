@@ -1,5 +1,6 @@
 .caseOptions { display: flex; flex-wrap: wrap; gap: 6px; }
 .moduleBar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 14px; }
+.moduleBar :global(.workspace-tour) { margin: 0; }
 .moduleIntro, .lookup {
   display: flex;
   flex-wrap: wrap;
@@ -10,7 +11,6 @@
 }
 .moduleIntro h2 { font-size: 19px; }
 .moduleTools { display: flex; align-items: center; gap: 8px 13px; flex-wrap: wrap; }
-.moduleTools :global(.workspace-tour) { margin: 0; }
 .toolsMenu { position: relative; }
 .toolsMenu summary { cursor: pointer; padding: 5px; }
 .toolsMenu a {

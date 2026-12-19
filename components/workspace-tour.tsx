@@ -5,10 +5,31 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { MascotBadge } from "@/components/mascot-badge";
 import { Button } from "@/components/ui";
-import { SpotlightTour, type TourStep } from "@/components/spotlight-tour";
+import { findTourTarget, SpotlightTour, type TourStep } from "@/components/spotlight-tour";
 
 type TourRoute = "desk" | "simulator" | "hub" | "timeline";
 type Tour = { title: string; steps: TourStep[] };
+
+const legacySkipKey = "tradepilot.tour.skip_all";
+const dismissedInMemory = new Set<TourRoute>();
+const seenKey = (route: TourRoute) => `tradepilot.tour.${route}.seen`;
+
+function hasDismissed(route: TourRoute) {
+  if (dismissedInMemory.has(route)) return true;
+  try {
+    if (localStorage.getItem(seenKey(route)) === "1" || localStorage.getItem(legacySkipKey) === "1") return true;
+  } catch {}
+  try { return sessionStorage.getItem(seenKey(route)) === "1"; }
+  catch { return false; }
+}
+
+function dismiss(route: TourRoute) {
+  dismissedInMemory.add(route);
+  try { localStorage.setItem(seenKey(route), "1"); }
+  catch {
+    try { sessionStorage.setItem(seenKey(route), "1"); } catch {}
+  }
+}
 
 const tours: Record<TourRoute, Tour> = {
   desk: {
@@ -24,7 +45,7 @@ const tours: Record<TourRoute, Tour> = {
   simulator: {
     title: "出海实战沙盘",
     steps: [
-      { title: "六阶段轨迹与查责任", body: "沿进度条推进接询盘、核货况、匹配方案、谈价、订舱和复盘。遇到条款边界，可切到「贸易术语」页签对照。点「查责任」进入贸易条款沙盘，可把补问采纳到谈判草稿。", target: "simulator-stages" },
+      { title: "六阶段轨迹与查责任", body: "在「商务谈判」的海运案例中，沿进度条推进接询盘、核货况、匹配方案、谈价、订舱和复盘。遇到条款边界，可切到「贸易术语」页签对照。点「查责任」进入贸易条款沙盘，可把补问采纳到谈判草稿。", target: "simulator-stages", fallback: "simulator-modules" },
       { title: "采购对话区", body: "在这里和 Jordan 对话，所有发送内容都会经过原有规则检查。", target: "simulator-dialogue" },
       { title: "拦截后的合规改写", body: "发送触发拦截后，改写入口会出现在回复框下方。核对建议后再手动发送。", target: "simulator-rewrite", fallback: "simulator-composer" },
       { title: "操作与待核项", body: "根据货况推进操作，补齐待核字段和核验提醒。", target: "simulator-operations", fallback: "simulator-stages" },
@@ -53,21 +74,50 @@ const tours: Record<TourRoute, Tour> = {
 
 export function WorkspaceTour() {
   const pathname = usePathname();
-  const route = pathname.split("/")[1] as TourRoute;
+  const route = pathname.slice(1) as TourRoute;
+  if (!Object.hasOwn(tours, route)) return null;
+  return <PageTour key={route} route={route} />;
+}
+
+function PageTour({ route }: { route: TourRoute }) {
   const tour = tours[route];
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    if (open || hasDismissed(route)) return;
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!findTourTarget(tour.steps[0])) return;
+        observer.disconnect();
+        window.removeEventListener("resize", schedule);
+        if (!hasDismissed(route)) setOpen(true);
+      });
+    };
+    const observer = new MutationObserver(schedule);
+    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class", "data-tour-target"] });
+    window.addEventListener("resize", schedule);
+    schedule();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("resize", schedule);
+    };
+  }, [open, route, tour]);
 
-  if (!tour) return null;
-  const close = () => setOpen(false);
+  function close() {
+    dismiss(route);
+    setOpen(false);
+  }
 
   return <div className="workspace-tour">
     <Button ref={triggerRef} variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <CircleHelp size={15} aria-hidden="true" />使用指引 <MascotBadge pose="wave" />
     </Button>
     {open && <SpotlightTour key={route} title={`使用指引 · ${tour.title}`} steps={tour.steps} returnFocus={triggerRef}
-      onClose={close} finishLabel="我已了解" />}
+      onClose={close} onSkip={close} finishLabel="我已了解" />}
   </div>;
 }

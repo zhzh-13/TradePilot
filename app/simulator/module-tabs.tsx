@@ -100,12 +100,13 @@ export function SimulatorModules({ initialMode, launchJfk, subtitle, date, negot
   }
 
   return <>
-    <div className={styles.moduleBar}>
+    <div className={styles.moduleBar} data-tour-target="simulator-modules">
       <Tabs items={modules} value={mode} onChange={select} label="沙盘模块" idPrefix="simulation-module" />
       {mode === "negotiation" && <div className={styles.caseOptions} role="group" aria-label="商务谈判案例">
         <Button size="sm" variant={caseMode === "ocean" ? "primary" : "secondary"} aria-pressed={caseMode === "ocean"} onClick={() => setCaseMode("ocean")}>海运谈判</Button>
         <Button size="sm" variant={caseMode === "jfk" ? "primary" : "secondary"} aria-pressed={caseMode === "jfk"} onClick={() => { setShowJfk(true); setCaseMode("jfk"); }}>JFK 空运专项</Button>
       </div>}
+      <WorkspaceTour />
       <div id="simulator-docky-entry" hidden={jfkVisible} />
     </div>
     <section role="tabpanel" id="simulation-module-panel-negotiation" aria-labelledby="simulation-module-tab-negotiation"
@@ -119,7 +120,6 @@ export function SimulatorModules({ initialMode, launchJfk, subtitle, date, negot
               <summary>演练工具</summary>
               <Link href="/simulator/cases" className="inline-action">压力验收用例（B01–B15）</Link>
             </details>
-            {mode === "negotiation" && <WorkspaceTour />}
           </div>
         </div>
         <SimulatorWorkspace {...negotiation} handoff={handoff} active={mode === "negotiation" && caseMode === "ocean"} />
