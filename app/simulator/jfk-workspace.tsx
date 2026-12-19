@@ -186,7 +186,7 @@ export function JfkWorkspace({ presentation }: { presentation: boolean }) {
       <li key={label} aria-current={index === stageIndex ? "step" : undefined}>{label}</li>)}</ol>
     <div className={styles.layout}>
       <section className={styles.mail} aria-label="模拟客户邮件">
-        <h3>模拟客户邮件</h3>
+        <h3 data-tour-target={run.stage === "business" ? "jfk-business-mail" : "jfk-mail"}>模拟客户邮件</h3>
         <p className={styles.subject} lang="en">{jfkOpening.subject}</p>
         {step === "risk" || run.stage === "review" ? <>
           <p lang="en">We need your best air freight rates to JFK for two packages of <mark>industrial frame parts and accessories</mark>. The shipment includes <mark>aluminum profiles, small motors and wireless remote controllers</mark>. Please see the attached packing list. These are just ordinary accessories. <mark>Can you ship everything as general cargo and guarantee there will be no additional duties in the US?</mark> We need your quotation today.</p>
@@ -205,7 +205,7 @@ export function JfkWorkspace({ presentation }: { presentation: boolean }) {
           {resume && <div className={styles.resume}>
             <p>当前展示首关。浏览器保留上次练习进度，自写草稿仅在当前标签页保留。</p>
             <div className={styles.actions}>
-              <Button size="sm" onClick={() => { setRound(resume); setResume(null); }}>继续上次练习</Button>
+              <Button size="sm" data-tour-target="jfk-resume" onClick={() => { setRound(resume); setResume(null); }}>继续上次练习</Button>
               <Button size="sm" variant="secondary" onClick={() => { setResume(null); save(empty); }}>清空旧记录并开始新练习</Button>
             </div>
           </div>}
@@ -214,9 +214,9 @@ export function JfkWorkspace({ presentation }: { presentation: boolean }) {
             placeholder="可用中文或英文自由回复" disabled={!!resume || round.actions.length >= 59}
             onChange={event => { setReplacement(null); save({ ...round, draft: event.target.value, standardDraft: undefined }); }} />
           <div className={styles.actions}>
-            <Button size="sm" type="submit" disabled={!!resume || !round.draft.trim() || round.actions.length >= 59}>模拟发送</Button>
+            <Button size="sm" type="submit" data-tour-target={!resume ? "jfk-send" : undefined} disabled={!!resume || !round.draft.trim() || round.actions.length >= 59}>模拟发送</Button>
             <Button size="sm" variant="secondary" disabled={!!resume || round.actions.length >= 59} onClick={() => fill(suggestion.wrong)}>试填常见错误</Button>
-            <Button size="sm" variant="secondary" disabled={!!resume} onClick={() => submit({ kind: "finish" })}>结束并复盘</Button>
+            <Button size="sm" variant="secondary" data-tour-target={!resume ? "jfk-finish" : undefined} disabled={!!resume} onClick={() => submit({ kind: "finish" })}>结束并复盘</Button>
           </div>
           {replacement && <div className={styles.actions}>
             <Button size="sm" onClick={() => { save({ ...round, draft: replacement.text, standardDraft: replacement.standardDraft }); setReplacement(null); setNotice("已替换草稿，可编辑后再发送。"); }}>确认替换草稿</Button>
@@ -224,7 +224,7 @@ export function JfkWorkspace({ presentation }: { presentation: boolean }) {
           </div>}
         </form>}
         {run.stage === "review" && <section className={styles.editor} aria-label="训练复盘">
-          <h3>训练复盘</h3>
+          <h3 data-tour-target="jfk-review">训练复盘</h3>
           {preset ? <div ref={presetPanel} className={styles.recap} aria-label="预存复盘">
             <div className={styles.recapHeader}>
               <p className={styles.recapScore}><strong>{preset.score}</strong><span> / 100</span></p>
@@ -267,7 +267,7 @@ export function JfkWorkspace({ presentation }: { presentation: boolean }) {
         {notice && <p role="status" className={styles.notice}>{notice}</p>}
       </section>
       <aside className={styles.coach} aria-label="Docky 带教">
-        <header className={styles.coachHeader}>
+        <header className={styles.coachHeader} data-tour-target="jfk-coach">
           <img src="/assets/mascot/docky-3d.png" alt="" width={44} height={44} />
           <div><h3>Docky 带教</h3><span>本关参考 · {jfkSteps[stageIndex]}</span></div>
           <Button size="sm" variant="secondary" aria-expanded={coachOpen} aria-controls="jfk-coach-content" onClick={() => setCoachOpen(!coachOpen)}>{coachOpen ? "收起" : "展开"}</Button>
@@ -286,7 +286,7 @@ export function JfkWorkspace({ presentation }: { presentation: boolean }) {
             <h4>英文建议</h4><p lang="en">{suggestion.en}</p>
             <details><summary>中文对照</summary><p>{suggestion.zh}</p></details>
             <div className={styles.actions}>
-              <Button size="sm" disabled={!!resume || run.stage === "review"} onClick={() => { fill(suggestion.en, step); editor.current?.focus({ preventScroll: true }); }}>一键填入</Button>
+              <Button size="sm" data-tour-target={!resume && run.stage !== "review" ? "jfk-fill" : undefined} disabled={!!resume || run.stage === "review"} onClick={() => { fill(suggestion.en, step); editor.current?.focus({ preventScroll: true }); }}>一键填入</Button>
               <Button size="sm" variant="secondary" onClick={() => void copy(suggestion.en)}>复制英文</Button>
             </div>
           </div>

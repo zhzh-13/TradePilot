@@ -71,7 +71,7 @@ export function ShipmentSummary({ analysis, check, pending, onCheck, entries, on
       </div> : canInquire && <p className={layout.action}><strong>运费可先询</strong>计费重、税费与总价暂不承诺</p>}
       {readiness.action === "暂停相关承诺并转人工" && <p className={layout.action} data-warning><strong>{readiness.action}</strong></p>}
       {items?.length ? <>
-        <a className={layout.cargoCount} href="#desk-cargo" aria-label="查看货物明细">
+        <a className={layout.cargoCount} href="#desk-cargo" aria-label="查看货物明细" data-tour-target="desk-cargo-link">
           <strong>新增 {items.length} 行商品 · 归入 {categories.length} 类</strong>
           {packages && <span>{packages.length} 件外包装{totals?.conflict ? "待核对" : totals?.mail?.pieces === packages.length ? "保持不变" : ""}</span>}
           <ChevronRight size={17} />
@@ -92,7 +92,7 @@ export function ShipmentSummary({ analysis, check, pending, onCheck, entries, on
       {air && <div className={layout.charge}>
         <div className={layout.sectionTitle}>
           <strong>预估计费重 {cw && !incomplete ? cw.value + " kg" : "待核"}</strong>
-          <button className="inline-action" onClick={onWeight}>查相关经验 <ChevronRight size={15} /></button>
+          <button className="inline-action" data-tour-target="desk-weight" onClick={onWeight}>查相关经验 <ChevronRight size={15} /></button>
         </div>
         <p>{!incomplete && cw && actualHigher && "实重大于体积重，"}最终计费以航司复磅、复尺及进位规则为准。</p>
       </div>}
@@ -120,7 +120,7 @@ export function ShipmentSummary({ analysis, check, pending, onCheck, entries, on
           <ul className={layout.documents}>{check.docs.slice(0, 2).map(doc =>
             <li key={doc.id}>{doc.name}<span>{doc.status}</span></li>)}</ul>
         </>}
-      <button className="inline-action" onClick={() => onCheck()}>查看全部核验依据与补问 <ArrowRight size={14} /></button>
+      <button className="inline-action" data-tour-target="desk-compliance-details" onClick={() => onCheck()}>查看全部核验依据与补问 <ArrowRight size={14} /></button>
     </section>
     {children}
     </div>

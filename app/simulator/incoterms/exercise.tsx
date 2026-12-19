@@ -23,7 +23,7 @@ export function FeeList({ row, step, jump, filter, setFilter }: {
   const shown = fees.filter(fee => filter === "all" || filter === "pending" || filter === "step" && fee.node === step);
   const labels = [["all", "全部"], ["step", "本段应核"], ["listed", "报价已列"], ["pending", "待询"], ["included", "已含／排除"]];
   return <section className="panel" aria-label="费用核对">
-    <div className="panel-heading"><h2><ClipboardList size={17} aria-hidden="true" /> {row.rule.term} · 费用核对</h2><Badge>金额待询</Badge></div>
+    <div className="panel-heading" data-tour-target="incoterms-fees"><h2><ClipboardList size={17} aria-hidden="true" /> {row.rule.term} · 费用核对</h2><Badge>金额待询</Badge></div>
     <div className={styles.body}>
       <div className={styles.options} role="group" aria-label="费用筛选">
         {labels.map(([value, label]) => <Button key={value} size="sm" variant="secondary" aria-pressed={filter === value}
@@ -94,7 +94,7 @@ export function Exercise({ item, attempt, update, returnToGraph }: {
     <div className="panel-heading"><h2><MessageCircle size={17} aria-hidden="true" /> {item.id} · 单票练习</h2>
       <Badge>{details?.focus != null ? "AI 选取核对重点" : result?.source === "local" ? "本地规则 · 可离线" : "规则反馈"}</Badge></div>
     <div className={styles.body}>
-      <h3>1. 确认风险交接</h3>
+      <h3 data-tour-target="incoterms-practice">1. 确认风险交接</h3>
       <div className={styles.options}>
         <span>{point ? "已选：" + choiceLabel(point) : "请先在图中选择交接位置"}</span>
         {!result && <>

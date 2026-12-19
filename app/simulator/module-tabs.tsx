@@ -106,6 +106,7 @@ export function SimulatorModules({ initialMode, launchJfk, subtitle, date, negot
         <Button size="sm" variant={caseMode === "ocean" ? "primary" : "secondary"} aria-pressed={caseMode === "ocean"} onClick={() => setCaseMode("ocean")}>海运谈判</Button>
         <Button size="sm" variant={caseMode === "jfk" ? "primary" : "secondary"} aria-pressed={caseMode === "jfk"} onClick={() => { setShowJfk(true); setCaseMode("jfk"); }}>JFK 空运专项</Button>
       </div>}
+      <WorkspaceTour />
       <div id="simulator-docky-entry" hidden={jfkVisible} />
     </div>
     <section role="tabpanel" id="simulation-module-panel-negotiation" aria-labelledby="simulation-module-tab-negotiation"
@@ -119,7 +120,6 @@ export function SimulatorModules({ initialMode, launchJfk, subtitle, date, negot
               <summary>演练工具</summary>
               <Link href="/simulator/cases" className="inline-action">压力验收用例（B01–B15）</Link>
             </details>
-            {mode === "negotiation" && <WorkspaceTour />}
           </div>
         </div>
         <SimulatorWorkspace {...negotiation} handoff={handoff} active={mode === "negotiation" && caseMode === "ocean"} />
@@ -135,7 +135,7 @@ export function SimulatorModules({ initialMode, launchJfk, subtitle, date, negot
           <p lang="en">{question}</p>
         </div>
         <div className={styles.moduleTools}>
-          {offer && !copyOnly && <Button size="sm" onClick={adopt}>采纳补问到谈判草稿</Button>}
+          {offer && !copyOnly && <Button size="sm" data-tour-target="incoterms-adopt" onClick={adopt}>采纳补问到谈判草稿</Button>}
           <Button size="sm" variant="secondary" onClick={async () => {
             try { await navigator.clipboard.writeText(question); setNotice("已复制补问。"); }
             catch { setNotice("复制不可用，请手动选取上方英文。"); }

@@ -141,7 +141,7 @@ export function CompliancePanel({ check, entries, stage, onStage, onReview, onAd
         <strong>未识别到专项风险不代表通过。</strong>请按文件清单核实货物和申报资料。
       </p>}
       <Card className={`${styles.card} ${styles.documents}`} id="desk-documents">
-        <div className={styles.heading}><h2>文件清单与补问</h2><Button size="sm" disabled={!onAdopt || !check.questions.length} onClick={onAdopt}>采纳缺项到双语草稿</Button></div>
+        <div className={styles.heading}><h2>文件清单与补问</h2><Button size="sm" data-tour-target={onAdopt && check.questions.length ? "desk-adopt" : undefined} disabled={!onAdopt || !check.questions.length} onClick={onAdopt}>采纳缺项到双语草稿</Button></div>
         <p className="muted">核验记录限本浏览器本票。更换证据后重新核验。</p>
         {edited && <p role="status">证据已更新，请复核已编辑或采纳的草稿。</p>}
         <div className={styles.table}><table>

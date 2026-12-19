@@ -136,7 +136,7 @@ function Diagnosis({ result, followUp, detailed = false }: { result: AnalysisRes
   return <section id={detailed ? "desk-diagnosis" : undefined} className={detailed ? layout.diagnosisDetail : layout.diagnosis}
     aria-label={detailed ? "业务明细成单诊断" : "询盘成单诊断卡"}>
     <div className={styles.diagnosisHeading}>
-      <h2 data-tour-target={detailed ? undefined : "desk-analysis"}><PackageSearch size={18} />成单诊断</h2>
+      <h2 data-tour-target={detailed ? undefined : "desk-diagnosis"}><PackageSearch size={18} />成单诊断</h2>
       {insights ? <p className={detailed ? layout.scoreRing : undefined} style={detailed ? { "--score": insights.score + "%" } as CSSProperties : undefined}>
         {!detailed && insights.score >= 80 && <MascotBadge pose="cheer" />} <strong>{insights.score}</strong> / 100</p>
         : <Badge tone="info">本地规则 · 未评分</Badge>}
@@ -899,10 +899,10 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
       <Card className={layout.inbox} data-folded={!!result && !showOriginal}>
         <div className="panel-heading" data-tour-target="desk-inquiry">
           <h2><Inbox size={17} />询盘原文</h2>
-          {result && <Button className={layout.fold} size="sm" variant="ghost" aria-expanded={showOriginal}
+          {result && <Button className={layout.fold} size="sm" variant="ghost" aria-expanded={showOriginal} data-tour-target={!showOriginal ? "desk-original-toggle" : undefined}
             onClick={() => setShowOriginal(!showOriginal)}>{showOriginal ? "收起原文" : "查看原文"}<ChevronDown size={15} /></Button>}
           {!offline && <label className={styles.samplePicker}>
-            <span>测试询盘</span>
+            <span data-tour-target={result?.record === "mail" && !attachments.length ? "desk-packing" : undefined}>测试询盘</span>
             <select aria-label="测试询盘" value={sampleId} disabled={preparingAttachments}
               onChange={(event) => selectSample(event.target.value)}>
               <option value="">手动输入</option>
@@ -952,7 +952,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
                 onClick={() => attachmentInput.current?.click()}><Paperclip size={14} aria-hidden="true" />添加附件</Button>
               <details><summary>拖入附件 · 最多 3 个 / 10 MB</summary><small className="muted">支持拖入微信或手机相册保存的常见图片、PDF（文字型离线直读，扫描件配置视觉模型后可自动识图，未配置时显示「待补读」可手工补录）、TXT 和 EML。文本每份 2 MB，其他附件上传前每份限 5 MB，大图会尝试压缩。</small></details>
             </div>
-            {result?.record === "mail" && !attachments.length && <Button variant="secondary" size="sm"
+            {result?.record === "mail" && !attachments.length && <Button variant="secondary" size="sm" data-tour-target="desk-demo-packing"
               disabled={preparingAttachments || analyzing} onClick={addDemoPacking}>补入演示箱单</Button>}
             {preparingAttachments && <p role="status" className="muted">正在准备图片附件…</p>}
             {attachments.map(({ id, file, result: attachment, manualText, manualOnly, failed, restored: fromSession }) => {
@@ -1001,7 +1001,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
             <select id="reply-tone" aria-label="回复语气" value={tone} disabled={analyzing} onChange={(event) => setTone(event.target.value as ReplyTone)}>
               {(Object.keys(toneLabels) as ReplyTone[]).map((value) => <option key={value} value={value}>{toneLabels[value]}</option>)}
             </select>
-            <Button type="submit" disabled={(!text.trim() && !attachments.length) || analyzing || preparingAttachments}>
+            <Button type="submit" data-tour-target="desk-submit" disabled={(!text.trim() && !attachments.length) || analyzing || preparingAttachments}>
               {analyzing ? <MascotBadge pose="carry" animate /> : <ScanLine size={16} />}
               {analyzing ? "解析中…" : result || (attachments.length > 0 && precheckStarted) ? "重新解析" : "解析询盘"}
             </Button>
@@ -1025,7 +1025,7 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
         </ShipmentSummary>
       </section> : <section className={layout.initial} aria-label="业务参考">
         {routes}
-        <div className={layout.hint} data-tour-target="desk-analysis"><span data-tour-target="desk-compliance">合规预审</span>
+        <div className={layout.hint}><span>合规预审</span>
           <ShieldCheck size={19} />解析后自动显示货物明细与成单诊断
           <a className="inline-action" href="#topics">前辈怎么说 <ChevronRight size={15} /></a>
         </div>
@@ -1091,14 +1091,14 @@ export function DeskWorkspace({ inquiries, products, anchors, complianceEntries,
                   if (replyBody.current) replyBody.current.scrollTop = 0;
                 }
               }}>{expanded ? "收起正文" : "展开正文"}</Button>
-              <Button size="sm" variant="secondary" onClick={() => { setEditing(!editing); setExpanded(!editing); }}>
+              <Button size="sm" variant="secondary" data-tour-target="desk-reply-edit" onClick={() => { setEditing(!editing); setExpanded(!editing); }}>
                 {editing ? "完成编辑" : "编辑草稿"}
               </Button>
               <Button variant="secondary" size="sm" onClick={() => copyReply(language)} disabled={analyzing || !draft[language].trim()}
                 aria-label={language === "en" ? "复制英文回复" : "复制中文回复"}>
                 <Copy size={14} />复制
               </Button>
-              {trainingEligible && <Link className="button button-primary button-sm" href={jfkTrainingHref} prefetch={false}>以此案例去沙盘 ↗</Link>}
+              {trainingEligible && <Link className="button button-primary button-sm" href={jfkTrainingHref} prefetch={false} data-tour-target="desk-training">以此案例去沙盘 ↗</Link>}
             </div>
             {copyStatus && <p className="muted" role="status">{copyStatus}</p>}
           </div>

@@ -11,11 +11,12 @@ export type TourStep = { title: string; body: string; target: string; fallback?:
 type Position = { top: number; left: number };
 const poses: DockyPose[] = ["wave", "scan", "alert", "carry", "cheer"];
 
-function findTarget({ target, fallback }: TourStep) {
+export function findTourTarget({ target, fallback }: Pick<TourStep, "target" | "fallback">) {
   for (const name of [target, fallback]) {
     if (!name) continue;
-    const element = document.querySelector<HTMLElement>(`[data-tour-target="${name}"]`);
-    if (element?.offsetWidth && element.offsetHeight) return element;
+    for (const element of document.querySelectorAll<HTMLElement>(`[data-tour-target="${name}"]`)) {
+      if (element.offsetWidth && element.offsetHeight && getComputedStyle(element).visibility === "visible") return element;
+    }
   }
 }
 
@@ -41,9 +42,9 @@ function placeCard(rect: TourRect, width: number, height: number): Position | nu
   return null;
 }
 
-export function SpotlightTour({ title, steps, returnFocus, onClose, onFinish = onClose, finishLabel = "完成" }: {
+export function SpotlightTour({ title, steps, returnFocus, onClose, onFinish = onClose, onSkip, finishLabel = "完成" }: {
   title: string; steps: TourStep[]; returnFocus: RefObject<HTMLElement | null>;
-  onClose: () => void; onFinish?: () => void; finishLabel?: string;
+  onClose: () => void; onFinish?: () => void; onSkip?: () => void; finishLabel?: string;
 }) {
   const [step, setStep] = useState(0);
   const [layout, setLayout] = useState<{ step: TourStep; spotlight: { rect: TourRect; position: Position } | null } | null>(null);
@@ -69,7 +70,7 @@ export function SpotlightTour({ title, steps, returnFocus, onClose, onFinish = o
         frame = 0;
         const shouldScroll = needsScroll;
         needsScroll = false;
-        const element = findTarget(current);
+        const element = findTourTarget(current);
         const card = cardRef.current;
         if (!card) return;
         if (!element) { setLayout({ step: current, spotlight: null }); return; }
@@ -91,7 +92,7 @@ export function SpotlightTour({ title, steps, returnFocus, onClose, onFinish = o
     const onResize = () => refresh(true);
     const observer = new ResizeObserver(onScroll);
     if (cardRef.current) observer.observe(cardRef.current);
-    const element = findTarget(current);
+    const element = findTourTarget(current);
     if (element) observer.observe(element);
     refresh(true);
     window.addEventListener("scroll", onScroll, true);
@@ -110,7 +111,7 @@ export function SpotlightTour({ title, steps, returnFocus, onClose, onFinish = o
     const { left, top, width, height } = cardRef.current.getBoundingClientRect();
     window.dispatchEvent(new CustomEvent<DockyTourUpdate>(dockyTourEvent, { detail: {
       active: true, step, total: steps.length, targetRect: spotlight?.rect ?? null,
-      cardRect: { left, top, width, height }, pose: poses[step],
+      cardRect: { left, top, width, height }, pose: poses[Math.min(step, poses.length - 1)],
     } }));
   }, [current, layout, spotlight, step, steps]);
 
@@ -136,6 +137,7 @@ export function SpotlightTour({ title, steps, returnFocus, onClose, onFinish = o
             onClick={step < steps.length - 1 ? () => setStep(step + 1) : onFinish}>
             {step < steps.length - 1 ? "下一步" : finishLabel}
           </Button>
+          {onSkip && <Button variant="ghost" size="sm" onClick={onSkip}>跳过本页指引</Button>}
         </div>
       </div>
     </div>, document.body);

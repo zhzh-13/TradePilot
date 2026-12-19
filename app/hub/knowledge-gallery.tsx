@@ -173,11 +173,11 @@ export function KnowledgeGallery({ tools, cards, initialCard, anchors }: {
   return <>
     {tools && createPortal(<>
         <div role="group" aria-label="知识卡陈列方式" className={css.segment}>
-          <button aria-pressed={classified} onClick={() => switchLayout("category")}><ListTree size={15} />分类</button>
-          <button aria-pressed={!classified && !ring} onClick={() => switchLayout("grid")}><Layers size={15} />平铺</button>
+          <button data-tour-target="hub-card-category" aria-pressed={classified} onClick={() => switchLayout("category")}><ListTree size={15} />分类</button>
+          <button data-tour-target="hub-card-layout" aria-pressed={!classified && !ring} onClick={() => switchLayout("grid")}><Layers size={15} />平铺</button>
           <button aria-pressed={!classified && ring} onClick={() => switchLayout("ring")}><RotateCcw size={15} />环形</button>
         </div>
-        <input type="search" aria-label="搜索知识卡" placeholder="搜索标题、标签或正文" value={search} onChange={e => {
+        <input type="search" aria-label="搜索知识卡" data-tour-target="hub-card-search" placeholder="搜索标题、标签或正文" value={search} onChange={e => {
           stopLayout(); cancelAnimationFrame(frame.current); setExperience(undefined); setSearch(e.target.value); setPosition(0); setOpen(undefined);
         }} />
     </>, tools)}

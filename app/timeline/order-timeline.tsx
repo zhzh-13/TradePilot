@@ -166,13 +166,13 @@ function OrderDrafts({ order, existing, example, complete }: { order: DemoOrder;
       </div>
     </section>
     <section className="panel" aria-label="单票复盘">
-      <div className="panel-heading" data-tour-target={hasRecord ? undefined : "timeline-review"}><h2><ClipboardCheck size={18} aria-hidden="true" /> 单票复盘</h2>
+      <div className="panel-heading" data-tour-target="timeline-review"><h2><ClipboardCheck size={18} aria-hidden="true" /> 单票复盘</h2>
         {complete && <MascotBadge pose="cheer" />}</div>
       <div className={styles.reviewBody}>
         {hasRecord ? <>
           <p className="muted">核对计划与已确认节点、异常费用和客户沟通，记录可复用的处理经验。</p>
           <div className={styles.draftBody}>
-            <div><Button size="sm" variant="secondary" disabled={Boolean(busy)} data-tour-target="timeline-review" onClick={() => void generate("review")}>
+            <div><Button size="sm" variant="secondary" disabled={Boolean(busy)} data-tour-target="timeline-ai-review" onClick={() => void generate("review")}>
               <Sparkles size={15} aria-hidden="true" />{busy === "review" ? "正在生成…" : "生成 AI 履约复盘"}
             </Button></div>
             {notice?.action === "review" && <p className="muted" role="status">{notice.text}</p>}
@@ -285,7 +285,7 @@ export function OrderTimeline({ initialOrder, demoOrder, airDemo, demoReview }: 
             {otherOrders.map(({ id }) => <option value={id} key={id}>{id}</option>)}
           </select>
         </label>}
-        <Link className="inline-action" href="/hub?card=planned-and-actual-milestones">
+        <Link className="inline-action" data-tour-target="timeline-terms" href="/hub?card=planned-and-actual-milestones">
           <BookOpen size={15} aria-hidden="true" />查看 ETD、ETA 与 ATD 说明
         </Link>
       </div>
@@ -314,7 +314,7 @@ export function OrderTimeline({ initialOrder, demoOrder, airDemo, demoReview }: 
               <div><dt>本地订单</dt><dd>{orders.length} 票</dd></div>
             </dl>
           </div> : <div className={styles.empty}>
-            <h3>{missingOrder ? `未找到订单 ${orderId}` : "暂无已确认订单。"}</h3>
+            <h3 data-tour-target="timeline-empty">{missingOrder ? `未找到订单 ${orderId}` : "暂无已确认订单。"}</h3>
             {missingOrder && otherOrders.length > 0
               ? <p>可从上方选择其他订单，或点击「海运」「空运」查看演示。</p>
               : <p>点击上方「海运」或「空运」查看演示，也可在<Link className="inline-action" href="/desk">询盘工作台</Link>确认成交。</p>}
@@ -377,7 +377,7 @@ export function OrderTimeline({ initialOrder, demoOrder, airDemo, demoReview }: 
           {order ? <OrderDrafts key={order.id} order={order} complete={nodes.length > 0 && confirmedCount === nodes.length} existing={knowledgeCards.find(({ id }) => id === `review-${order.id}`)}
             example={order.id === demoOrder.id ? demoReview : undefined} /> : <section className="panel">
             <div className="panel-heading"><h2><ClipboardCheck size={18} aria-hidden="true" /> 单票复盘</h2></div>
-            <div className={styles.reviewBody} data-tour-target="timeline-review"><p className="muted">成交后可记录履约复盘。</p></div>
+            <div className={styles.reviewBody}><p className="muted">成交后可记录履约复盘。</p></div>
           </section>}
         </div>
       </div>}
