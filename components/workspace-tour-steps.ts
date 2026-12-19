@@ -5,6 +5,15 @@ export const tourTitles = {
 };
 export type TourRoute = keyof typeof tourTitles;
 
+// Bump a page's version when that guide should be shown again.
+const tourVersions: Record<TourRoute, number> = {
+  desk: 2, simulator: 2, hub: 2, timeline: 2,
+};
+
+export function workspaceTourSeenKey(route: TourRoute) {
+  return `tradepilot.tour.${route}.v${tourVersions[route]}.seen`;
+}
+
 type Visible = (target: string) => boolean;
 
 function step(target: string, title: string, body: string): TourStep {

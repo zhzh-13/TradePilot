@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { afterEach, beforeEach, type TestContext } from "node:test";
 import { createJiti } from "jiti";
-import { workspaceTourSteps } from "../components/workspace-tour-steps";
+import { workspaceTourSeenKey, workspaceTourSteps } from "../components/workspace-tour-steps";
 import type { DemoOrder } from "../shared/schema";
 
 const jiti = createJiti(import.meta.url, {
@@ -28,6 +28,16 @@ test("API setup remains manual and workspace guides support per-page reopening a
   assert.doesNotMatch(settings, /tradepilot\.tour\./);
   assert.match(workspace, /<PageTour key=\{route\} route=\{route\}/);
   assert.match(workspace, /onClose=\{close\} onSkip=\{close\}/);
+});
+
+test("workspace guide dismissal keys are specific to the current version and page", () => {
+  assert.equal(workspaceTourSeenKey("desk"), "tradepilot.tour.desk.v2.seen");
+  assert.equal(workspaceTourSeenKey("simulator"), "tradepilot.tour.simulator.v2.seen");
+  assert.equal(workspaceTourSeenKey("hub"), "tradepilot.tour.hub.v2.seen");
+  assert.equal(workspaceTourSeenKey("timeline"), "tradepilot.tour.timeline.v2.seen");
+
+  const workspace = readFileSync(new URL("../components/workspace-tour.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(workspace, /tradepilot\.tour\.skip_all|removeItem|\.clear\(/);
 });
 
 test("workspace guides choose available steps for the current business view", () => {
