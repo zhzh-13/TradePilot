@@ -8,7 +8,7 @@
 
 [公网体验](https://tradepilot-m1-356863-8-1545184728.sh.run.tcloudbase.com/) · [知乎 AI Works 项目页](https://www.zhihu.com/project/detail/90744) · [大赛作品与演示视频](https://www.zhihu.com/hackathon/project/174?activity_code=zhihu_hackathon_2026_p3)
 
-![TradePilot 1.0.0 公网首页，展示盐田至洛杉矶航线、四个工作台入口和 3D Docky](./docs/screenshots/01_home_3d_globe_docky.png)
+![TradePilot 公网首页的海运场景，展示盐田至洛杉矶航线、四个工作台入口和 Docky](./docs/screenshots/01_home_3d_globe_docky.png)
 
 ## 快速体验 JFK 空运询盘
 
@@ -22,15 +22,15 @@
 
 | [询盘工作台](https://tradepilot-m1-356863-8-1545184728.sh.run.tcloudbase.com/desk) | [出海实战沙盘](https://tradepilot-m1-356863-8-1545184728.sh.run.tcloudbase.com/simulator) |
 | --- | --- |
-| ![询盘工作台展示附件上传、字段证据、双语草稿和航线对比](./docs/screenshots/02_desk_inquiry_ai_diagnosis.png) | ![六关实战沙盘展示买家对话和 Docky 双语提示](./docs/screenshots/03_simulator_bilingual_docky_guide.png) |
+| ![询盘工作台解析 JFK 脱敏邮件，展示件重尺、合规预审、成单诊断和双语草稿](./docs/screenshots/02_desk_inquiry_ai_diagnosis.png) | ![JFK 空运专项沙盘展示模拟客户邮件与 Docky 的风险核验建议](./docs/screenshots/03_simulator_bilingual_docky_guide.png) |
 | 解析邮件和箱单，核对件重尺、贸易条款与运输冲突。查看货物分项和合规待核项，把补问或适用话术采纳到双语草稿。 | 在商务谈判中练习海运报价、订舱和 JFK 空运专项，在贸易术语模块核对交货与责任。复盘可查看拦截原因和改写建议。 |
 
 | [知识与外部资源库](https://tradepilot-m1-356863-8-1545184728.sh.run.tcloudbase.com/hub) | [履约时间线](https://tradepilot-m1-356863-8-1545184728.sh.run.tcloudbase.com/timeline) |
 | --- | --- |
-| ![资源库展示脱敏示例指导价和航线时效对比](./docs/screenshots/04_hub_routes_desensitized.png) | ![履约时间线展示七个节点、实际偏差和双语对客播报](./docs/screenshots/05_timeline_tracking_docky.png) |
+| ![资源库展示海空运示例指导价和航线时效对比](./docs/screenshots/04_hub_routes_desensitized.png) | ![履约时间线展示 AIR-01 的五个空运节点、当前待办和到仓复磅入口](./docs/screenshots/05_timeline_tracking_docky.png) |
 | 对比航线时效和报价，查知识卡与知乎原帖。用 AI 从同行报价预填外采表单，人工核对后保存，可回到询盘重新匹配。 | 切换海运或空运演示订单，也可从询盘工作台确认成交后进入。按节点登记实际进度和凭据，生成双语播报与复盘知识卡。 |
 
-上图为 1.0.0 公网实拍，使用内置演示询盘、示例指导价和演示订单。
+首页和四个工作台的截图均来自公网版本 `9fc96cc`，使用内置脱敏询盘、示例指导价和演示订单。
 
 每个工作台有独立的 Docky 指引。新版指引会在首次进入对应工作台时自动打开。关闭、跳过或完成后会记录该页已看过指引，仍可点击「使用指引」重看。沙盘的入口位于模块切换栏，指引随当前案例或模块变化。
 
